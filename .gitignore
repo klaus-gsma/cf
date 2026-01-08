@@ -23,3 +23,8 @@ $RECYCLE.BIN/
 *.tmp
 *.bak
 *.log
+
+# Local environment
+.env
+.env.*
+!.env.example
