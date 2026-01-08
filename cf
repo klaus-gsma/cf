@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+resolve_script_dir() {
+  local src="${BASH_SOURCE[0]}"
+  while [[ -L "$src" ]]; do
+    local dir link
+    dir="$(cd "$(dirname "$src")" && pwd)"
+    link="$(readlink "$src")"
+    if [[ "$link" == /* ]]; then
+      src="$link"
+    else
+      src="$dir/$link"
+    fi
+  done
+  cd "$(dirname "$src")" && pwd
+}
+
+script_dir="$(resolve_script_dir)"
 if [[ -f "$script_dir/.env" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -18,8 +33,13 @@ json_header="Content-Type: application/json"
 usage() {
   cat <<'EOF'
 Usage:
-  cf dns add <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--zone <zone>]
-  cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--zone <zone>]
+  cf dns add <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
+  cf dns get <fqdn> [<type>] [--zone <zone>]
+  cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
+
+Environment:
+  CF_API_TOKEN
+  CF_DEBUG=1 (log raw API responses)
 
 Defaults:
   --proxied true
@@ -27,12 +47,21 @@ Defaults:
 
 Examples:
   cf dns add a.example.com A 1.2.3.4
+  cf dns add a.example.com A 1.2.3.4 --comment "edge ingress" --tags prod,edge
+  cf dns get a.example.com A
+  cf dns get a.example.com
   cf dns set a.example.com A 1.2.3.4
   cf dns set app.example.co.uk CNAME target.example.net --proxied false --ttl 300
 EOF
 }
 
 die() { echo "Error: $*" >&2; exit 1; }
+
+debug() {
+  case "${CF_DEBUG:-}" in
+    1|true|TRUE|yes|YES) echo "debug: $*" >&2 ;;
+  esac
+}
 
 if [[ $# -lt 1 ]]; then usage; exit 1; fi
 
@@ -42,17 +71,39 @@ cmd="$1"; shift
 proxied="true"
 ttl="auto"
 zone_hint=""
+comment=""
+tags=()
 
 parse_common_flags() {
+  local _tags
+  rest_args=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --proxied) proxied="${2:?}"; shift 2;;
       --ttl) ttl="${2:?}"; shift 2;;
+      --comment) comment="${2:?}"; shift 2;;
+      --tag) tags+=("${2:?}"); shift 2;;
+      --tags)
+        IFS=',' read -r -a _tags <<< "${2:?}"
+        for t in "${_tags[@]}"; do
+          [[ -n "$t" ]] && tags+=("$t")
+        done
+        shift 2
+        ;;
       --zone) zone_hint="${2:?}"; shift 2;;
-      *) break;;
+      *) rest_args+=("$1"); shift;;
     esac
   done
-  echo "$@"
+}
+
+parse_zone_flag() {
+  rest_args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --zone) zone_hint="${2:?}"; shift 2;;
+      *) rest_args+=("$1"); shift;;
+    esac
+  done
 }
 
 bool_to_json() {
@@ -73,27 +124,68 @@ uri_encode() {
   jq -rn --arg x "$1" '$x|@uri'
 }
 
+tags_to_json() {
+  if [[ ${#tags[@]} -eq 0 ]]; then
+    echo '[]'
+    return
+  fi
+  printf '%s\n' "${tags[@]}" | jq -R . | jq -s .
+}
+
+api_check_success() {
+  local resp="$1"
+  local ok
+  ok="$(printf '%s' "$resp" | jq -r '.success // empty')"
+  if [[ "$ok" != "true" ]]; then
+    debug "api error response: $resp"
+    printf '%s' "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2
+    exit 3
+  fi
+}
+
+api_result_array() {
+  jq -c '
+    if type=="object" then
+      (.result // []) | if type=="array" then . else [] end
+    elif type=="array" then .
+    else []
+    end
+    | map(select(type=="object"))
+  '
+}
+
 fetch_zones() {
   local page=1 total_pages=1 resp zones_json="[]"
   while [[ "$page" -le "$total_pages" ]]; do
     resp="$(curl -fsS -H "$auth_header" "$api/zones?per_page=200&page=$page")"
-    total_pages="$(echo "$resp" | jq -r '.result_info.total_pages // 1')"
-    zones_json="$(jq -s '.[0] + .[1]' <(echo "$zones_json") <(echo "$resp" | jq '.result'))"
+    debug "zones page $page response: $resp"
+    api_check_success "$resp"
+    total_pages="$(printf '%s' "$resp" | jq -r '.result_info.total_pages // 1')"
+    zones_json="$(jq -s '.[0] + .[1]' <(printf '%s' "$zones_json") <(printf '%s' "$resp" | api_result_array))"
     page=$((page + 1))
   done
   echo "$zones_json"
 }
 
 fetch_dns_records() {
-  local zone_id="$1" type_q="$2" name_q="$3"
+  local zone_id="$1" name_q="$2" type_q="$3"
   local page=1 total_pages=1 resp records_json="[]"
   while [[ "$page" -le "$total_pages" ]]; do
+    local query="per_page=100&page=$page"
+    if [[ -n "$name_q" ]]; then
+      query="$query&name=$name_q"
+    fi
+    if [[ -n "$type_q" ]]; then
+      query="$query&type=$type_q"
+    fi
     resp="$(
       curl -fsS -H "$auth_header" \
-        "$api/zones/$zone_id/dns_records?per_page=100&page=$page&type=$type_q&name=$name_q"
+        "$api/zones/$zone_id/dns_records?$query"
     )"
-    total_pages="$(echo "$resp" | jq -r '.result_info.total_pages // 1')"
-    records_json="$(jq -s '.[0] + .[1]' <(echo "$records_json") <(echo "$resp" | jq '.result'))"
+    debug "records page $page response: $resp"
+    api_check_success "$resp"
+    total_pages="$(printf '%s' "$resp" | jq -r '.result_info.total_pages // 1')"
+    records_json="$(jq -s '.[0] + .[1]' <(printf '%s' "$records_json") <(printf '%s' "$resp" | api_result_array))"
     page=$((page + 1))
   done
   echo "$records_json"
@@ -117,21 +209,37 @@ get_zone() {
   zid="$(
     echo "$zones_json" \
       | jq -r --arg fqdn "$fqdn" '
-          .
-          | map(select($fqdn | endswith(.name)))
-          | sort_by(.name | length)
-          | last
-          | .id // empty
+          if type=="array" then
+            map(
+              select(type=="object")
+              | select(.name? and (.name | type=="string"))
+              | .name as $n
+              | select($fqdn | endswith($n))
+            )
+            | sort_by(.name | length)
+            | last
+            | .id // empty
+          else
+            empty
+          end
         '
   )"
   zname="$(
     echo "$zones_json" \
       | jq -r --arg fqdn "$fqdn" '
-          .
-          | map(select($fqdn | endswith(.name)))
-          | sort_by(.name | length)
-          | last
-          | .name // empty
+          if type=="array" then
+            map(
+              select(type=="object")
+              | select(.name? and (.name | type=="string"))
+              | .name as $n
+              | select($fqdn | endswith($n))
+            )
+            | sort_by(.name | length)
+            | last
+            | .name // empty
+          else
+            empty
+          end
         '
   )"
 
@@ -142,14 +250,19 @@ get_zone() {
 create_record() {
   local zone_id="$1" fqdn="$2" type="$3" content="$4"
 
-  local payload resp ok
+  local payload resp ok tags_json
+  tags_json="$(tags_to_json)"
   payload="$(jq -n \
     --arg type "$type" \
     --arg name "$fqdn" \
     --arg content "$content" \
     --argjson proxied "$(bool_to_json "$proxied")" \
     --argjson ttl "$(ttl_to_json "$ttl")" \
-    '{type:$type, name:$name, content:$content, proxied:$proxied, ttl:$ttl}'
+    --arg comment "$comment" \
+    --argjson tags "$tags_json" \
+    '{type:$type, name:$name, content:$content, proxied:$proxied, ttl:$ttl}
+     + (if $comment != "" then {comment:$comment} else {} end)
+     + (if ($tags | length) > 0 then {tags:$tags} else {} end)'
   )"
 
   resp="$(
@@ -161,20 +274,30 @@ create_record() {
   ok="$(echo "$resp" | jq -r '.success')"
   [[ "$ok" == "true" ]] || { echo "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2; exit 3; }
 
-  echo "$resp" | jq -r '.result | "created \(.type) \(.name) -> \(.content)  id=\(.id)  proxied=\(.proxied)  ttl=\(.ttl)"'
+  echo "$resp" | jq -r '
+    .result
+    | "created \(.type) \(.name) -> \(.content)  id=\(.id)  proxied=\(.proxied)  ttl=\(.ttl)"
+      + (if (.comment? // "") != "" then "  comment=\(.comment)" else "" end)
+      + (if ((.tags // []) | length) > 0 then "  tags=\((.tags // []) | join(","))" else "" end)
+  '
 }
 
 overwrite_record() {
   local zone_id="$1" record_id="$2" fqdn="$3" type="$4" content="$5"
 
-  local payload resp ok
+  local payload resp ok tags_json
+  tags_json="$(tags_to_json)"
   payload="$(jq -n \
     --arg type "$type" \
     --arg name "$fqdn" \
     --arg content "$content" \
     --argjson proxied "$(bool_to_json "$proxied")" \
     --argjson ttl "$(ttl_to_json "$ttl")" \
-    '{type:$type, name:$name, content:$content, proxied:$proxied, ttl:$ttl}'
+    --arg comment "$comment" \
+    --argjson tags "$tags_json" \
+    '{type:$type, name:$name, content:$content, proxied:$proxied, ttl:$ttl}
+     + (if $comment != "" then {comment:$comment} else {} end)
+     + (if ($tags | length) > 0 then {tags:$tags} else {} end)'
   )"
 
   resp="$(
@@ -186,7 +309,12 @@ overwrite_record() {
   ok="$(echo "$resp" | jq -r '.success')"
   [[ "$ok" == "true" ]] || { echo "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2; exit 3; }
 
-  echo "$resp" | jq -r '.result | "updated \(.type) \(.name) -> \(.content)  id=\(.id)  proxied=\(.proxied)  ttl=\(.ttl)"'
+  echo "$resp" | jq -r '
+    .result
+    | "updated \(.type) \(.name) -> \(.content)  id=\(.id)  proxied=\(.proxied)  ttl=\(.ttl)"
+      + (if (.comment? // "") != "" then "  comment=\(.comment)" else "" end)
+      + (if ((.tags // []) | length) > 0 then "  tags=\((.tags // []) | join(","))" else "" end)
+  '
 }
 
 delete_record() {
@@ -209,8 +337,8 @@ case "$cmd" in
         [[ $# -ge 3 ]] || { usage; exit 1; }
         fqdn="$1"; type="$2"; content="$3"; shift 3
 
-        rest=($(parse_common_flags "$@"))
-        [[ ${#rest[@]} -eq 0 ]] || die "Unknown argument: ${rest[*]}"
+        parse_common_flags "$@"
+        [[ ${#rest_args[@]} -eq 0 ]] || die "Unknown argument: ${rest_args[*]}"
 
         IFS="|" read -r zone_id zone_name < <(get_zone "$fqdn")
 
@@ -223,7 +351,7 @@ case "$cmd" in
         type_q="$(uri_encode "$type")"
         name_q="$(uri_encode "$fqdn")"
 
-        list_json="$(fetch_dns_records "$zone_id" "$type_q" "$name_q")"
+        list_json="$(fetch_dns_records "$zone_id" "$name_q" "$type_q")"
 
         count="$(echo "$list_json" | jq -r 'length')"
 
@@ -243,6 +371,44 @@ case "$cmd" in
           done
           echo "deduped: left only id=$keep_id" >&2
         fi
+        ;;
+      get)
+        [[ $# -ge 1 ]] || { usage; exit 1; }
+        fqdn="$1"; shift
+
+        type=""
+        if [[ $# -gt 0 && "$1" != --* ]]; then
+          type="$1"; shift
+        fi
+
+        parse_zone_flag "$@"
+        [[ ${#rest_args[@]} -eq 0 ]] || die "Unknown argument: ${rest_args[*]}"
+
+        IFS="|" read -r zone_id zone_name < <(get_zone "$fqdn")
+
+        name_q="$(uri_encode "$fqdn")"
+        type_q=""
+        if [[ -n "$type" ]]; then
+          type_q="$(uri_encode "$type")"
+        fi
+
+        list_json="$(fetch_dns_records "$zone_id" "$name_q" "$type_q")"
+        count="$(echo "$list_json" | jq -r 'length')"
+
+        if [[ "$count" == "0" ]]; then
+          if [[ -n "$type" ]]; then
+            die "No ${type} record(s) found for $fqdn in zone $zone_name."
+          fi
+          die "No records found for $fqdn in zone $zone_name."
+        fi
+
+        echo "$list_json" | jq -r '
+          .[]
+          | select(type=="object")
+          | "\(.type) \(.name) -> \(.content)  id=\(.id)  proxied=\(.proxied)  ttl=\(.ttl)"
+            + (if (.comment? // "") != "" then "  comment=\(.comment)" else "" end)
+            + (if ((.tags // []) | length) > 0 then "  tags=\((.tags // []) | join(","))" else "" end)
+        '
         ;;
       *)
         usage; exit 1;;
