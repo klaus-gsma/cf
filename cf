@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$script_dir/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$script_dir/.env"
+  set +a
+fi
+
+api="https://api.cloudflare.com/client/v4"
+: "${CF_API_TOKEN:?Set CF_API_TOKEN to a Cloudflare API token}"
+
+auth_header="Authorization: Bearer ${CF_API_TOKEN}"
+json_header="Content-Type: application/json"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  cf dns add <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--zone <zone>]
+  cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--zone <zone>]
+
+Defaults:
+  --proxied true
+  --ttl auto
+
+Examples:
+  cf dns add a.example.com A 1.2.3.4
+  cf dns set a.example.com A 1.2.3.4
+  cf dns set app.example.co.uk CNAME target.example.net --proxied false --ttl 300
+EOF
+}
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+if [[ $# -lt 1 ]]; then usage; exit 1; fi
+
+cmd="$1"; shift
+
+# Defaults requested
+proxied="true"
+ttl="auto"
+zone_hint=""
+
+parse_common_flags() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --proxied) proxied="${2:?}"; shift 2;;
+      --ttl) ttl="${2:?}"; shift 2;;
+      --zone) zone_hint="${2:?}"; shift 2;;
+      *) break;;
+    esac
+  done
+  echo "$@"
+}
+
+bool_to_json() {
+  [[ "$1" == "true" ]] && echo "true" || echo "false"
+}
+
+ttl_to_json() {
+  if [[ "$1" == "auto" ]]; then
+    # Cloudflare API uses 1 for "automatic"
+    echo "1"
+  else
+    echo "$1"
+  fi
+}
+
+uri_encode() {
+  # uses jq (already a dependency)
+  jq -rn --arg x "$1" '$x|@uri'
+}
+
+fetch_zones() {
+  local page=1 total_pages=1 resp zones_json="[]"
+  while [[ "$page" -le "$total_pages" ]]; do
+    resp="$(curl -fsS -H "$auth_header" "$api/zones?per_page=200&page=$page")"
+    total_pages="$(echo "$resp" | jq -r '.result_info.total_pages // 1')"
+    zones_json="$(jq -s '.[0] + .[1]' <(echo "$zones_json") <(echo "$resp" | jq '.result'))"
+    page=$((page + 1))
+  done
+  echo "$zones_json"
+}
+
+fetch_dns_records() {
+  local zone_id="$1" type_q="$2" name_q="$3"
+  local page=1 total_pages=1 resp records_json="[]"
+  while [[ "$page" -le "$total_pages" ]]; do
+    resp="$(
+      curl -fsS -H "$auth_header" \
+        "$api/zones/$zone_id/dns_records?per_page=100&page=$page&type=$type_q&name=$name_q"
+    )"
+    total_pages="$(echo "$resp" | jq -r '.result_info.total_pages // 1')"
+    records_json="$(jq -s '.[0] + .[1]' <(echo "$records_json") <(echo "$resp" | jq '.result'))"
+    page=$((page + 1))
+  done
+  echo "$records_json"
+}
+
+# Find zone id either by explicit --zone or best suffix match of fqdn
+get_zone() {
+  local fqdn="$1"
+  local zones_json
+  zones_json="$(fetch_zones)"
+
+  if [[ -n "$zone_hint" ]]; then
+    local zid
+    zid="$(echo "$zones_json" | jq -r --arg z "$zone_hint" '.[] | select(.name==$z) | .id' | head -n1)"
+    [[ -n "$zid" ]] || die "Could not find zone '$zone_hint' in this account (or token lacks Zone:Read)."
+    echo "$zid|$zone_hint"
+    return 0
+  fi
+
+  local zid zname
+  zid="$(
+    echo "$zones_json" \
+      | jq -r --arg fqdn "$fqdn" '
+          .
+          | map(select($fqdn | endswith(.name)))
+          | sort_by(.name | length)
+          | last
+          | .id // empty
+        '
+  )"
+  zname="$(
+    echo "$zones_json" \
+      | jq -r --arg fqdn "$fqdn" '
+          .
+          | map(select($fqdn | endswith(.name)))
+          | sort_by(.name | length)
+          | last
+          | .name // empty
+        '
+  )"
+
+  [[ -n "$zid" ]] || die "Could not find a Cloudflare zone matching '$fqdn' (or token lacks Zone:Read)."
+  echo "$zid|$zname"
+}
+
+create_record() {
+  local zone_id="$1" fqdn="$2" type="$3" content="$4"
+
+  local payload resp ok
+  payload="$(jq -n \
+    --arg type "$type" \
+    --arg name "$fqdn" \
+    --arg content "$content" \
+    --argjson proxied "$(bool_to_json "$proxied")" \
+    --argjson ttl "$(ttl_to_json "$ttl")" \
+    '{type:$type, name:$name, content:$content, proxied:$proxied, ttl:$ttl}'
+  )"
+
+  resp="$(
+    curl -fsS -X POST "$api/zones/$zone_id/dns_records" \
+      -H "$auth_header" -H "$json_header" \
+      --data "$payload"
+  )"
+
+  ok="$(echo "$resp" | jq -r '.success')"
+  [[ "$ok" == "true" ]] || { echo "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2; exit 3; }
+
+  echo "$resp" | jq -r '.result | "created \(.type) \(.name) -> \(.content)  id=\(.id)  proxied=\(.proxied)  ttl=\(.ttl)"'
+}
+
+overwrite_record() {
+  local zone_id="$1" record_id="$2" fqdn="$3" type="$4" content="$5"
+
+  local payload resp ok
+  payload="$(jq -n \
+    --arg type "$type" \
+    --arg name "$fqdn" \
+    --arg content "$content" \
+    --argjson proxied "$(bool_to_json "$proxied")" \
+    --argjson ttl "$(ttl_to_json "$ttl")" \
+    '{type:$type, name:$name, content:$content, proxied:$proxied, ttl:$ttl}'
+  )"
+
+  resp="$(
+    curl -fsS -X PUT "$api/zones/$zone_id/dns_records/$record_id" \
+      -H "$auth_header" -H "$json_header" \
+      --data "$payload"
+  )"
+
+  ok="$(echo "$resp" | jq -r '.success')"
+  [[ "$ok" == "true" ]] || { echo "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2; exit 3; }
+
+  echo "$resp" | jq -r '.result | "updated \(.type) \(.name) -> \(.content)  id=\(.id)  proxied=\(.proxied)  ttl=\(.ttl)"'
+}
+
+delete_record() {
+  local zone_id="$1" record_id="$2"
+  local resp ok
+  resp="$(
+    curl -fsS -X DELETE "$api/zones/$zone_id/dns_records/$record_id" \
+      -H "$auth_header"
+  )"
+  ok="$(echo "$resp" | jq -r '.success')"
+  [[ "$ok" == "true" ]] || { echo "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2; exit 3; }
+  echo "deleted id=$record_id"
+}
+
+case "$cmd" in
+  dns)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      add|set)
+        [[ $# -ge 3 ]] || { usage; exit 1; }
+        fqdn="$1"; type="$2"; content="$3"; shift 3
+
+        rest=($(parse_common_flags "$@"))
+        [[ ${#rest[@]} -eq 0 ]] || die "Unknown argument: ${rest[*]}"
+
+        IFS="|" read -r zone_id zone_name < <(get_zone "$fqdn")
+
+        if [[ "$sub" == "add" ]]; then
+          create_record "$zone_id" "$fqdn" "$type" "$content"
+          exit 0
+        fi
+
+        # set = upsert + de-dupe (same name+type only)
+        type_q="$(uri_encode "$type")"
+        name_q="$(uri_encode "$fqdn")"
+
+        list_json="$(fetch_dns_records "$zone_id" "$type_q" "$name_q")"
+
+        count="$(echo "$list_json" | jq -r 'length')"
+
+        if [[ "$count" == "0" ]]; then
+          create_record "$zone_id" "$fqdn" "$type" "$content"
+          exit 0
+        fi
+
+        # Pick the first record to keep/update, delete the rest.
+        keep_id="$(echo "$list_json" | jq -r '.[0].id')"
+        overwrite_record "$zone_id" "$keep_id" "$fqdn" "$type" "$content"
+
+        if [[ "$count" -gt 1 ]]; then
+          echo "Note: found $count existing ${type} record(s) for $fqdn in zone $zone_name; deleting extras." >&2
+          echo "$list_json" | jq -r '.[1:].[]?.id' | while read -r rid; do
+            delete_record "$zone_id" "$rid" >/dev/null
+          done
+          echo "deduped: left only id=$keep_id" >&2
+        fi
+        ;;
+      *)
+        usage; exit 1;;
+    esac
+    ;;
+  *)
+    usage; exit 1;;
+esac
