@@ -36,10 +36,28 @@ Usage:
   cf dns add <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
   cf dns get <fqdn> [<type>] [--zone <zone>]
   cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
+  cf cache rules list --zone <zone-name|zone-id> [--json]
+  cf cache rules get <rule-id|ref> --zone <zone-name|zone-id> [--json]
+  cf cache rules add --zone <zone-name|zone-id> --expression <expr> [--description <text>] [--params <json|@file>] [--cache true|false] [--ref <ref>] [--enabled true|false] [--before <rule-id|ref>|--after <rule-id|ref>|--first|--last|--index <n>]
+  cf cache rules update <rule-id|ref> --zone <zone-name|zone-id> [--expression <expr>] [--description <text>] [--params <json|@file>] [--cache true|false] [--ref <ref>] [--enabled true|false] [--before <rule-id|ref>|--after <rule-id|ref>|--first|--last|--index <n>]
+  cf cache rules enable <rule-id|ref> --zone <zone-name|zone-id>
+  cf cache rules disable <rule-id|ref> --zone <zone-name|zone-id>
+  cf cache rules delete <rule-id|ref> --zone <zone-name|zone-id> [--yes]
+  cf kv namespaces [list] [<glob>] [--account <account-id|account-name>]
+  cf kv list <namespace-name|namespace-id> [<glob>] [--account <account-id|account-name>]
+  cf kv get <namespace-name|namespace-id> <key> [--account <account-id|account-name>]
+  cf kv set <namespace-name|namespace-id> <key> <value> [--ttl <seconds>] [--expiration <unix-seconds>] [--metadata <json>] [--account <account-id|account-name>]
+  cf kv set <namespace-name|namespace-id> <key> (--file <path>|--stdin) [--ttl <seconds>] [--expiration <unix-seconds>] [--metadata <json>] [--account <account-id|account-name>]
+  cf kv delete <namespace-name|namespace-id> <key> [--account <account-id|account-name>]
+  cf kv delete <namespace-name|namespace-id> <glob> [--dry-run] [--yes] [--account <account-id|account-name>]
+  cf kv trunc <namespace-name|namespace-id> [--dry-run] [--yes] [--account <account-id|account-name>]
+  cf kv truncate <namespace-name|namespace-id> [--dry-run] [--yes] [--account <account-id|account-name>]
 
 Environment:
   CF_API_TOKEN
+  CF_ACCOUNT_ID (optional, used for KV commands)
   CF_DEBUG=1 (log raw API responses)
+  CF_KV_BULK_RETRIES (optional, retry count for bulk operations with unsuccessful keys; default: 5)
 
 Defaults:
   --proxied true
@@ -52,16 +70,103 @@ Examples:
   cf dns get a.example.com
   cf dns set a.example.com A 1.2.3.4
   cf dns set app.example.co.uk CNAME target.example.net --proxied false --ttl 300
+  cf cache rules list --zone example.com
+  cf cache rules add --zone example.com --expression '(http.host eq "example.com")' --description 'cache example.com' --params '{"cache":true}'
+  cf cache rules update <rule-id> --zone example.com --enabled false
+  cf cache rules delete <rule-id> --zone example.com --yes
+  cf kv namespaces
+  cf kv namespaces 'app-*'
+  cf kv list <namespace-name> 'user:*'
+  cf kv get <namespace-name> <key>
+  cf kv set <namespace-name> <key> <value>
+  cf kv set <namespace-name> <key> --file ./value.txt
+  echo -n '<value>' | cf kv set <namespace-name> <key> --stdin
+  cf kv set <namespace-name> <key> <value> --ttl 3600
+  cf kv set <namespace-name> <key> <value> --expiration <unix-seconds>
+  cf kv set <namespace-name> <key> <value> --metadata '{"env":"dev"}'
+  cf kv delete <namespace-name> <key>
+  cf kv delete <namespace-name> 'user:*' --dry-run
+  cf kv delete <namespace-name> 'user:*' --yes
+  cf kv truncate <namespace-name> --dry-run
+  cf kv truncate <namespace-name> --yes
 EOF
 }
 
 die() { echo "Error: $*" >&2; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing dependency: $1"
+}
 
 debug() {
   case "${CF_DEBUG:-}" in
     1|true|TRUE|yes|YES) echo "debug: $*" >&2 ;;
   esac
 }
+
+curl_kv_json_retry() {
+  local method="$1" url="$2" data="${3:-}"
+  local max_attempts="$kv_bulk_retries"
+  local attempt=1 delay=1 status retry_after
+  local hdr_file body_file
+
+  hdr_file="$(mktemp)"
+  body_file="$(mktemp)"
+  trap "rm -f '$hdr_file' '$body_file'; trap - RETURN" RETURN
+
+  while true; do
+    : >"$hdr_file"
+    : >"$body_file"
+
+    if [[ -n "$data" ]]; then
+      status="$(
+        curl -sS -X "$method" \
+          -D "$hdr_file" \
+          -o "$body_file" \
+          -w '%{http_code}' \
+          -H "$auth_header" -H "$json_header" \
+          --data "$data" \
+          "$url"
+      )"
+    else
+      status="$(
+        curl -sS -X "$method" \
+          -D "$hdr_file" \
+          -o "$body_file" \
+          -w '%{http_code}' \
+          -H "$auth_header" -H "$json_header" \
+          "$url"
+      )"
+    fi
+
+    if [[ "$status" == "429" || "$status" -ge 500 ]]; then
+      if [[ "$attempt" -ge "$max_attempts" ]]; then
+        cat "$body_file"
+        return 0
+      fi
+
+      retry_after="$(grep -i '^retry-after:' "$hdr_file" | head -n1 | sed -E 's/^[^:]*:[[:space:]]*//' | tr -d '\r' || true)"
+      if [[ "$retry_after" =~ ^[0-9]+$ ]]; then
+        echo "http retry $attempt/$max_attempts: $status (Retry-After ${retry_after}s)" >&2
+        sleep "$retry_after"
+      else
+        echo "http retry $attempt/$max_attempts: $status (sleep ${delay}s)" >&2
+        sleep "$delay"
+        delay=$((delay * 2))
+      fi
+
+      attempt=$((attempt + 1))
+      continue
+    fi
+
+    cat "$body_file"
+    return 0
+  done
+}
+
+require_cmd jq
+require_cmd curl
+require_cmd split
 
 if [[ $# -lt 1 ]]; then usage; exit 1; fi
 
@@ -73,6 +178,28 @@ ttl="auto"
 zone_hint=""
 comment=""
 tags=()
+account_hint="${CF_ACCOUNT_ID:-}"
+cache_phase="http_request_cache_settings"
+cache_json=0
+cache_yes=0
+cache_expression=""
+cache_description=""
+cache_description_set=0
+cache_params=""
+cache_cache=""
+cache_ref=""
+cache_ref_set=0
+cache_enabled=""
+cache_position_type=""
+cache_position_value=""
+kv_yes=0
+kv_dry_run=0
+kv_ttl=""
+kv_expiration=""
+kv_metadata=""
+kv_file=""
+kv_stdin=0
+kv_bulk_retries="${CF_KV_BULK_RETRIES:-5}"
 
 parse_common_flags() {
   local _tags
@@ -106,8 +233,98 @@ parse_zone_flag() {
   done
 }
 
+parse_kv_flags() {
+  rest_args=()
+  kv_yes=0
+  kv_dry_run=0
+  kv_ttl=""
+  kv_expiration=""
+  kv_metadata=""
+  kv_file=""
+  kv_stdin=0
+  [[ "$kv_bulk_retries" =~ ^[0-9]+$ ]] || die "CF_KV_BULK_RETRIES must be a non-negative integer (got: $kv_bulk_retries)"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --account|--account-id) account_hint="${2:?}"; shift 2;;
+      --account=*|--account-id=*) account_hint="${1#*=}"; shift;;
+      --yes|-y) kv_yes=1; shift;;
+      --dry-run|-n) kv_dry_run=1; shift;;
+      --ttl) kv_ttl="${2:?}"; shift 2;;
+      --expiration) kv_expiration="${2:?}"; shift 2;;
+      --metadata) kv_metadata="${2:?}"; shift 2;;
+      --file|--path) kv_file="${2:?}"; shift 2;;
+      --stdin) kv_stdin=1; shift;;
+      --) shift; while [[ $# -gt 0 ]]; do rest_args+=("$1"); shift; done; break;;
+      --*) die "Unknown argument: $1";;
+      *) rest_args+=("$1"); shift;;
+    esac
+  done
+}
+
+set_cache_position() {
+  local pos_type="$1" pos_value="${2:-}"
+  [[ -z "$cache_position_type" ]] || die "Use only one position flag: --before, --after, --first, --last, or --index."
+  cache_position_type="$pos_type"
+  cache_position_value="$pos_value"
+}
+
+parse_cache_flags() {
+  rest_args=()
+  cache_json=0
+  cache_yes=0
+  cache_expression=""
+  cache_description=""
+  cache_description_set=0
+  cache_params=""
+  cache_cache=""
+  cache_ref=""
+  cache_ref_set=0
+  cache_enabled=""
+  cache_position_type=""
+  cache_position_value=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --zone) zone_hint="${2:?}"; shift 2;;
+      --zone=*) zone_hint="${1#*=}"; shift;;
+      --json) cache_json=1; shift;;
+      --yes|-y) cache_yes=1; shift;;
+      --expression|--expr) cache_expression="${2:?}"; shift 2;;
+      --expression=*|--expr=*) cache_expression="${1#*=}"; shift;;
+      --description|--desc) cache_description="${2-}"; cache_description_set=1; shift 2;;
+      --description=*|--desc=*) cache_description="${1#*=}"; cache_description_set=1; shift;;
+      --params|--parameters|--action-parameters) cache_params="${2:?}"; shift 2;;
+      --params=*|--parameters=*|--action-parameters=*) cache_params="${1#*=}"; shift;;
+      --cache) cache_cache="${2:?}"; shift 2;;
+      --cache=*) cache_cache="${1#*=}"; shift;;
+      --ref) cache_ref="${2:?}"; cache_ref_set=1; shift 2;;
+      --ref=*) cache_ref="${1#*=}"; cache_ref_set=1; shift;;
+      --enabled) cache_enabled="${2:?}"; shift 2;;
+      --enabled=*) cache_enabled="${1#*=}"; shift;;
+      --before) set_cache_position before "${2:?}"; shift 2;;
+      --before=*) set_cache_position before "${1#*=}"; shift;;
+      --after) set_cache_position after "${2:?}"; shift 2;;
+      --after=*) set_cache_position after "${1#*=}"; shift;;
+      --first) set_cache_position before ""; shift;;
+      --last) set_cache_position after ""; shift;;
+      --index) set_cache_position index "${2:?}"; shift 2;;
+      --index=*) set_cache_position index "${1#*=}"; shift;;
+      --) shift; while [[ $# -gt 0 ]]; do rest_args+=("$1"); shift; done; break;;
+      --*) die "Unknown argument: $1";;
+      *) rest_args+=("$1"); shift;;
+    esac
+  done
+}
+
 bool_to_json() {
   [[ "$1" == "true" ]] && echo "true" || echo "false"
+}
+
+strict_bool_to_json() {
+  case "$1" in
+    true|TRUE|yes|YES|1) echo "true";;
+    false|FALSE|no|NO|0) echo "false";;
+    *) die "Expected boolean true or false (got: $1)";;
+  esac
 }
 
 ttl_to_json() {
@@ -139,6 +356,19 @@ api_check_success() {
   if [[ "$ok" != "true" ]]; then
     debug "api error response: $resp"
     printf '%s' "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2
+    exit 3
+  fi
+}
+
+api_check_success_with_hint() {
+  local resp="$1"
+  local hint="${2:-}"
+  local ok
+  ok="$(printf '%s' "$resp" | jq -r '.success // empty')"
+  if [[ "$ok" != "true" ]]; then
+    debug "api error response: $resp"
+    printf '%s' "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2
+    [[ -n "$hint" ]] && echo "Hint: $hint" >&2
     exit 3
   fi
 }
@@ -195,6 +425,12 @@ fetch_dns_records() {
 get_zone() {
   local fqdn="$1"
   local zones_json
+
+  if [[ -n "$zone_hint" ]] && is_hex_id "$zone_hint"; then
+    echo "$zone_hint|$zone_hint"
+    return 0
+  fi
+
   zones_json="$(fetch_zones)"
 
   if [[ -n "$zone_hint" ]]; then
@@ -245,6 +481,1285 @@ get_zone() {
 
   [[ -n "$zid" ]] || die "Could not find a Cloudflare zone matching '$fqdn' (or token lacks Zone:Read)."
   echo "$zid|$zname"
+}
+
+is_hex_id() {
+  [[ "$1" =~ ^[[:xdigit:]]{32}$ ]]
+}
+
+fetch_accounts() {
+  local page=1 total_pages=1 resp accounts_json="[]"
+  while [[ "$page" -le "$total_pages" ]]; do
+    resp="$(curl_kv_json_retry GET "$api/accounts?per_page=50&page=$page")"
+    debug "accounts page $page response: $resp"
+    api_check_success_with_hint "$resp" "If this fails with 403, your API token likely lacks Account:Read. For KV commands you can instead pass --account <account-id> or set CF_ACCOUNT_ID to avoid account listing."
+    total_pages="$(printf '%s' "$resp" | jq -r '.result_info.total_pages // 1')"
+    accounts_json="$(jq -s '.[0] + .[1]' <(printf '%s' "$accounts_json") <(printf '%s' "$resp" | api_result_array))"
+    page=$((page + 1))
+  done
+  echo "$accounts_json"
+}
+
+resolve_account() {
+  local hint="$1"
+  local accounts_json count account_id account_name matches_json match_count account_names
+
+  # If an account id is explicitly provided, skip account listing. This avoids
+  # requiring Account:Read permissions just to run KV operations.
+  if [[ -n "$hint" ]] && is_hex_id "$hint"; then
+    echo "$hint|$hint"
+    return 0
+  fi
+
+  accounts_json="$(fetch_accounts)"
+  count="$(echo "$accounts_json" | jq -r 'length')"
+  [[ "$count" -gt 0 ]] || die "No Cloudflare accounts found (or token lacks Account:Read)."
+
+  if [[ -n "$hint" ]]; then
+    matches_json="$(echo "$accounts_json" | jq -c --arg name "$hint" '[.[] | select((.name // "") == $name)]')"
+    match_count="$(echo "$matches_json" | jq -r 'length')"
+    if [[ "$match_count" -eq 1 ]]; then
+      account_id="$(echo "$matches_json" | jq -r '.[0].id')"
+      account_name="$(echo "$matches_json" | jq -r '.[0].name')"
+      echo "$account_id|$account_name"
+      return 0
+    fi
+    if [[ "$match_count" -gt 1 ]]; then
+      die "More than one account matches '$hint'; pass --account with a specific account id."
+    fi
+    die "Could not find account '$hint' (token can see $count account(s))."
+  fi
+
+  if [[ "$count" -eq 1 ]]; then
+    account_id="$(echo "$accounts_json" | jq -r '.[0].id')"
+    account_name="$(echo "$accounts_json" | jq -r '.[0].name')"
+    echo "$account_id|$account_name"
+    return 0
+  fi
+
+  account_names="$(echo "$accounts_json" | jq -r 'map(.name) | join(", ")')"
+  die "Multiple Cloudflare accounts found; pass --account <account-id|account-name> or set CF_ACCOUNT_ID. Available accounts: $account_names"
+}
+
+fetch_kv_namespaces() {
+  local account_id="$1"
+  local page=1 total_pages=1 resp namespaces_json="[]"
+  while [[ "$page" -le "$total_pages" ]]; do
+    resp="$(curl_kv_json_retry GET "$api/accounts/$account_id/storage/kv/namespaces?per_page=100&page=$page")"
+    debug "kv namespaces page $page response: $resp"
+    api_check_success_with_hint "$resp" "Ensure your API token is scoped to this account and includes Workers KV permissions (read is needed to resolve namespaces; edit is needed to delete keys)."
+    total_pages="$(printf '%s' "$resp" | jq -r '.result_info.total_pages // 1')"
+    namespaces_json="$(jq -s '.[0] + .[1]' <(printf '%s' "$namespaces_json") <(printf '%s' "$resp" | api_result_array))"
+    page=$((page + 1))
+  done
+  echo "$namespaces_json"
+}
+
+resolve_kv_namespace() {
+  local account_id="$1" namespace_ref="$2"
+  local namespaces_json by_id_json by_id_count by_name_json by_name_count namespace_id namespace_name
+
+  # If a namespace id is explicitly provided, skip namespace listing. This avoids
+  # requiring KV namespace list permissions just to operate on a known id.
+  if is_hex_id "$namespace_ref"; then
+    echo "$namespace_ref|$namespace_ref"
+    return 0
+  fi
+
+  namespaces_json="$(fetch_kv_namespaces "$account_id")"
+
+  by_name_json="$(echo "$namespaces_json" | jq -c --arg name "$namespace_ref" '[.[] | select((.title // "") == $name)]')"
+  by_name_count="$(echo "$by_name_json" | jq -r 'length')"
+  if [[ "$by_name_count" -eq 1 ]]; then
+    namespace_id="$(echo "$by_name_json" | jq -r '.[0].id')"
+    namespace_name="$(echo "$by_name_json" | jq -r '.[0].title // empty')"
+    echo "$namespace_id|${namespace_name:-$namespace_id}"
+    return 0
+  fi
+  if [[ "$by_name_count" -gt 1 ]]; then
+    die "More than one KV namespace has title '$namespace_ref'; pass the namespace id instead."
+  fi
+
+  die "Could not find KV namespace '$namespace_ref' in the selected account."
+}
+
+api_request_json() {
+  local method="$1" url="$2" data="${3:-}"
+  local resp
+
+  if [[ -n "$data" ]]; then
+    resp="$(
+      curl -sS -X "$method" "$url" \
+        -H "$auth_header" -H "$json_header" \
+        --data "$data"
+    )"
+  else
+    resp="$(
+      curl -sS -X "$method" "$url" \
+        -H "$auth_header" -H "$json_header"
+    )"
+  fi
+
+  debug "$method $url response: $resp"
+  api_check_success "$resp"
+  printf '%s\n' "$resp"
+}
+
+api_get_json_or_404() {
+  local url="$1"
+  local body_file status resp
+
+  body_file="$(mktemp)"
+  trap "rm -f '$body_file'; trap - RETURN" RETURN
+  status="$(
+    curl -sS \
+      -o "$body_file" \
+      -w '%{http_code}' \
+      -H "$auth_header" -H "$json_header" \
+      "$url"
+  )"
+  resp="$(cat "$body_file")"
+  debug "GET $url status=$status response: $resp"
+
+  if [[ "$status" == "404" ]]; then
+    return 4
+  fi
+  if [[ "$status" -lt 200 || "$status" -ge 300 ]]; then
+    if jq -e . >/dev/null 2>&1 < "$body_file"; then
+      printf '%s' "$resp" | jq -r '.errors[]? | "- \(.message)"' >&2 || true
+    else
+      echo "HTTP $status" >&2
+      cat "$body_file" >&2
+    fi
+    exit 3
+  fi
+
+  api_check_success "$resp"
+  printf '%s\n' "$resp"
+}
+
+cache_resolve_zone() {
+  local zone_id zone_name
+
+  [[ -n "$zone_hint" ]] || die "cache rules commands require --zone <zone-name|zone-id>."
+  IFS="|" read -r zone_id zone_name < <(get_zone "$zone_hint")
+  [[ -n "$zone_name" ]] || zone_name="$zone_id"
+  echo "$zone_id|$zone_name"
+}
+
+cache_fetch_ruleset() {
+  local zone_id="$1"
+  local resp
+
+  if ! resp="$(api_get_json_or_404 "$api/zones/$zone_id/rulesets/phases/$cache_phase/entrypoint")"; then
+    return 4
+  fi
+  printf '%s' "$resp" | jq -c '.result'
+}
+
+cache_ruleset_rules_count() {
+  jq -r '(.rules // []) | length'
+}
+
+cache_validate_params_json() {
+  local raw="$1" path
+
+  if [[ "$raw" == @* ]]; then
+    path="${raw#@}"
+    [[ -f "$path" ]] || die "Cache rule params file not found: $path"
+    jq -c 'if type=="object" then . else error("cache rule params must be a JSON object") end' "$path" 2>/dev/null \
+      || die "--params must be a JSON object (example: '{\"cache\":true}')."
+    return 0
+  fi
+
+  printf '%s' "$raw" | jq -c 'if type=="object" then . else error("cache rule params must be a JSON object") end' 2>/dev/null \
+    || die "--params must be a JSON object (example: '{\"cache\":true}')."
+}
+
+cache_effective_params_json() {
+  local params_json cache_json_value
+
+  if [[ -n "$cache_params" ]]; then
+    params_json="$(cache_validate_params_json "$cache_params")"
+  else
+    params_json='{}'
+  fi
+
+  if [[ -n "$cache_cache" ]]; then
+    cache_json_value="$(strict_bool_to_json "$cache_cache")"
+    params_json="$(printf '%s' "$params_json" | jq -c --argjson cache "$cache_json_value" '. + {cache:$cache}')"
+  fi
+
+  if [[ "$params_json" == "{}" ]]; then
+    params_json='{"cache":true}'
+  fi
+
+  printf '%s\n' "$params_json"
+}
+
+cache_find_rule_json() {
+  local ruleset_json="$1" rule_ref="$2"
+  local matches count
+
+  matches="$(
+    printf '%s' "$ruleset_json" \
+      | jq -c --arg ref "$rule_ref" '[.rules[]? | select((.id // "") == $ref or (.ref // "") == $ref)]'
+  )"
+  count="$(printf '%s' "$matches" | jq -r 'length')"
+  [[ "$count" -gt 0 ]] || die "Could not find cache rule '$rule_ref'. Use 'cf cache rules list --zone <zone>' to see rule IDs and refs."
+  [[ "$count" -eq 1 ]] || die "More than one cache rule matches '$rule_ref'; pass the rule id."
+  printf '%s' "$matches" | jq -c '.[0]'
+}
+
+cache_rule_id_for_ref() {
+  local ruleset_json="$1" rule_ref="$2"
+  cache_find_rule_json "$ruleset_json" "$rule_ref" | jq -r '.id'
+}
+
+cache_position_json() {
+  local ruleset_json="$1"
+  local rule_id
+
+  case "$cache_position_type" in
+    "")
+      echo '{}'
+      ;;
+    before|after)
+      if [[ -n "$cache_position_value" ]]; then
+        rule_id="$(cache_rule_id_for_ref "$ruleset_json" "$cache_position_value")"
+      else
+        rule_id=""
+      fi
+      jq -cn --arg type "$cache_position_type" --arg id "$rule_id" '{($type): $id}'
+      ;;
+    index)
+      [[ "$cache_position_value" =~ ^[0-9]+$ ]] || die "--index must be a positive integer."
+      [[ "$cache_position_value" -ge 1 ]] || die "--index must be 1 or greater."
+      jq -cn --argjson idx "$cache_position_value" '{index: $idx}'
+      ;;
+    *)
+      die "Unsupported cache rule position: $cache_position_type"
+      ;;
+  esac
+}
+
+cache_strip_rule_for_patch() {
+  jq -c '
+    {
+      action: "set_cache_settings",
+      expression: .expression,
+      action_parameters: (.action_parameters // {"cache": true})
+    }
+    + (if has("description") then {description: .description} else {} end)
+    + (if has("enabled") then {enabled: .enabled} else {} end)
+    + (if has("ref") then {ref: .ref} else {} end)
+  '
+}
+
+cache_new_rule_payload() {
+  local params_json="$1" position_json="${2:-}"
+  local enabled_json has_desc_json has_ref_json has_position_json
+
+  [[ -n "$position_json" ]] || position_json='{}'
+
+  enabled_json="true"
+  if [[ -n "$cache_enabled" ]]; then
+    enabled_json="$(strict_bool_to_json "$cache_enabled")"
+  fi
+  has_desc_json=false
+  [[ "$cache_description_set" -eq 1 ]] && has_desc_json=true
+  has_ref_json=false
+  [[ "$cache_ref_set" -eq 1 ]] && has_ref_json=true
+  has_position_json="$(printf '%s' "$position_json" | jq -r 'length > 0')"
+
+  jq -cn \
+    --arg expression "$cache_expression" \
+    --arg description "$cache_description" \
+    --arg ref "$cache_ref" \
+    --argjson params "$params_json" \
+    --argjson enabled "$enabled_json" \
+    --argjson has_desc "$has_desc_json" \
+    --argjson has_ref "$has_ref_json" \
+    --argjson position "$position_json" \
+    --argjson has_position "$has_position_json" '
+      {
+        action: "set_cache_settings",
+        expression: $expression,
+        action_parameters: $params,
+        enabled: $enabled
+      }
+      + (if $has_desc then {description: $description} else {} end)
+      + (if $has_ref then {ref: $ref} else {} end)
+      + (if $has_position then {position: $position} else {} end)
+    '
+}
+
+cache_updated_rule_payload() {
+  local existing_rule="$1" position_json="${2:-}"
+  local params_json enabled_json has_params_json has_expr_json has_desc_json has_enabled_json has_ref_json has_position_json
+
+  [[ -n "$position_json" ]] || position_json='{}'
+
+  has_params_json=false
+  params_json='{}'
+  if [[ -n "$cache_params" || -n "$cache_cache" ]]; then
+    params_json="$(cache_effective_params_json)"
+    has_params_json=true
+  fi
+
+  has_expr_json=false
+  [[ -n "$cache_expression" ]] && has_expr_json=true
+
+  has_desc_json=false
+  [[ "$cache_description_set" -eq 1 ]] && has_desc_json=true
+
+  has_enabled_json=false
+  enabled_json=false
+  if [[ -n "$cache_enabled" ]]; then
+    enabled_json="$(strict_bool_to_json "$cache_enabled")"
+    has_enabled_json=true
+  fi
+
+  has_ref_json=false
+  [[ "$cache_ref_set" -eq 1 ]] && has_ref_json=true
+
+  has_position_json="$(printf '%s' "$position_json" | jq -r 'length > 0')"
+
+  printf '%s' "$existing_rule" \
+    | cache_strip_rule_for_patch \
+    | jq -c \
+        --arg expression "$cache_expression" \
+        --arg description "$cache_description" \
+        --arg ref "$cache_ref" \
+        --argjson params "$params_json" \
+        --argjson enabled "$enabled_json" \
+        --argjson has_expr "$has_expr_json" \
+        --argjson has_desc "$has_desc_json" \
+        --argjson has_params "$has_params_json" \
+        --argjson has_enabled "$has_enabled_json" \
+        --argjson has_ref "$has_ref_json" \
+        --argjson position "$position_json" \
+        --argjson has_position "$has_position_json" '
+          .
+          + (if $has_expr then {expression: $expression} else {} end)
+          + (if $has_desc then {description: $description} else {} end)
+          + (if $has_params then {action_parameters: $params} else {} end)
+          + (if $has_enabled then {enabled: $enabled} else {} end)
+          + (if $has_ref then {ref: $ref} else {} end)
+          + (if $has_position then {position: $position} else {} end)
+        '
+}
+
+cache_print_rules_human() {
+  local ruleset_json="$1"
+  local count
+
+  count="$(printf '%s' "$ruleset_json" | cache_ruleset_rules_count)"
+  if [[ "$count" -eq 0 ]]; then
+    echo "no cache rules found"
+    return 0
+  fi
+
+  printf '%s' "$ruleset_json" | jq -r '
+    (.rules // [])
+    | to_entries[]
+    | (.key + 1) as $idx
+    | .value
+    | [
+        ($idx|tostring),
+        ((if has("enabled") then .enabled else true end)|tostring),
+        (.id // ""),
+        (.ref // "-"),
+        (.description // ""),
+        (.expression // ""),
+        ((.action_parameters // {}) | tojson)
+      ]
+    | @tsv
+  ' | while IFS=$'\t' read -r idx enabled id ref description expression params; do
+    printf '%s. enabled=%s id=%s ref=%s' "$idx" "$enabled" "$id" "$ref"
+    [[ -n "$description" ]] && printf ' description=%q' "$description"
+    printf ' expression=%q params=%s\n' "$expression" "$params"
+  done
+}
+
+cache_print_rule_summary() {
+  local prefix="$1" rule_json="$2"
+  printf '%s' "$rule_json" | jq -r --arg prefix "$prefix" '
+    $prefix
+    + " id=" + (.id // "")
+    + (if (.ref // "") != "" then " ref=" + .ref else "" end)
+    + " enabled=" + ((if has("enabled") then .enabled else true end) | tostring)
+    + (if (.description // "") != "" then " description=" + .description else "" end)
+  '
+}
+
+cache_find_rule_after_mutation() {
+  local ruleset_json="$1" previous_count="${2:-0}"
+  local rule_ref="${3:-}"
+
+  if [[ -n "$rule_ref" ]]; then
+    if printf '%s' "$ruleset_json" | jq -e --arg ref "$rule_ref" '.rules[]? | select((.id // "") == $ref or (.ref // "") == $ref)' >/dev/null; then
+      cache_find_rule_json "$ruleset_json" "$rule_ref"
+      return 0
+    fi
+  fi
+
+  printf '%s' "$ruleset_json" | jq -c --argjson idx "$previous_count" '
+    if ((.rules // []) | length) > $idx then
+      .rules[$idx]
+    else
+      (.rules // [])[-1]
+    end
+  '
+}
+
+cache_result_has_rules() {
+  jq -e 'has("rules") and (.rules | type == "array")' >/dev/null
+}
+
+run_cache_rules_list_command() {
+  local zone_id zone_name ruleset_json
+
+  parse_cache_flags "$@"
+  [[ ${#rest_args[@]} -eq 0 ]] || die "Unknown argument: ${rest_args[*]}"
+  [[ "$cache_yes" -eq 0 && -z "$cache_expression" && "$cache_description_set" -eq 0 && -z "$cache_params" && -z "$cache_cache" && "$cache_ref_set" -eq 0 && -z "$cache_enabled" && -z "$cache_position_type" ]] \
+    || die "Unsupported flag(s) for cache rules list."
+
+  IFS="|" read -r zone_id zone_name < <(cache_resolve_zone)
+  if ! ruleset_json="$(cache_fetch_ruleset "$zone_id")"; then
+    if [[ "$cache_json" -eq 1 ]]; then
+      echo '[]'
+    else
+      echo "no cache rules found"
+    fi
+    return 0
+  fi
+
+  if [[ "$cache_json" -eq 1 ]]; then
+    printf '%s' "$ruleset_json" | jq -c '.rules // []'
+  else
+    cache_print_rules_human "$ruleset_json"
+  fi
+}
+
+run_cache_rules_get_command() {
+  local rule_ref zone_id zone_name ruleset_json rule_json
+
+  parse_cache_flags "$@"
+  [[ ${#rest_args[@]} -eq 1 ]] || { usage; exit 1; }
+  [[ "$cache_yes" -eq 0 && -z "$cache_expression" && "$cache_description_set" -eq 0 && -z "$cache_params" && -z "$cache_cache" && "$cache_ref_set" -eq 0 && -z "$cache_enabled" && -z "$cache_position_type" ]] \
+    || die "Unsupported flag(s) for cache rules get."
+  rule_ref="${rest_args[0]}"
+
+  IFS="|" read -r zone_id zone_name < <(cache_resolve_zone)
+  if ! ruleset_json="$(cache_fetch_ruleset "$zone_id")"; then
+    die "No cache rules entry point exists for zone '$zone_name'."
+  fi
+  rule_json="$(cache_find_rule_json "$ruleset_json" "$rule_ref")"
+
+  if [[ "$cache_json" -eq 1 ]]; then
+    printf '%s\n' "$rule_json"
+  else
+    printf '%s\n' "$rule_json" | jq .
+  fi
+}
+
+run_cache_rules_add_command() {
+  local zone_id zone_name ruleset_json ruleset_id params_json position_json rule_payload resp result_json previous_count=0 created_rule
+
+  parse_cache_flags "$@"
+  [[ ${#rest_args[@]} -eq 0 ]] || die "Unknown argument: ${rest_args[*]}"
+  [[ -n "$cache_expression" ]] || die "cache rules add requires --expression <expr>."
+  [[ "$cache_yes" -eq 0 ]] || die "--yes is not supported for cache rules add."
+
+  IFS="|" read -r zone_id zone_name < <(cache_resolve_zone)
+  params_json="$(cache_effective_params_json)"
+
+  if ruleset_json="$(cache_fetch_ruleset "$zone_id")"; then
+    ruleset_id="$(printf '%s' "$ruleset_json" | jq -r '.id')"
+    previous_count="$(printf '%s' "$ruleset_json" | cache_ruleset_rules_count)"
+    position_json="$(cache_position_json "$ruleset_json")"
+    rule_payload="$(cache_new_rule_payload "$params_json" "$position_json")"
+    resp="$(api_request_json POST "$api/zones/$zone_id/rulesets/$ruleset_id/rules" "$rule_payload")"
+  else
+    if [[ "$cache_position_type" == "before" || "$cache_position_type" == "after" || "$cache_position_type" == "index" ]]; then
+      [[ -z "$cache_position_value" && "$cache_position_type" != "index" ]] || die "Cannot position a cache rule relative to another rule before the cache rules entry point exists."
+    fi
+    rule_payload="$(cache_new_rule_payload "$params_json" '{}')"
+    resp="$(
+      api_request_json POST "$api/zones/$zone_id/rulesets" "$(
+        jq -cn --argjson rule "$rule_payload" --arg phase "$cache_phase" '
+          {
+            name: "Cache Rules",
+            description: "Set cache settings for incoming requests",
+            kind: "zone",
+            phase: $phase,
+            rules: [$rule]
+          }
+        '
+      )"
+    )"
+  fi
+
+  result_json="$(printf '%s' "$resp" | jq -c '.result')"
+  if [[ "$cache_json" -eq 1 ]]; then
+    printf '%s\n' "$result_json"
+  else
+    if printf '%s' "$result_json" | cache_result_has_rules; then
+      created_rule="$(cache_find_rule_after_mutation "$result_json" "$previous_count" "$cache_ref")"
+    else
+      created_rule="$result_json"
+    fi
+    cache_print_rule_summary "created cache rule" "$created_rule"
+  fi
+}
+
+run_cache_rules_update_command() {
+  local rule_ref zone_id zone_name ruleset_json ruleset_id rule_id existing_rule position_json rule_payload resp result_json updated_rule
+
+  parse_cache_flags "$@"
+  [[ ${#rest_args[@]} -eq 1 ]] || { usage; exit 1; }
+  [[ "$cache_yes" -eq 0 ]] || die "--yes is not supported for cache rules update."
+  [[ -n "$cache_expression" || "$cache_description_set" -eq 1 || -n "$cache_params" || -n "$cache_cache" || "$cache_ref_set" -eq 1 || -n "$cache_enabled" || -n "$cache_position_type" ]] \
+    || die "cache rules update needs at least one change flag."
+  rule_ref="${rest_args[0]}"
+
+  IFS="|" read -r zone_id zone_name < <(cache_resolve_zone)
+  if ! ruleset_json="$(cache_fetch_ruleset "$zone_id")"; then
+    die "No cache rules entry point exists for zone '$zone_name'."
+  fi
+  ruleset_id="$(printf '%s' "$ruleset_json" | jq -r '.id')"
+  existing_rule="$(cache_find_rule_json "$ruleset_json" "$rule_ref")"
+  rule_id="$(printf '%s' "$existing_rule" | jq -r '.id')"
+  position_json="$(cache_position_json "$ruleset_json")"
+  rule_payload="$(cache_updated_rule_payload "$existing_rule" "$position_json")"
+
+  resp="$(api_request_json PATCH "$api/zones/$zone_id/rulesets/$ruleset_id/rules/$rule_id" "$rule_payload")"
+  result_json="$(printf '%s' "$resp" | jq -c '.result')"
+  if [[ "$cache_json" -eq 1 ]]; then
+    printf '%s\n' "$result_json"
+  else
+    if printf '%s' "$result_json" | cache_result_has_rules; then
+      updated_rule="$(cache_find_rule_json "$result_json" "${cache_ref:-$rule_id}")"
+    else
+      updated_rule="$result_json"
+    fi
+    cache_print_rule_summary "updated cache rule" "$updated_rule"
+  fi
+}
+
+run_cache_rules_enabled_command() {
+  local enabled_value="$1" rule_ref
+  shift
+  rule_ref="${1:-}"
+  [[ -n "$rule_ref" ]] || { usage; exit 1; }
+  shift || true
+  run_cache_rules_update_command "$rule_ref" --enabled "$enabled_value" "$@"
+}
+
+run_cache_rules_delete_command() {
+  local rule_ref zone_id zone_name ruleset_json ruleset_id rule_id existing_rule resp result_json
+
+  parse_cache_flags "$@"
+  [[ ${#rest_args[@]} -eq 1 ]] || { usage; exit 1; }
+  [[ -z "$cache_expression" && "$cache_description_set" -eq 0 && -z "$cache_params" && -z "$cache_cache" && "$cache_ref_set" -eq 0 && -z "$cache_enabled" && -z "$cache_position_type" ]] \
+    || die "Unsupported flag(s) for cache rules delete."
+  rule_ref="${rest_args[0]}"
+
+  IFS="|" read -r zone_id zone_name < <(cache_resolve_zone)
+  if ! ruleset_json="$(cache_fetch_ruleset "$zone_id")"; then
+    die "No cache rules entry point exists for zone '$zone_name'."
+  fi
+  ruleset_id="$(printf '%s' "$ruleset_json" | jq -r '.id')"
+  existing_rule="$(cache_find_rule_json "$ruleset_json" "$rule_ref")"
+  rule_id="$(printf '%s' "$existing_rule" | jq -r '.id')"
+
+  if [[ "$cache_yes" -ne 1 ]]; then
+    cache_print_rule_summary "refusing to delete cache rule without --yes:" "$existing_rule" >&2
+    exit 2
+  fi
+
+  resp="$(api_request_json DELETE "$api/zones/$zone_id/rulesets/$ruleset_id/rules/$rule_id")"
+  result_json="$(printf '%s' "$resp" | jq -c '.result')"
+  if [[ "$cache_json" -eq 1 ]]; then
+    printf '%s\n' "$result_json"
+  else
+    echo "deleted cache rule id=$rule_id"
+  fi
+}
+
+kv_list_keys_to_file() {
+  local account_id="$1" namespace_id="$2" out_file="$3" prefix="${4:-}"
+  local cursor="" resp next_cursor query page=1 total=0 keys_on_page
+
+  : > "$out_file"
+  while true; do
+    query="limit=1000"
+    if [[ -n "$prefix" ]]; then
+      query="$query&prefix=$(uri_encode "$prefix")"
+    fi
+    if [[ -n "$cursor" ]]; then
+      query="$query&cursor=$(uri_encode "$cursor")"
+    fi
+
+    resp="$(curl_kv_json_retry GET "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/keys?$query")"
+    debug "kv keys page $page response: $resp"
+    api_check_success_with_hint "$resp" "Listing keys requires Workers KV read access on the account."
+
+    printf '%s' "$resp" | jq -r '.result[]? | .name // empty' >> "$out_file"
+    keys_on_page="$(printf '%s' "$resp" | jq -r '(.result // []) | if type=="array" then length else 0 end')"
+    total=$((total + keys_on_page))
+
+    next_cursor="$(printf '%s' "$resp" | jq -r '.result_info.cursor // .cursor // empty')"
+    if [[ -z "$next_cursor" || "$next_cursor" == "null" ]]; then
+      break
+    fi
+    if [[ "$next_cursor" == "$cursor" ]]; then
+      break
+    fi
+    cursor="$next_cursor"
+    page=$((page + 1))
+  done
+
+  echo "$total"
+}
+
+kv_glob_prefix() {
+  local pattern="${1:-}"
+  local prefix="" c
+  local i
+  for ((i = 0; i < ${#pattern}; i++)); do
+    c="${pattern:$i:1}"
+    case "$c" in
+      "*"|"?"|"[") break;;
+      *) prefix+="$c";;
+    esac
+  done
+  echo "$prefix"
+}
+
+kv_is_glob() {
+  case "$1" in
+    *"*"*|*"?"*|*"["*) return 0;;
+    *) return 1;;
+  esac
+}
+
+kv_write_matching_keys_file() {
+  local in_file="$1" pattern="$2" out_file="$3"
+  local count=0 key
+
+  : > "$out_file"
+  while IFS= read -r key; do
+    [[ -n "$key" ]] || continue
+    if [[ -z "$pattern" || "$key" == $pattern ]]; then
+      printf '%s\n' "$key" >> "$out_file"
+      count=$((count + 1))
+    fi
+  done < "$in_file"
+
+  echo "$count"
+}
+
+kv_print_matching_keys_file() {
+  local in_file="$1" pattern="$2"
+  local key
+  while IFS= read -r key; do
+    [[ -n "$key" ]] || continue
+    if [[ -z "$pattern" || "$key" == $pattern ]]; then
+      printf '%s\n' "$key"
+    fi
+  done < "$in_file"
+}
+
+kv_delete_single_key() {
+  local account_id="$1" namespace_id="$2" key="$3"
+  local key_enc resp
+
+  key_enc="$(uri_encode "$key")"
+  resp="$(
+    curl -sS -X DELETE \
+      "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/values/$key_enc" \
+      -H "$auth_header"
+  )"
+  debug "kv delete key response: $resp"
+  api_check_success_with_hint "$resp" "Deleting a key requires Workers KV edit access on the account."
+  echo "deleted '$key'"
+}
+
+kv_put_single_key() {
+  local account_id="$1" namespace_id="$2" key="$3" value="$4"
+  local key_enc resp
+
+  key_enc="$(uri_encode "$key")"
+  resp="$(
+    curl -sS -X PUT \
+      "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/values/$key_enc" \
+      -H "$auth_header" \
+      --data-binary "$value"
+  )"
+  debug "kv put key response: $resp"
+  api_check_success_with_hint "$resp" "Writing a key requires Workers KV edit access on the account."
+  echo "set '$key'"
+}
+
+kv_put_single_key_file() {
+  local account_id="$1" namespace_id="$2" key="$3" file_path="$4"
+  local key_enc resp
+
+  [[ -f "$file_path" ]] || die "File not found: $file_path"
+  key_enc="$(uri_encode "$key")"
+  resp="$(
+    curl -sS -X PUT \
+      "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/values/$key_enc" \
+      -H "$auth_header" \
+      --data-binary "@$file_path"
+  )"
+  debug "kv put key (file) response: $resp"
+  api_check_success_with_hint "$resp" "Writing a key requires Workers KV edit access on the account."
+  echo "set '$key' (from file)"
+}
+
+kv_put_single_key_stdin() {
+  local account_id="$1" namespace_id="$2" key="$3"
+  local key_enc resp
+
+  key_enc="$(uri_encode "$key")"
+  resp="$(
+    curl -sS -X PUT \
+      "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/values/$key_enc" \
+      -H "$auth_header" \
+      --data-binary @-
+  )"
+  debug "kv put key (stdin) response: $resp"
+  api_check_success_with_hint "$resp" "Writing a key requires Workers KV edit access on the account."
+  echo "set '$key' (from stdin)"
+}
+
+kv_bulk_put_single_key() {
+  local account_id="$1" namespace_id="$2" key="$3" value="$4"
+  local expiration_ttl="${5:-}" expiration="${6:-}" metadata="${7:-}"
+  local payload attempted resp successful_count unsuccessful_json unsuccessful_count
+
+  payload="$(
+    jq -n \
+      --arg key "$key" \
+      --arg value "$value" \
+      --arg ttl "$expiration_ttl" \
+      --arg exp "$expiration" \
+      --arg meta "$metadata" '
+        [
+          ({ key: $key, value: $value }
+            + (if $ttl != "" then { expiration_ttl: ($ttl|tonumber) } else {} end)
+            + (if $ttl == "" and $exp != "" then { expiration: ($exp|tonumber) } else {} end)
+            + (if $meta != "" then { metadata: ($meta|fromjson) } else {} end)
+          )
+        ]
+      '
+  )"
+  attempted="$(printf '%s' "$payload" | jq -r 'length')"
+
+  resp="$(curl_kv_json_retry PUT "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/bulk" "$payload")"
+  debug "kv bulk put response: $resp"
+  api_check_success_with_hint "$resp" "Bulk write requires Workers KV edit access on the account."
+
+  successful_count="$(printf '%s' "$resp" | jq -r '.result.successful_key_count // empty')"
+  unsuccessful_json="$(printf '%s' "$resp" | jq -c '.result.unsuccessful_keys // []')"
+  if [[ -z "$successful_count" || "$successful_count" == "null" ]]; then
+    unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+    successful_count=$((attempted - unsuccessful_count))
+  fi
+
+  echo "$attempted|$successful_count|$unsuccessful_json"
+}
+
+kv_bulk_put_single_key_file() {
+  local account_id="$1" namespace_id="$2" key="$3" file_path="$4"
+  local expiration_ttl="${5:-}" expiration="${6:-}" metadata="${7:-}"
+  local payload attempted resp successful_count unsuccessful_json unsuccessful_count
+
+  [[ -f "$file_path" ]] || die "File not found: $file_path"
+  payload="$(
+    jq -n \
+      --arg key "$key" \
+      --rawfile value "$file_path" \
+      --arg ttl "$expiration_ttl" \
+      --arg exp "$expiration" \
+      --arg meta "$metadata" '
+        [
+          ({ key: $key, value: $value }
+            + (if $ttl != "" then { expiration_ttl: ($ttl|tonumber) } else {} end)
+            + (if $ttl == "" and $exp != "" then { expiration: ($exp|tonumber) } else {} end)
+            + (if $meta != "" then { metadata: ($meta|fromjson) } else {} end)
+          )
+        ]
+      '
+  )"
+  attempted="$(printf '%s' "$payload" | jq -r 'length')"
+
+  resp="$(curl_kv_json_retry PUT "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/bulk" "$payload")"
+  debug "kv bulk put (file) response: $resp"
+  api_check_success_with_hint "$resp" "Bulk write requires Workers KV edit access on the account."
+
+  successful_count="$(printf '%s' "$resp" | jq -r '.result.successful_key_count // empty')"
+  unsuccessful_json="$(printf '%s' "$resp" | jq -c '.result.unsuccessful_keys // []')"
+  if [[ -z "$successful_count" || "$successful_count" == "null" ]]; then
+    unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+    successful_count=$((attempted - unsuccessful_count))
+  fi
+
+  echo "$attempted|$successful_count|$unsuccessful_json"
+}
+
+kv_get_single_key() {
+  local account_id="$1" namespace_id="$2" key="$3"
+  local key_enc tmp_body tmp_hdr status
+
+  key_enc="$(uri_encode "$key")"
+  tmp_body="$(mktemp)"
+  tmp_hdr="$(mktemp)"
+  trap "rm -f '$tmp_body' '$tmp_hdr'; trap - RETURN" RETURN
+
+  status="$(
+    curl -sS \
+      -D "$tmp_hdr" \
+      -o "$tmp_body" \
+      -w '%{http_code}' \
+      -H "$auth_header" \
+      "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/values/$key_enc"
+  )"
+  debug "kv get key status: $status"
+
+  # If this looks like the standard Cloudflare API response envelope, unwrap it.
+  if jq -e 'type=="object" and has("success") and has("result") and has("errors") and has("messages")' >/dev/null 2>&1 < "$tmp_body"; then
+    if jq -e '.success == true' >/dev/null 2>&1 < "$tmp_body"; then
+      if jq -e '.result | type=="string"' >/dev/null 2>&1 < "$tmp_body"; then
+        jq -r '.result' < "$tmp_body"
+        return 0
+      fi
+      if jq -e '.result | type=="object" and has("value") and (.value | type=="string")' >/dev/null 2>&1 < "$tmp_body"; then
+        jq -r '.result.value' < "$tmp_body"
+        return 0
+      fi
+      jq -c '.result' < "$tmp_body"
+      return 0
+    fi
+    api_check_success_with_hint "$(cat "$tmp_body")" "Reading a key requires Workers KV read access on the account."
+  fi
+
+  if [[ "$status" -ge 200 && "$status" -lt 300 ]]; then
+    cat "$tmp_body"
+    return 0
+  fi
+
+  if jq -e . >/dev/null 2>&1 < "$tmp_body"; then
+    printf '%s' "$(cat "$tmp_body")" | jq -r '.errors[]? | "- \(.message)"' >&2 || true
+    echo "Hint: Reading a key requires Workers KV read access on the account." >&2
+    exit 3
+  fi
+
+  echo "HTTP $status" >&2
+  cat "$tmp_body" >&2
+  exit 3
+}
+
+kv_bulk_delete_file() {
+  local account_id="$1" namespace_id="$2" keys_file="$3"
+  local payload attempted resp successful_count unsuccessful_json unsuccessful_count
+
+  payload="$(jq -Rsc 'split("\n") | map(select(length>0))' < "$keys_file")"
+  attempted="$(printf '%s' "$payload" | jq -r 'length')"
+  if [[ "$attempted" -eq 0 ]]; then
+    echo "0|0|[]"
+    return 0
+  fi
+
+  resp="$(curl_kv_json_retry DELETE "$api/accounts/$account_id/storage/kv/namespaces/$namespace_id/bulk" "$payload")"
+  debug "kv bulk delete response: $resp"
+  api_check_success_with_hint "$resp" "Bulk delete requires Workers KV edit access on the account."
+
+  successful_count="$(printf '%s' "$resp" | jq -r '.result.successful_key_count // empty')"
+  unsuccessful_json="$(printf '%s' "$resp" | jq -c '.result.unsuccessful_keys // []')"
+  if [[ -z "$successful_count" || "$successful_count" == "null" ]]; then
+    unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+    successful_count=$((attempted - unsuccessful_count))
+  fi
+
+  echo "$attempted|$successful_count|$unsuccessful_json"
+}
+
+kv_truncate_namespace() {
+  local namespace_ref="$1" yes="${2:-0}" dry_run="${3:-0}"
+  local account_id account_name namespace_id namespace_name keys_file chunk_dir retry_file total_keys=0
+  local attempted successful unsuccessful_json unsuccessful_count deleted_total=0
+  local attempt delay
+
+  IFS="|" read -r account_id account_name < <(resolve_account "$account_hint")
+  IFS="|" read -r namespace_id namespace_name < <(resolve_kv_namespace "$account_id" "$namespace_ref")
+  [[ -n "$account_name" ]] || account_name="$account_id"
+  [[ -n "$namespace_name" ]] || namespace_name="$namespace_id"
+
+  keys_file="$(mktemp)"
+  chunk_dir="$(mktemp -d)"
+  retry_file="$(mktemp)"
+  trap "rm -f '$keys_file' '$retry_file'; rm -rf '$chunk_dir'; trap - RETURN" RETURN
+
+  total_keys="$(kv_list_keys_to_file "$account_id" "$namespace_id" "$keys_file")"
+  if [[ "$total_keys" -eq 0 ]]; then
+    echo "namespace '$namespace_name' ($namespace_id) is already empty in account '$account_name' ($account_id)"
+    return 0
+  fi
+
+  if [[ "$dry_run" -eq 1 ]]; then
+    echo "would delete $total_keys key(s) from namespace '$namespace_name' ($namespace_id) in account '$account_name' ($account_id)" >&2
+    cat "$keys_file"
+    return 0
+  fi
+
+  if [[ "$yes" -ne 1 ]]; then
+    echo "Refusing to truncate namespace '$namespace_name' ($namespace_id) without --yes." >&2
+    echo "Run with --dry-run to preview keys, or re-run with --yes to delete all keys." >&2
+    echo "Example key(s):" >&2
+    head -n 20 "$keys_file" >&2 || true
+    exit 2
+  fi
+
+  echo "deleting $total_keys key(s) from namespace '$namespace_name' ($namespace_id) in account '$account_name' ($account_id)"
+  split -l 10000 "$keys_file" "$chunk_dir/chunk."
+
+  for chunk_file in "$chunk_dir"/chunk.*; do
+    [[ -f "$chunk_file" ]] || continue
+    IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_delete_file "$account_id" "$namespace_id" "$chunk_file")
+    deleted_total=$((deleted_total + successful))
+    unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+    if [[ "$unsuccessful_count" -gt 0 ]]; then
+      printf '%s' "$unsuccessful_json" | jq -r '.[]' >"$retry_file"
+      attempt=1
+      delay=1
+      while [[ "$unsuccessful_count" -gt 0 && "$attempt" -le "$kv_bulk_retries" ]]; do
+        echo "retry $attempt/$kv_bulk_retries: $unsuccessful_count unsuccessful key(s) (sleep ${delay}s)" >&2
+        sleep "$delay"
+        IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_delete_file "$account_id" "$namespace_id" "$retry_file")
+        deleted_total=$((deleted_total + successful))
+        unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+        printf '%s' "$unsuccessful_json" | jq -r '.[]' >"$retry_file"
+        attempt=$((attempt + 1))
+        delay=$((delay * 2))
+      done
+      if [[ "$unsuccessful_count" -gt 0 ]]; then
+        printf '%s' "$unsuccessful_json" | jq -r '.[]' >&2
+        die "Bulk delete returned $unsuccessful_count unsuccessful key(s) even after retries. Truncate incomplete after deleting $deleted_total key(s)."
+      fi
+    fi
+    echo "deleted $deleted_total / $total_keys"
+  done
+
+  echo "truncated namespace '$namespace_name' ($namespace_id): deleted $deleted_total key(s)"
+}
+
+run_kv_truncate_command() {
+  parse_kv_flags "$@"
+  if [[ -n "$kv_ttl" || -n "$kv_expiration" || -n "$kv_metadata" || -n "$kv_file" || "$kv_stdin" -eq 1 ]]; then
+    die "Unsupported flag(s) for kv truncate."
+  fi
+  if [[ "$kv_dry_run" -eq 1 && "$kv_yes" -eq 1 ]]; then
+    die "Use either --dry-run or --yes, not both."
+  fi
+  if [[ ${#rest_args[@]} -ne 1 ]]; then
+    usage
+    exit 1
+  fi
+  kv_truncate_namespace "${rest_args[0]}" "$kv_yes" "$kv_dry_run"
+}
+
+run_kv_list_command() {
+  local namespace_ref pattern prefix account_id account_name namespace_id namespace_name keys_file
+
+  parse_kv_flags "$@"
+  if [[ "$kv_yes" -eq 1 || "$kv_dry_run" -eq 1 || -n "$kv_ttl" || -n "$kv_expiration" || -n "$kv_metadata" || -n "$kv_file" || "$kv_stdin" -eq 1 ]]; then
+    die "Unsupported flag(s) for kv list."
+  fi
+  if [[ ${#rest_args[@]} -lt 1 || ${#rest_args[@]} -gt 2 ]]; then
+    usage
+    exit 1
+  fi
+  namespace_ref="${rest_args[0]}"
+  pattern="${rest_args[1]:-}"
+
+  IFS="|" read -r account_id account_name < <(resolve_account "$account_hint")
+  IFS="|" read -r namespace_id namespace_name < <(resolve_kv_namespace "$account_id" "$namespace_ref")
+
+  keys_file="$(mktemp)"
+  trap "rm -f '$keys_file'; trap - RETURN" RETURN
+
+  prefix="$(kv_glob_prefix "$pattern")"
+  kv_list_keys_to_file "$account_id" "$namespace_id" "$keys_file" "$prefix" >/dev/null
+  kv_print_matching_keys_file "$keys_file" "$pattern"
+}
+
+run_kv_namespaces_list_command() {
+  local pattern account_id account_name namespaces_json title id
+
+  parse_kv_flags "$@"
+  if [[ "$kv_yes" -eq 1 || "$kv_dry_run" -eq 1 || -n "$kv_ttl" || -n "$kv_expiration" || -n "$kv_metadata" || -n "$kv_file" || "$kv_stdin" -eq 1 ]]; then
+    die "Unsupported flag(s) for kv namespaces list."
+  fi
+  if [[ ${#rest_args[@]} -gt 1 ]]; then
+    usage
+    exit 1
+  fi
+  pattern="${rest_args[0]:-}"
+
+  IFS="|" read -r account_id account_name < <(resolve_account "$account_hint")
+  namespaces_json="$(fetch_kv_namespaces "$account_id")"
+
+  echo "$namespaces_json" | jq -r '.[]? | "\(.title // "")\t\(.id // "")"' | while IFS=$'\t' read -r title id; do
+    [[ -n "$id" ]] || continue
+    [[ -n "$title" ]] || title="$id"
+    if [[ -z "$pattern" || "$title" == $pattern || "$id" == $pattern ]]; then
+      printf '%s\t%s\n' "$title" "$id"
+    fi
+  done
+}
+
+run_kv_get_command() {
+  local namespace_ref key account_id account_name namespace_id namespace_name
+
+  parse_kv_flags "$@"
+  if [[ "$kv_yes" -eq 1 || "$kv_dry_run" -eq 1 || -n "$kv_ttl" || -n "$kv_expiration" || -n "$kv_metadata" || -n "$kv_file" || "$kv_stdin" -eq 1 ]]; then
+    die "Unsupported flag(s) for kv get."
+  fi
+  if [[ ${#rest_args[@]} -ne 2 ]]; then
+    usage
+    exit 1
+  fi
+  namespace_ref="${rest_args[0]}"
+  key="${rest_args[1]}"
+
+  IFS="|" read -r account_id account_name < <(resolve_account "$account_hint")
+  IFS="|" read -r namespace_id namespace_name < <(resolve_kv_namespace "$account_id" "$namespace_ref")
+  kv_get_single_key "$account_id" "$namespace_id" "$key"
+}
+
+run_kv_set_command() {
+  local namespace_ref key value account_id account_name namespace_id namespace_name
+  local expiration_ttl="" expiration="" metadata_compact="" metadata_size now
+  local attempted successful unsuccessful_json unsuccessful_count attempt delay
+  local tmp_value_file
+
+  parse_kv_flags "$@"
+  if [[ "$kv_yes" -eq 1 ]]; then
+    die "--yes is not supported for kv set."
+  fi
+  if [[ -n "$kv_file" && "$kv_stdin" -eq 1 ]]; then
+    die "Use either --file/--path or --stdin, not both."
+  fi
+
+  if [[ -n "$kv_ttl" ]]; then
+    [[ "$kv_ttl" =~ ^[0-9]+$ ]] || die "--ttl must be an integer number of seconds."
+    [[ "$kv_ttl" -ge 60 ]] || die "--ttl must be at least 60 seconds."
+    expiration_ttl="$kv_ttl"
+  fi
+  if [[ -n "$kv_expiration" ]]; then
+    [[ "$kv_expiration" =~ ^[0-9]+$ ]] || die "--expiration must be an integer UNIX timestamp (seconds)."
+    now="$(date +%s)"
+    [[ "$kv_expiration" -ge $((now + 60)) ]] || die "--expiration must be at least 60 seconds in the future."
+    expiration="$kv_expiration"
+  fi
+  # TTL takes precedence over expiration, matching Wrangler behavior.
+  if [[ -n "$expiration_ttl" ]]; then
+    expiration=""
+  fi
+  if [[ -n "$kv_metadata" ]]; then
+    if ! metadata_compact="$(printf '%s' "$kv_metadata" | jq -c 'if type=="object" then . else error("metadata must be an object") end' 2>/dev/null)"; then
+      die "--metadata must be a JSON object (example: '{\"env\":\"dev\"}')."
+    fi
+    metadata_size="$(printf '%s' "$metadata_compact" | wc -c | tr -d ' ')"
+    [[ "$metadata_size" -le 1024 ]] || die "--metadata exceeds 1024 bytes (Workers KV metadata limit)."
+  fi
+
+  if [[ -n "$kv_file" || "$kv_stdin" -eq 1 ]]; then
+    if [[ ${#rest_args[@]} -ne 2 ]]; then
+      usage
+      exit 1
+    fi
+    namespace_ref="${rest_args[0]}"
+    key="${rest_args[1]}"
+    value=""
+  else
+    if [[ ${#rest_args[@]} -ne 3 ]]; then
+      usage
+      exit 1
+    fi
+    namespace_ref="${rest_args[0]}"
+    key="${rest_args[1]}"
+    value="${rest_args[2]}"
+  fi
+
+  if [[ "$kv_dry_run" -eq 1 ]]; then
+    IFS="|" read -r account_id account_name < <(resolve_account "$account_hint")
+    IFS="|" read -r namespace_id namespace_name < <(resolve_kv_namespace "$account_id" "$namespace_ref")
+    echo "would set key '$key' in namespace '$namespace_name' ($namespace_id) in account '$account_name' ($account_id)" >&2
+    [[ -n "$expiration_ttl" ]] && echo "  ttl: $expiration_ttl" >&2
+    [[ -n "$expiration" ]] && echo "  expiration: $expiration" >&2
+    [[ -n "$metadata_compact" ]] && echo "  metadata: $metadata_compact" >&2
+    if [[ -n "$kv_file" ]]; then
+      echo "  value: from file $kv_file" >&2
+    elif [[ "$kv_stdin" -eq 1 ]]; then
+      echo "  value: from stdin" >&2
+    else
+      echo "  value: (inline)" >&2
+    fi
+    return 0
+  fi
+
+  IFS="|" read -r account_id account_name < <(resolve_account "$account_hint")
+  IFS="|" read -r namespace_id namespace_name < <(resolve_kv_namespace "$account_id" "$namespace_ref")
+
+  if [[ -n "$expiration_ttl" || -n "$expiration" || -n "$metadata_compact" ]]; then
+    # Use the bulk API (single-key payload) to support ttl/expiration/metadata.
+    if [[ -n "$kv_file" ]]; then
+      IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_put_single_key_file "$account_id" "$namespace_id" "$key" "$kv_file" "$expiration_ttl" "$expiration" "$metadata_compact")
+    elif [[ "$kv_stdin" -eq 1 ]]; then
+      tmp_value_file="$(mktemp)"
+      trap "rm -f '$tmp_value_file'; trap - RETURN" RETURN
+      cat >"$tmp_value_file"
+      IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_put_single_key_file "$account_id" "$namespace_id" "$key" "$tmp_value_file" "$expiration_ttl" "$expiration" "$metadata_compact")
+    else
+      IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_put_single_key "$account_id" "$namespace_id" "$key" "$value" "$expiration_ttl" "$expiration" "$metadata_compact")
+    fi
+
+    unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+    if [[ "$unsuccessful_count" -gt 0 ]]; then
+      attempt=1
+      delay=1
+      while [[ "$unsuccessful_count" -gt 0 && "$attempt" -le "$kv_bulk_retries" ]]; do
+        echo "retry $attempt/$kv_bulk_retries: bulk put returned $unsuccessful_count unsuccessful key(s) (sleep ${delay}s)" >&2
+        sleep "$delay"
+        if [[ -n "$kv_file" ]]; then
+          IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_put_single_key_file "$account_id" "$namespace_id" "$key" "$kv_file" "$expiration_ttl" "$expiration" "$metadata_compact")
+        elif [[ "$kv_stdin" -eq 1 ]]; then
+          IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_put_single_key_file "$account_id" "$namespace_id" "$key" "$tmp_value_file" "$expiration_ttl" "$expiration" "$metadata_compact")
+        else
+          IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_put_single_key "$account_id" "$namespace_id" "$key" "$value" "$expiration_ttl" "$expiration" "$metadata_compact")
+        fi
+        unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+        attempt=$((attempt + 1))
+        delay=$((delay * 2))
+      done
+      if [[ "$unsuccessful_count" -gt 0 ]]; then
+        printf '%s' "$unsuccessful_json" | jq -r '.[]' >&2
+        die "Bulk put returned $unsuccessful_count unsuccessful key(s) even after retries."
+      fi
+    fi
+    echo "set '$key'"
+    return 0
+  fi
+
+  if [[ -n "$kv_file" ]]; then
+    kv_put_single_key_file "$account_id" "$namespace_id" "$key" "$kv_file"
+  elif [[ "$kv_stdin" -eq 1 ]]; then
+    kv_put_single_key_stdin "$account_id" "$namespace_id" "$key"
+  else
+    kv_put_single_key "$account_id" "$namespace_id" "$key" "$value"
+  fi
+}
+
+run_kv_delete_command() {
+  local namespace_ref key_or_glob prefix account_id account_name namespace_id namespace_name
+  local keys_file matched_file chunk_dir total_listed matched_count attempted successful unsuccessful_json unsuccessful_count deleted_total=0
+  local retry_file attempt delay
+
+  parse_kv_flags "$@"
+  if [[ -n "$kv_ttl" || -n "$kv_expiration" || -n "$kv_metadata" || -n "$kv_file" || "$kv_stdin" -eq 1 ]]; then
+    die "Unsupported flag(s) for kv delete."
+  fi
+  if [[ ${#rest_args[@]} -ne 2 ]]; then
+    usage
+    exit 1
+  fi
+  namespace_ref="${rest_args[0]}"
+  key_or_glob="${rest_args[1]}"
+
+  IFS="|" read -r account_id account_name < <(resolve_account "$account_hint")
+  IFS="|" read -r namespace_id namespace_name < <(resolve_kv_namespace "$account_id" "$namespace_ref")
+
+  if ! kv_is_glob "$key_or_glob"; then
+    if [[ "$kv_dry_run" -eq 1 ]]; then
+      echo "would delete '$key_or_glob'" >&2
+      return 0
+    fi
+    kv_delete_single_key "$account_id" "$namespace_id" "$key_or_glob"
+    return 0
+  fi
+
+  if [[ "$kv_dry_run" -eq 1 && "$kv_yes" -eq 1 ]]; then
+    die "Use either --dry-run or --yes, not both."
+  fi
+
+  keys_file="$(mktemp)"
+  matched_file="$(mktemp)"
+  chunk_dir="$(mktemp -d)"
+  retry_file="$(mktemp)"
+  trap "rm -f '$keys_file' '$matched_file' '$retry_file'; rm -rf '$chunk_dir'; trap - RETURN" RETURN
+
+  prefix="$(kv_glob_prefix "$key_or_glob")"
+  total_listed="$(kv_list_keys_to_file "$account_id" "$namespace_id" "$keys_file" "$prefix")"
+  if [[ "$total_listed" -eq 0 ]]; then
+    echo "no keys found"
+    return 0
+  fi
+
+  matched_count="$(kv_write_matching_keys_file "$keys_file" "$key_or_glob" "$matched_file")"
+  if [[ "$matched_count" -eq 0 ]]; then
+    echo "no matching keys"
+    return 0
+  fi
+
+  if [[ "$kv_dry_run" -eq 1 ]]; then
+    echo "would delete $matched_count key(s) matching '$key_or_glob' from namespace '$namespace_name' ($namespace_id)" >&2
+    cat "$matched_file"
+    return 0
+  fi
+
+  if [[ "$kv_yes" -ne 1 ]]; then
+    echo "Refusing to delete $matched_count key(s) matching '$key_or_glob' without --yes." >&2
+    echo "Run with --dry-run to preview keys, or re-run with --yes to delete." >&2
+    echo "Example key(s):" >&2
+    head -n 20 "$matched_file" >&2 || true
+    exit 2
+  fi
+
+  echo "deleting $matched_count key(s) matching '$key_or_glob'"
+  split -l 10000 "$matched_file" "$chunk_dir/chunk."
+  for chunk_file in "$chunk_dir"/chunk.*; do
+    [[ -f "$chunk_file" ]] || continue
+    IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_delete_file "$account_id" "$namespace_id" "$chunk_file")
+    deleted_total=$((deleted_total + successful))
+    unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+    if [[ "$unsuccessful_count" -gt 0 ]]; then
+      printf '%s' "$unsuccessful_json" | jq -r '.[]' >"$retry_file"
+      attempt=1
+      delay=1
+      while [[ "$unsuccessful_count" -gt 0 && "$attempt" -le "$kv_bulk_retries" ]]; do
+        echo "retry $attempt/$kv_bulk_retries: $unsuccessful_count unsuccessful key(s) (sleep ${delay}s)" >&2
+        sleep "$delay"
+        IFS='|' read -r attempted successful unsuccessful_json < <(kv_bulk_delete_file "$account_id" "$namespace_id" "$retry_file")
+        deleted_total=$((deleted_total + successful))
+        unsuccessful_count="$(printf '%s' "$unsuccessful_json" | jq -r 'length')"
+        printf '%s' "$unsuccessful_json" | jq -r '.[]' >"$retry_file"
+        attempt=$((attempt + 1))
+        delay=$((delay * 2))
+      done
+      if [[ "$unsuccessful_count" -gt 0 ]]; then
+        printf '%s' "$unsuccessful_json" | jq -r '.[]' >&2
+        die "Bulk delete returned $unsuccessful_count unsuccessful key(s) even after retries. Delete incomplete after deleting $deleted_total key(s)."
+      fi
+    fi
+    echo "deleted $deleted_total / $matched_count"
+  done
+
+  echo "deleted $deleted_total key(s)"
 }
 
 create_record() {
@@ -409,6 +1924,72 @@ case "$cmd" in
             + (if (.comment? // "") != "" then "  comment=\(.comment)" else "" end)
             + (if ((.tags // []) | length) > 0 then "  tags=\((.tags // []) | join(","))" else "" end)
         '
+        ;;
+      *)
+        usage; exit 1;;
+    esac
+    ;;
+  cache)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      rules|rule)
+        sub="${1:-}"; shift || true
+        case "$sub" in
+          list|ls)
+            run_cache_rules_list_command "$@"
+            ;;
+          get|show)
+            run_cache_rules_get_command "$@"
+            ;;
+          add|create)
+            run_cache_rules_add_command "$@"
+            ;;
+          update|set)
+            run_cache_rules_update_command "$@"
+            ;;
+          enable)
+            run_cache_rules_enabled_command true "$@"
+            ;;
+          disable)
+            run_cache_rules_enabled_command false "$@"
+            ;;
+          delete|del|rm)
+            run_cache_rules_delete_command "$@"
+            ;;
+          *)
+            usage; exit 1;;
+        esac
+        ;;
+      *)
+        usage; exit 1;;
+    esac
+    ;;
+  kv)
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      namespaces|namespace|ns)
+        if [[ "${1:-}" == "list" || "${1:-}" == "ls" ]]; then
+          shift || true
+        fi
+        run_kv_namespaces_list_command "$@"
+        ;;
+      list|ls)
+        run_kv_list_command "$@"
+        ;;
+      get)
+        run_kv_get_command "$@"
+        ;;
+      set)
+        run_kv_set_command "$@"
+        ;;
+      delete|del|rm)
+        run_kv_delete_command "$@"
+        ;;
+      truc)
+        die "Unknown kv subcommand 'truc' (did you mean 'trunc'?)"
+        ;;
+      trunc|truncate)
+        run_kv_truncate_command "$@"
         ;;
       *)
         usage; exit 1;;
