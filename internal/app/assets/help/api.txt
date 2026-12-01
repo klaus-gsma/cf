@@ -1,0 +1,47 @@
+Usage:
+  cf api <endpoint> [-X <method>] [options]
+  cf api <method> <endpoint> [options]
+
+Endpoint:
+  A path below https://api.cloudflare.com/client/v4. Full URLs are accepted only
+  for that exact API origin. Use {account_id} and {zone_id} placeholders with
+  --account/CF_ACCOUNT_ID and --zone/CF_ZONE_ID.
+
+Request options:
+  -X, --method <method>       HTTP method (default: GET, or POST with a body)
+  -q, --query <name=value>   Add a URL-encoded query parameter; repeatable
+  -d, --data <json|@file|->  Send JSON from a value, file, or stdin
+      --data-binary <value|@file|->
+                              Send an arbitrary request body
+  -F, --form <name=value>    Add a multipart form field; repeatable
+  -H, --header <header>      Add a request header; repeatable
+      --account <id|name>    Resolve {account_id}
+      --zone <id|name>       Resolve {zone_id}
+      --retry <count>        Retry HTTP 429 and 5xx responses
+
+Response options:
+      --result               Print only the standard envelope's result
+      --jq <filter>          Filter a JSON response with jq
+      --paginate             Fetch every page and print one combined result array
+      --max-pages <count>    Limit --paginate requests (default: 1000)
+  -i, --include              Print response headers before the body
+  -o, --output <path>        Write the unmodified response body to a file
+      --dry-run              Resolve and print the request without sending it
+
+Output:
+  Valid JSON is pretty-printed with json_pp when stdout is a terminal (or jq
+  when json_pp is unavailable). Pipes, redirections, and --output are not
+  reformatted. Non-JSON responses are always emitted unchanged.
+
+Examples:
+  cf api /zones/{zone_id}/dns_records --zone example.com -q type=A --result
+  cf api POST /accounts/{account_id}/storage/kv/namespaces \
+    --account <account> -d '{"title":"app"}'
+  cf api POST /accounts/{account_id}/images/v1 \
+    --account <account> -F file=@image.png
+  cf api /accounts/{account_id}/workers/scripts/<script>/content \
+    --account <account> -o worker.js
+
+API reference and full OpenAPI schema:
+  https://developers.cloudflare.com/api/
+  https://github.com/cloudflare/api-schemas

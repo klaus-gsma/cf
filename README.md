@@ -1,0 +1,1055 @@
+# cf
+
+`cf` is a Go command-line client for Cloudflare. It provides focused commands
+for DNS, zone settings, Rules Lists, Cache Rules, WAF managed rules, WordPress caching, Workers KV,
+user profiles, dashboard navigation, AI Gateway and its billing, and R2, plus a generic client for every
+Cloudflare REST API endpoint below `https://api.cloudflare.com/client/v4`.
+
+## Build and configuration
+
+Go 1.24 or newer is required to build the executable:
+
+```bash
+./scripts/build
+```
+
+When changing the source, review and stage the intended changes, including new
+files, before running `./scripts/check` and `./scripts/build`. Both commands use
+the staged snapshot; unstaged edits are not included when changes are staged.
+
+The build is written to `./cf`. Repository builds embed the exact staged Git
+tree as `cf-git-tree-<tree-id>` in the Go build ID; inspect it with
+`go tool buildid ./cf`. Create an owner-readable-only `.env` beside the
+executable and add a scoped API token:
+
+```bash
+install -m 600 .env.example .env
+./cf auth verify
+```
+
+Protect an existing dotenv file with `chmod 600 .env`. When `CF_CONFIG_FILE`
+points to a managed secret mount or another credential file, apply equivalent
+access controls so only the intended user can read it.
+
+`CF_API_TOKEN` and the standard `CLOUDFLARE_API_TOKEN` alias are supported. For
+legacy Global API Key authentication, set both `CF_API_KEY` and `CF_API_EMAIL`,
+or their `CLOUDFLARE_API_KEY` and `CLOUDFLARE_EMAIL` aliases. A configured API
+token takes precedence. Every variable present in the process environment,
+including one explicitly set to an empty value, takes precedence over the
+dotenv file.
+
+Set `CF_CONFIG_FILE` to load another dotenv file. The parser accepts ordinary
+assignments and `export` prefixes, but deliberately does not execute shell code.
+Because the default `.env` is resolved beside the executable, a copied `cf`
+remains self-contained when its configuration is copied with it.
+
+The executable embeds Bash, Zsh, and Fish completion definitions, detailed
+help, and the API completion catalog. It therefore remains fully usable when
+copied without the repository. `CF_COMPLETION_ASSET_DIR` can override the
+embedded completion definition and `cf-api.tsv` for local development. A
+completion definition is shell code, so point this override only to a trusted
+directory. Set it to an empty value in the process environment to force the
+embedded assets even if the dotenv file contains an override.
+
+Runtime HTTP uses Go's standard library and does not require `curl`, `split`,
+or Bash. File and stdin request bodies, multipart file parts, KV file values,
+and `api --output` downloads use bounded-memory streaming. The optional
+`api --jq` transformation invokes `jq`. External CNAME resolution uses `dig`,
+`host`, or `getent` when available. These helpers and platform browser openers
+receive a sanitized environment without exported Cloudflare or R2/AWS
+credential families.
+
+The API layer follows Cloudflare's v4 authentication and response-envelope
+conventions. Cache Rules use the `http_request_cache_settings` phase and
+`set_cache_settings` action, while DNS records and Workers KV operations use
+their documented REST resources:
+
+- [Cloudflare API fundamentals](https://developers.cloudflare.com/fundamentals/api/)
+- [Create Cache Rules with the API](https://developers.cloudflare.com/cache/how-to/cache-rules/create-api/)
+- [Manage DNS records](https://developers.cloudflare.com/dns/manage-dns-records/)
+- [Workers KV REST API](https://developers.cloudflare.com/api/resources/kv/)
+
+## Account selection and core commands
+
+Persist the default account used by account-scoped commands:
+
+```bash
+cf use "My Cloudflare Account"
+cf use
+cf use --clear
+```
+
+Account names are resolved through `GET /accounts`; a 32-character account ID
+can be selected directly. `cf use` updates `CF_ACCOUNT_ID` in the configured
+dotenv file while preserving unrelated settings. An explicitly exported
+`CF_ACCOUNT_ID` takes precedence over the saved selection.
+
+The generic API client accepts an API path or method plus path. Credentials are
+sent only to Cloudflare's fixed API origin; unrelated absolute URLs are
+rejected to prevent credential leakage:
+
+```bash
+cf api /zones --query name=example.com --result
+cf api PATCH /zones/{zone_id}/settings/always_use_https \
+  --zone example.com --data '{"value":"on"}'
+cf api /accounts/{account_id}/workers/scripts \
+  --account "My Cloudflare Account" --paginate
+```
+
+`{account_id}` and `{zone_id}` placeholders are resolved from explicit IDs,
+names, or configured defaults. The client supports JSON and binary bodies,
+multipart forms, pagination, bounded retries, raw downloads, and result-only or
+`jq` output. Valid JSON is pretty-printed when written directly to a terminal;
+pipes, redirections, and `--output` preserve the original response bytes.
+`--retry` and `CF_API_RETRIES` accept at most 20 retries. Retry delays are
+cancellable and capped at Cloudflare's five-minute global rate-limit window;
+response headers must arrive within 30 seconds, while response bodies remain
+streamable under the command context.
+
+Focused command families include:
+
+```bash
+cf dns get www.example.com A
+cf dns get https://www.example.com/ A
+cf settings audit cloudflare-baseline.json --fail-on-findings
+cf list items add trusted_networks 192.0.2.0/24 --comment 'London office'
+cf cache rules list --zone example.com
+cf cache wordpress plan www.example.com --zone example.com
+cf kv namespaces
+```
+
+`dns get` accepts a hostname or a URL. For URL-shaped input, only the hostname
+is used for zone inference and DNS record filtering.
+
+Use `cf --help` for the complete command summary. Add `--help` (or `-h`) to
+any command for its arguments, all supported options, defaults, behavior, and
+examples. A parent command includes the full instructions for every descendant:
+
+```bash
+cf dns add --help              # Only DNS record creation
+cf dns --help                  # All DNS commands, including CAA subcommands
+cf dns caa --help              # Only the CAA command family
+cf list items add --help       # One nested subcommand
+cf dns add www.example.com A 192.0.2.1 --help
+```
+
+Help works before supplying required arguments and without credentials, network
+access, or a valid configuration file. Aliases show the same help as their
+canonical commands. Option values are kept literal (for example,
+`--comment '--help'`), and `--` ends help-flag scanning. The help hierarchy follows
+Cloudflare's [command and product help guidance](https://developers.cloudflare.com/cf/get-started/resources/),
+while describing this client's own supported syntax.
+
+The generic endpoint catalog is sourced from
+Cloudflare's [API reference](https://developers.cloudflare.com/api/) and
+[OpenAPI schema](https://github.com/cloudflare/api-schemas).
+
+## AI Gateway and billing
+
+Use `aig` to manage gateways and their shared account credit balance:
+
+```bash
+cf aig list
+cf aig get my-gateway
+cf aig create my-gateway workers_ai_billing_mode=unified
+cf aig update my-gateway collect_logs=false cache_ttl=300
+cf aig url my-gateway openai
+cf aig delete my-gateway --yes
+
+cf aig balance
+cf aig topup 10.00                 # USD $10.00, sent as exactly 1000 cents
+cf aig topup-status in_123         # Check the returned payment_intent_id
+cf aig topup-limits
+cf aig invoices --type manual
+cf aig invoice-preview
+cf aig usage                      # Last seven days, grouped by day
+cf aig usage --group day --start 2026-09-01T00:00:00Z --end 2026-10-01T00:00:00Z
+cf aig auto-topup
+```
+
+All commands accept `--account <name|id>` and `--json`, using the same saved
+account and credentials as other commands. The billing commands also work
+under `cf aig billing`, which defaults to `balance`.
+
+Top-ups take dollars with at most two decimal places and convert to integer
+cents without floating point or rounding. `10`, `10.0`, and `10.00` all mean
+$10.00; Cloudflare's documented minimum is 1000 cents. `topup-limits` retrieves
+account-specific limits. Running `topup` fetches and shows the current credit
+balance in USD, the card's brand (when available) and last four digits, the
+credit amount, and the account, then asks **Are you sure? [y/N]**.
+The balance is displayed to the nearest cent. Only `y` or `yes` proceeds;
+empty input, a negative answer, or unavailable input sends no payment request.
+Use `--yes` or `-y` for scripts to skip the preview lookups and confirmation.
+`--json` still requires confirmation, with the preview and prompt on stderr.
+Cloudflare adds a 5% credit-purchase fee to the requested
+credit amount, following its [Unified Billing guidance](https://developers.cloudflare.com/ai-gateway/features/unified-billing/).
+
+Confirmed top-ups use the account's default payment method;
+`--payment-method <id>` selects another saved method and looks up that exact
+card for the preview, requiring **Billing Read** or **Billing Write** permission.
+If Cloudflare cannot return the balance or identify the card, interactive
+top-up stops before prompting or sending a payment. Payment requests are
+never automatically retried, even with `CF_API_RETRIES`
+set. If a request fails or the connection is lost, check billing before
+submitting another payment.
+
+The command reports an initiated payment and its status-check command; it
+does not claim the balance has increased before payment completes. Complete
+any required payment authentication in the Cloudflare dashboard. Ordinary
+output omits payment client secrets; explicit `--json` returns the complete
+API result, including a client secret when one is present.
+
+Gateway creation defaults to collecting logs, with caching and rate limiting
+set to zero. `update` reads the existing gateway before sending a PUT, preserving
+its other documented writable settings. `delete` removes the gateway and its
+logs and prompts unless `--yes` or `--force` is supplied. `list` returns one
+page, with `--page` and `--per-page` controls (up to 100 gateways per page).
+Billing history retains the API's units and pagination metadata. With neither
+`--start` nor `--end`, `usage` defaults to the last seven days (168 hours) ending
+now, grouped by day. Explicit time flags retain their supplied bounds and
+accept RFC3339 timestamps or Unix milliseconds.
+
+`auto-topup` displays the current configuration. Cloudflare restricts changes
+to automatic top-ups to dashboard sessions, so configure those under
+**AI Gateway > Credits Available > Manage**. Reads require AI Gateway Read or
+Write; gateway changes and manual top-ups require AI Gateway Write (Edit in
+the dashboard). See `cf aig --help` for gateway settings and aliases.
+
+This implementation follows Cloudflare's official guidance for
+[gateway management](https://developers.cloudflare.com/ai-gateway/configuration/manage-gateway/),
+[Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/),
+[credit balance and default card details](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/methods/credit_balance/),
+[selected payment method details](https://developers.cloudflare.com/api/resources/accounts/subresources/payment_methods/methods/get/),
+[usage history time ranges](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/methods/usage_history/),
+[manual top-up amounts and responses](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/subresources/topup/methods/create/),
+and [automatic top-up restrictions](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/subresources/topup/subresources/config/methods/create/).
+Balance conversion from cents follows [Cloudflare's billing client](https://github.com/cloudflare/cloudflare-os/blob/main/packages/workshop-backend/src/ai-gateway-billing/cloudflare/account-service.ts).
+
+## WAF managed rules across an account
+
+Inspect or deploy a managed ruleset across all accessible zones in the selected account,
+with repeatable `--exclude` flags for zones to omit:
+
+```bash
+cf waf managed get efb7b8c949ac4650a09736fc376e9aee --account GSMA
+cf waf managed get cloudflare --account "My Account" \
+  --exclude staging.example.com --exclude legacy.example.net --json
+
+cf waf managed add cloudflare --account "My Account" \
+  --exclude staging.example.com --exclude legacy.example.net --dry-run
+
+cf waf managed add cloudflare --account "My Account" \
+  --exclude staging.example.com --exclude legacy.example.net
+
+cf waf managed add cloudflare --rule RULE_ID --rule ANOTHER_RULE_ID
+cf waf managed add owasp --exclude free-plan.example.com --yes --json
+```
+
+Use `cloudflare`, `owasp`, or a managed ruleset ID. `--account-id` is an alias
+for `--account`. Without `--account`, the
+command uses the saved account, `CF_ACCOUNT_ID`, or the only visible account.
+Exclusions accept exact zone names (case-insensitive, with an optional trailing
+dot) or zone IDs. Repeat the flag for each zone; globs and comma-separated
+lists are not supported. An unmatched exclusion stops the command before any
+WAF requests. Excluded zones receive no WAF requests from this command; exclusion
+leaves their existing zone and account configurations untouched.
+
+`managed get` reads the managed-rules entry point for each selected zone and
+reports `enabled`, `disabled`, `not_deployed`, `excluded`, or `error`. An enabled
+status describes the zone's execute rule; the reported scope and overrides,
+plus skip rules, determine which requests and individual rules it applies to.
+This report does not evaluate account-level deployments. `not_deployed` means
+no matching zone deployment was found, without assessing plan eligibility.
+Get never prompts or writes, and does not accept `--rule`, `--dry-run`, or
+`--yes`. It reports per-zone errors while continuing to inspect the remaining
+zones, then returns a nonzero exit status if any zone failed.
+
+`managed add` checks every selected zone and previews the changes before asking
+**Are you sure? [y/N]**. Any preflight failure blocks all writes. `--dry-run`
+fetches and previews without writing; `--yes` skips only confirmation. Apply
+results are reported per zone, with a nonzero exit status if any apply fails;
+successful changes to earlier zones are not rolled back. `--json` emits
+structured results and sends the confirmation prompt to stderr.
+
+Without `--rule`, new deployments use Cloudflare's default configuration,
+including rules that Cloudflare leaves disabled by default. Repeat `--rule`
+to enable particular managed rule IDs. A new deployment with `--rule` enables
+only the selected rules and disables the others. Existing deployments retain
+their scope, actions, other overrides, and skip exceptions; already enabled
+deployments are unchanged when no `--rule` is supplied. Existing scopes and
+skip exceptions can limit where enabled rules take effect. Account-level
+deployments are unchanged.
+
+OWASP uses aggregate scoring and a final threshold rule. Deploy the complete
+`owasp` ruleset first, then use `--rule` to adjust its existing deployment.
+Creating a selected-rules-only OWASP deployment fails preflight.
+
+Use **Zone Read** across all intended zones, plus **Zone WAF Read** for get or
+**Zone WAF Edit** for add. Account-name lookup also needs **Account Read**.
+`--rule` also reads the managed
+ruleset definition at account scope and needs **Account WAF Read** or
+**Account Rulesets Read** (the corresponding Write permission also works).
+Whole-ruleset deployments do not need this additional account permission.
+The Cloudflare Managed and
+OWASP rulesets require Pro, Business, or Enterprise zones. Exclude Free zones
+or choose a ruleset their plans support. See `cf waf --help` for full syntax.
+
+These commands follow Cloudflare's documentation for
+[reading phase entry points](https://developers.cloudflare.com/ruleset-engine/rulesets-api/view/#view-a-specific-ruleset),
+[managed ruleset deployment and defaults](https://developers.cloudflare.com/waf/managed-rules/reference/cloudflare-managed-ruleset/),
+[rule overrides](https://developers.cloudflare.com/ruleset-engine/managed-rulesets/override-managed-ruleset/),
+[availability and exception precedence](https://developers.cloudflare.com/waf/managed-rules/),
+[OWASP scoring](https://developers.cloudflare.com/waf/managed-rules/reference/owasp-core-ruleset/),
+and [managed ruleset definition permissions](https://developers.cloudflare.com/api/resources/rulesets/methods/get/).
+
+## Zone subscription plans
+
+View a zone's current plan with `cf zone <zone> get rate`, or change it with
+`cf zone <zone> set rate <plan>`:
+
+```bash
+cf zone gsmasignal.com get rate --account GSMA
+cf zone gsmasignal.com get plan --json
+cf zone gsmasignal.com set rate enterprise --account GSMA --dry-run
+cf zone gsmasignal.com set rate enterprise --account GSMA
+cf zone example.com set plan pro --yes --json
+```
+
+`get plan` and `set plan` are aliases for `get rate` and `set rate`.
+`get rate` reads the current subscription without prompting or changing billing;
+`--json` includes its full subscription object as well as the zone, account,
+and current plan. The `get` command does not accept `--yes` or `--dry-run`.
+
+Use an exact zone name or zone ID and
+a rate plan ID such as `free`, `pro`, `business`, or `enterprise`. Zone names
+and plan IDs are case-insensitive. `--account` (or `--account-id`) restricts
+the lookup to that account and defaults to `CF_ACCOUNT_ID` when configured.
+Ambiguous zone names require an account or a specific zone ID; the explicit
+zone argument takes precedence over `CF_ZONE_ID`.
+
+The command reads the current subscription and available plans, then shows
+the zone, account, current plan, and requested plan before asking
+**Are you sure? [y/N]**. `--dry-run` previews without writing; `--yes` skips
+the prompt while retaining checks and the preview. An already selected plan
+is left unchanged. `--json` emits structured results with the preview and
+prompt on stderr.
+
+The subscription is checked again before the update so a concurrent change
+requires a fresh preview. The update sends only `rate_plan.id`, without
+requesting a change to billing frequency. Available-plan component prices
+are not a quote for the resulting charge; Enterprise eligibility and charges
+depend on your Cloudflare agreement. A successful request confirms submission;
+Cloudflare may schedule a downgrade for the end of the billing period.
+
+Reading the current plan uses the documented
+[zone subscription details endpoint](https://developers.cloudflare.com/api/resources/zones/subresources/subscriptions/methods/get/).
+Changing a plan uses Cloudflare's documented flow to
+[check available plans and update the subscription](https://developers.cloudflare.com/billing/manage/change-plan/).
+The [update API requires Billing Write](https://developers.cloudflare.com/api/resources/zones/subresources/subscriptions/methods/update/);
+the preceding reads also require access to the zone and its billing details.
+Cloudflare's plan-change guide requires a Super Administrator. If an Enterprise
+change is unavailable, contact your Customer Success Manager.
+
+## Zone settings and baselines
+
+`cf settings` inventories Cloudflare-managed zone settings without probing
+origins, public DNS, or HTTP response headers. Active zones in the account
+selected by `cf use` are the default scope:
+
+```bash
+cf settings list
+cf settings get 'security_header.strict_transport_security.*'
+cf settings find min_tls_version not-in '["1.2","1.3"]'
+cf settings export > cloudflare-settings.json
+```
+
+Create a baseline from one zone, the consensus across selected zones, or an
+empty guided policy, then validate, audit, or apply it:
+
+```bash
+cf settings baseline create baseline.json --from-consensus
+cf settings baseline validate baseline.json
+cf settings audit baseline.json --fail-on-findings
+cf settings baseline apply baseline.json '*.dev' --dry-run
+cf settings baseline apply baseline.json --all-zones
+```
+
+Quote wildcard and `$list` targets so the shell passes them literally. Apply
+resolves and validates every target before mutation, prints the complete plan,
+and asks once before proceeding. `--dry-run` prints the same plan without
+writing; `--yes` applies it non-interactively. Baseline validation and display
+are offline operations. See Cloudflare's
+[Zone Settings API](https://developers.cloudflare.com/api/resources/zones/subresources/settings/).
+
+## Rules Lists, Cache Rules, and Workers KV
+
+`cf list` manages account-level Rules Lists by ID or exact name, including
+`ip`, `hostname`, `asn`, and `redirect` lists:
+
+```bash
+cf list create trusted_networks ip --description 'Office networks'
+cf list items add trusted_networks 192.0.2.0/24 2001:db8::/32
+cf list items list trusted_networks
+cf list status <operation-id>
+```
+
+Bulk item commands accept Cloudflare's native JSON arrays through
+`--file items.json` or `--file -`, with a 100 MB local request-safety limit and
+Cloudflare's documented plan/type quotas (up to one million Bulk Redirects).
+Paginated list output is
+spooled incrementally and published only after pagination completes. Destructive
+replacement, clearing, and deletion prompt unless a documented confirmation
+flag is supplied. Item mutations are asynchronous and return an operation ID. See the official
+[Rules Lists API](https://developers.cloudflare.com/api/resources/rules/subresources/lists/).
+
+Cache commands manage individual Cache Rules or a versioned, fail-closed
+WordPress HTML policy:
+
+```bash
+cf cache rules list --zone example.com
+cf cache wordpress plan www.example.com --zone example.com
+cf cache wordpress apply www.example.com --zone example.com --purge
+cf cache wordpress status --zone example.com
+```
+
+The WordPress workflow preserves unrelated rules, stages safe updates, and
+requires explicit confirmation for removal. Its behavior follows Cloudflare's
+[Cache Rules documentation](https://developers.cloudflare.com/cache/how-to/cache-rules/).
+
+Workers KV commands resolve namespaces by ID or exact name and support streamed
+file/stdin values plus safe wildcard deletion. Values are limited to
+Cloudflare's documented 25 MiB maximum, including writes with TTL, expiration,
+or metadata:
+
+```bash
+cf kv namespaces
+cf kv list app-cache 'session:*'
+cf kv set app-cache greeting 'hello'
+cf kv delete app-cache 'session:*' --dry-run
+cf kv delete app-cache 'session:*' --yes
+```
+
+Preview multi-key deletion with `--dry-run`; it requires confirmation before
+writing. See Cloudflare's [Workers KV REST API](https://developers.cloudflare.com/api/resources/kv/).
+
+## User profile
+
+`profile` shows or updates the authenticated Cloudflare user's details. With no
+action it behaves like `profile get`; `show` is an alias. Use `--json` when the
+result will be consumed by another command:
+
+```bash
+cf profile
+cf profile show --json
+cf profile set first_name=Klaus last_name=Dudas
+cf profile set country=GB telephone='+44 20 7946 0000' zipcode='SW1A 1AA'
+```
+
+The writable fields are `first_name` and `last_name` (up to 60 characters),
+`country` (up to 30), and `telephone` and `zipcode` (up to 20). An empty
+assignment such as `telephone=` sends an empty string; the text `null` is an
+ordinary literal value rather than a deletion marker. Reads use Cloudflare's
+[`GET /user`](https://developers.cloudflare.com/api/resources/user/methods/get/)
+endpoint and require either
+[`User Details Read` or `User Details Write`](https://developers.cloudflare.com/fundamentals/api/reference/permissions/).
+Updates use [`PATCH /user`](https://developers.cloudflare.com/api/resources/user/methods/edit/)
+and require `User Details Write`. All assignments in one `profile set` command
+are sent together as one profile update.
+
+## Account members and permissions
+
+List members, inspect one member's assignments, or compare two members in the
+selected account.
+
+```bash
+cf user list --account GSMA
+cf user get existing@example.com
+cf user compare source@example.com destination@example.com --json
+```
+
+`user list` includes a 2FA column showing Enabled, Disabled, or Unknown when
+Cloudflare does not provide the status. It uses the member's
+`user.two_factor_authentication_enabled` field, also available in `--json`
+output when provided. [Cloudflare List Members API](https://developers.cloudflare.com/api/resources/accounts/subresources/members/methods/list/)
+
+The comparison reports direct policy and group assignment differences, including
+which policies come from groups and their resource scopes.
+
+Create an account membership by copying an existing member's direct policies
+and Cloudflare-managed group memberships within the selected account.
+
+```bash
+cf user create new@example.com --copy-permissions existing@example.com --dry-run
+cf user create new@example.com --copy-permissions existing@example.com --account GSMA
+cf user create new@example.com --copy-permissions existing@example.com --skip-email --json
+```
+
+`--copy-permissions` is required. Account selection uses `--account` or
+`--account-id`, `CF_ACCOUNT_ID`, the saved `cf use` account, or the only visible
+account. `--dry-run` (`-n`) reads and displays the proposed policies, resource
+scopes, group memberships, and invitation mode. `--json` produces a structured
+report.
+
+The default sends an invitation with pending status. `--skip-email` requests
+accepted status and immediate membership. Cloudflare supports this for Enterprise
+accounts when the recipient already has a Cloudflare user account. Email is the
+only personal field required. [Cloudflare member management](https://developers.cloudflare.com/fundamentals/manage-members/manage/)
+
+Direct policy copies preserve permission groups, resource scopes, and allow or
+deny access. Joining the same groups lets the new member inherit future group
+policy changes. SCIM-managed group membership is controlled by the identity
+provider. [Cloudflare policies](https://developers.cloudflare.com/fundamentals/manage-members/policies/)
+[Cloudflare User Groups](https://developers.cloudflare.com/fundamentals/manage-members/user-groups/)
+
+Creation and group assignment use separate API requests. A failure can leave a
+created membership with some group assignments completed. Inspect the command's
+report and the current membership before retrying.
+
+Copy assignments between two existing members with `copy-permissions`. The
+default adds the source's direct policies and groups while retaining the
+destination's additional assignments. `--replace` makes the destination's direct
+policies and groups match the source and removes extras. These commands apply
+immediately unless `--dry-run` is supplied.
+
+```bash
+cf user copy-permissions source@example.com destination@example.com --dry-run
+cf user copy-permissions source@example.com destination@example.com
+cf user copy-permissions source@example.com destination@example.com --replace --dry-run
+```
+
+Find available permission groups through the IAM catalog. The optional search
+matches names and descriptions, and `get` shows a selected permission group's
+description and supported scopes. Use the returned name or ID when granting
+access. Cloudflare's current catalog supports account, zone, and resource scopes.
+[Permission Groups API guidance](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/#2026-07-21)
+
+```bash
+cf user permissions list
+cf user permissions list DNS
+cf user permissions get <permission-group-id>
+cf user permissions add member@example.com --permission <permission-group-id> --zone example.com --dry-run
+cf user permissions add member@example.com --permission <permission-group-id> --scope account --dry-run
+cf user permissions add member@example.com --permission <permission-group-id> --resource-group <resource-group-id> --dry-run
+```
+
+`permissions add` requires one or more `--permission` values and an explicit
+scope. Choose `--scope account`, one or more `--zone` values, or one or more
+`--resource-group` IDs. The command adds direct allow policies while preserving
+the member's current policies and groups. The chosen scope must be compatible
+with each selected permission group. [Cloudflare role scopes](https://developers.cloudflare.com/fundamentals/manage-members/scope/)
+
+Legacy role assignments can be copied between members using legacy roles.
+Adding scoped policies to a legacy membership, or merging legacy roles with
+policies, requires migrating those assignments first. Cloudflare's member-update
+API accepts one of these request formats at a time. [Member update API](https://developers.cloudflare.com/api/resources/accounts/subresources/members/methods/update/)
+
+## Open a zone in the dashboard
+
+`open` resolves a zone and its owning account, then opens the corresponding
+Cloudflare dashboard page in the system's default browser:
+
+```bash
+cf open example.com
+cf open example.com dns
+```
+
+The first form opens
+`https://dash.cloudflare.com/<account-id>/<zone-name>`. The `dns` destination
+opens `https://dash.cloudflare.com/<account-id>/<zone-name>/dns/records`.
+Zone IDs are accepted as well as names; the resolved zone name is always used
+in the dashboard URL. The configured credentials must be able to read the
+requested zone.
+
+Shell completion offers the `dns` destination and, when it is exported in the
+current shell, `CF_ZONE_ID` as a zone hint. The URL structure follows
+Cloudflare's documented [dashboard zone routes](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)
+and [DNS records route](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/).
+
+## DNS backup
+
+`dns backup` writes a BIND zone file to stdout by default. Passing the zone apex
+streams Cloudflare's native export unchanged. Passing a host below the apex
+emits only records at that exact owner name, not records at descendant names:
+
+```bash
+cf dns backup example.com > example.com.zone
+cf dns backup www.example.com > www.example.com.zone
+cf dns backup example.com --file
+cf dns backup www.example.com --file backups/www.zone
+```
+
+`--file` without a path writes `<zone-or-host>.zone` in the current directory.
+Pass a path after the flag, or use `--file=<path>`, to choose the destination.
+The completed backup atomically replaces the destination; new files use mode
+`0600`, older over-permissive files are tightened to `0600`, and file mode
+produces no DNS payload on stdout. Exports and exact-owner filters are completed
+in private temporary spools before anything is published.
+
+The zone is inferred from the longest matching zone visible to the configured
+credentials. `--zone <zone-name|zone-id>` remains available when an explicit
+zone is needed. The command uses Cloudflare's documented
+[Export DNS Records API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/export/),
+which accepts DNS Read or DNS Write permission.
+
+## DNS add safety
+
+`DUMMY` is an add-only shorthand for an A record pointing to `192.0.2.1`:
+
+```bash
+cf dns add the-horizon-institute.com DUMMY
+# Equivalent to:
+cf dns add the-horizon-institute.com A 192.0.2.1
+```
+
+The type is case-insensitive and takes no content argument. All normal add
+options, proxy defaults, attribution, and duplicate checks apply. Cloudflare's
+[placeholder record guidance](https://developers.cloudflare.com/rules/page-rules/#page-rules-require-proxied-dns-records)
+uses this reserved IPv4 address for hostnames without a real origin server.
+
+`dns add` reads the existing same-name, same-type RRset before creating a
+record. An exact duplicate is rejected. `--force` instead reports and skips a
+duplicate as a successful no-op, while `--rrset` remains strict and fails.
+Distinct TXT values are added directly because multiple TXT values at one name
+are normal. Other distinct RRset members are displayed for confirmation; use
+`--rrset` or `--force` for intentional non-interactive additions. The two flags
+are mutually exclusive. Cloudflare's documented CNAME/A/AAAA conflicts, and a
+second distinct CNAME at the same owner, fail before any create request in every
+mode.
+
+Cloudflare's [proxy status guidance](https://developers.cloudflare.com/dns/proxy-status/)
+applies proxying across the complete A/AAAA group at one owner: if any member
+is proxied, every A and AAAA record there is served as proxied.
+`dns add` therefore inspects both address families. Interactive use shows the
+whole group before a new proxied record changes a DNS-only group's effective
+behavior, or offers to create an explicitly DNS-only record as proxied when a
+proxied sibling makes DNS-only impossible. `--rrset` aborts either case;
+`--force` warns and proceeds with the former, but warns and skips the
+unachievable DNS-only addition. Existing records' stored proxy flags are never
+silently rewritten.
+
+For `dns add`, `dns set`, and `dns import`, a CNAME whose normalized target is
+exactly `view.ceros.com` defaults to DNS-only. An explicit `--proxied true`
+overrides that default for `add` and `set`; import accepts `--proxy` or
+`--proxied true`, and a record's BIND-valid `; --proxy` annotation takes
+precedence over a command-wide proxy flag. In relaxed BIND import input without
+`--zone` or `$ORIGIN`, names such as `view.ceros.com` are treated as absolute
+even when their trailing dot is omitted. With `--zone` or `$ORIGIN`, normal
+BIND behavior applies: names without a trailing dot are relative to that
+origin. Direct `dns add` and `dns set` accept the target with or without the
+trailing dot.
+
+Duplicate identity ignores TTL, proxy status, comments, and tags. Owner names,
+CNAME targets, IP addresses, and Cloudflare's quoted/split presentation of TXT
+character strings are normalized for comparison, while TXT case and meaningful
+whitespace remain unchanged. This follows Cloudflare's guidance on
+[records with the same name](https://developers.cloudflare.com/dns/manage-dns-records/troubleshooting/records-with-same-name/)
+and [TXT character-string splitting](https://developers.cloudflare.com/dns/faq/#why-does-my-txt-record-show-a-double-quote-in-the-middle-of-the-value).
+
+## DNS attribution
+
+Every record created by `dns add`, `dns set`, or `dns import` gets an
+attribution entry in its comment. Paid zones retain the descriptive,
+name-and-email form:
+
+```text
+Added by: Full Name <email>
+```
+
+For local attribution without a profile lookup, set `CF_FIRST_NAME` and
+`CF_LAST_NAME`, then reuse the existing `CF_API_EMAIL` or `CLOUDFLARE_EMAIL`
+setting for the email address:
+
+```dotenv
+CF_FIRST_NAME=Klaus
+CF_LAST_NAME=Dudas
+CF_API_EMAIL=klaus@example.com
+```
+
+When either name is configured, all three values must be present; an incomplete
+local identity is rejected. When complete, `dns add`, `dns set`, and
+`dns import` use it instead of calling `GET /user`. These settings affect only
+the attribution comments written by this CLI; they do not update the Cloudflare
+user profile shown by `cf profile`.
+
+When neither local name is configured, the command reads the authenticated
+person's name and email from Cloudflare's
+[`GET /user`](https://developers.cloudflare.com/api/resources/user/methods/get/)
+endpoint before the mutation. API tokens then need
+[`User Details Read`](https://developers.cloudflare.com/fundamentals/api/reference/permissions/)
+in addition to the relevant DNS write permission. An
+account-owned token cannot identify a person, and a missing permission or an
+incomplete user profile stops the write rather than silently omitting the audit
+entry.
+
+`dns add --requested-by 'Full Name <email>'` records both participants after
+any explicit `--comment`. On paid zones, the entries appear in this order:
+
+```text
+Requested by: Full Name <email>; Added by: Current User <email>
+```
+
+On paid zones, when `dns set` updates an existing record, it preserves prior
+attribution and appends `Edited by: Current User <email>` unless that user is
+already named in an `Added by`, `Requested by`, or `Edited by` entry. Different
+editors can therefore accumulate as separate semicolon-delimited entries. When
+`dns set` creates a missing record, it uses `Added by` instead.
+
+Free zones instead use compact, email-only markers so more attribution fits in
+Cloudflare's smaller comment field:
+
+```text
+R:<requester@example.com>;A:<adder@example.com>;E:<editor@example.com>
+```
+
+`R`, `A`, and `E` mean requested by, added by, and edited by respectively. The
+normal Free-zone forms are `A:<email>` for a new record,
+`R:<email>;A:<email>` with `--requested-by`, and an appended `E:<email>` for a
+new editor. The assembled Free-zone comment is hard-truncated to 100 Unicode
+characters. The
+cut can therefore occur within a marker or email address, for example ending
+with `;E:<klaus@exam`. An incomplete final segment is never treated as a
+complete identity during later de-duplication. Paid-zone comments keep the full
+`Requested by`, `Added by`, and `Edited by` names and email addresses and may
+contain up to 500 characters. Comments on either plan cannot contain line
+breaks.
+
+These limits follow Cloudflare's
+[DNS record-attribute guidance](https://developers.cloudflare.com/dns/manage-dns-records/reference/record-attributes/).
+
+## DNS CAA records
+
+CAA records use dedicated commands so their flags, property tag, and value are
+sent through Cloudflare's structured `data` fields:
+
+```bash
+cf dns caa add gsma.app 0 issue amazontrust.com
+cf dns caa add gsma.app 0 issuewild amazontrust.com
+cf dns caa list gsma.app
+cf dns caa remove gsma.app 0 issue amazontrust.com --yes
+```
+
+The generic `dns add` and `dns remove` commands accept BIND zone-file field
+order. `IN` and an inline TTL are optional for direct additions:
+
+```bash
+cf dns add gsma.app. CAA 0 issue "amazontrust.com"
+cf dns add gsma.app. IN CAA 0 issuewild "awstrust.com"
+cf dns add gsma.app. 300 IN CAA 0 issue "amazonaws.com"
+cf dns remove gsma.app. CAA 0 issue "amazontrust.com" --yes
+```
+
+CAA records in a BIND zone file are supported by `dns import`, including
+multiple records in the same RRset:
+
+```bind
+gsma.app. 300 IN CAA 0 issue "amazontrust.com"
+gsma.app. 300 IN CAA 0 issue "awstrust.com"
+gsma.app. 300 IN CAA 0 issuewild "amazonaws.com"
+```
+
+```bash
+cf dns import records.zone
+```
+
+`create` aliases `add`; `list`, `ls`, and `show` alias `get`; and `del`, `rm`,
+and `remove` alias `delete`. Deletion matches the exact flags, tag, and value,
+then prompts unless `--yes`, `--force`, or `-f` is supplied. The generic
+presentation form also produces the same structured payload:
+
+```bash
+cf dns add gsma.app CAA '0 issue "amazontrust.com"'
+```
+
+Flags must be in Cloudflare's documented `0..255` range. The payload shape
+follows the
+[Create DNS Record API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/),
+which defines CAA records with `data.flags`, `data.tag`, and `data.value`.
+
+### CAA bundles
+
+`dns caa add --bundle` expands a certificate authority bundle into explicit
+`issue` and `issuewild` records. Existing exact records are skipped, making a
+bundle add idempotent by default:
+
+```bash
+cf dns caa add gsma.app --bundle aws
+cf dns caa add gsma.app --bundle digicert
+cf dns caa add gsma.app --bundle=google
+cf dns caa add mobilewordlive.dev --bundle digicert --bundle google
+cf dns caa remove gsma.app --bundle aws --yes
+cf dns caa remove gsma.app --bundle=digicert --yes
+cf dns caa remove mobilewordlive.dev --bundle digicert --bundle google --yes
+cf dns caa remove mobilewordlive.dev --all --yes
+```
+
+Repeat `--bundle` to combine bundles. Repeated aliases and overlapping issuer
+values are deduplicated while preserving command-line order.
+
+`dns caa remove NAME --all` removes every CAA record at that exact owner name.
+It does not remove other record types or CAA records on descendant names, and it
+prompts unless `--yes`, `--force`, or `-f` is supplied.
+
+Each generated record is tagged with its canonical bundle name, such as
+`caa-aws`, `caa-digicert`, or `caa-google`. Additional `--tag` and `--tags`
+values are preserved.
+
+The built-in bundles are:
+
+| Bundle | Issuer values | Records |
+| --- | --- | ---: |
+| `aws` | `amazon.com`, `amazontrust.com`, `awstrust.com`, `amazonaws.com` | 8 |
+| `digicert` | `digicert.com` | 2 |
+| `google` | `pki.goog` | 2 |
+| `letsencrypt` | `letsencrypt.org` | 2 |
+| `sectigo` | `sectigo.com` | 2 |
+
+Each issuer receives flags `0` with both tags. `amazon` and `amazon-acm` alias
+`aws`; `gts` aliases `google`; and `lets-encrypt` aliases `letsencrypt`.
+Use `--rrset` when an existing exact member should be treated as an error
+instead of an idempotent skip. Normal write options such as `--ttl`,
+`--comment`, `--requested-by`, and `--zone` apply to every generated record.
+Bundle removal is also idempotent, accepts either `--bundle NAME` or
+`--bundle=NAME`, and removes only exact members of that bundle. Unrelated CAA
+records at the same owner are preserved. Removal prompts once for the complete
+matched set unless `--yes`, `--force`, or `-f` is supplied; a partially present
+bundle produces a warning and removes the members that exist.
+
+Issuer identifiers follow the certificate authorities' current documentation:
+[AWS ACM](https://docs.aws.amazon.com/acm/latest/userguide/troubleshooting-caa.html),
+[DigiCert](https://docs.digicert.com/en/certcentral/perform-domain-control-validation--dcv-/validate-domains-and-perform-validation-checks/manage-dns-caa-records/dns-caa-resource-record-check.html),
+[Google Trust Services](https://developers.google.com/public-key-infrastructure/faq/configure-caa),
+[Let's Encrypt](https://letsencrypt.org/docs/caa/), and
+[Sectigo](https://www.sectigo.com/faqs/detail/CAA-Record-Certification-Authority-Authorization-1527076091491).
+
+## DNS deletion scope
+
+`dns delete NAME --include-subdomains` selects records at `NAME` and at every
+descendant owner name in the same zone. For example, deleting
+`a.example.com` this way includes `a.example.com` and
+`anything-else.a.example.com`, but not the sibling `b.example.com`. Supplying
+an optional record type applies that filter to both the requested owner and
+its descendants. The complete matched record set is shown by the normal
+confirmation prompt unless `--yes` is supplied; `--force` and its short form
+`-f` are equivalent aliases. `dns del` and `dns rm` are aliases for `dns delete`
+and accept the same confirmation options.
+Using the zone apex as `NAME` selects every DNS record in that zone.
+DNS record pagination is fail-closed: page metadata must remain stable, each
+page is limited to the requested 100 records, and in-memory record operations
+stop at the documented default Enterprise account quota of one million records.
+
+## DNS import
+
+`dns import [FILE|-]` reads a relaxed BIND zone format with optional TTL and
+`IN` fields. Omitting the input file, or naming it `-`, reads the zone text from
+standard input:
+
+```bash
+pbpaste | cf dns import
+```
+
+When no `--zone` or `$ORIGIN` is supplied, omitted trailing dots are implied,
+so `www.example.com CNAME origin.example.com` contains two absolute names. A
+zone supplies the origin for standard relative names, so this is equivalent:
+
+```bash
+printf '%s\n' 'www CNAME origin' | cf dns import - --zone example.com --dry-run
+```
+
+The import's RRset decisions and final confirmation are read from the
+controlling terminal rather than standard input, so the piped form remains
+interactive at a terminal. In an environment without a controlling terminal,
+use `--yes` to skip the final confirmation and supply `--rrset`, `--force`, or
+`--replace-rrset` whenever the plan needs an RRset decision. `--dry-run` can
+inspect the complete plan without making a write or requiring final
+confirmation.
+
+Proxy-eligible records use the normal DNS defaults; a record can
+override them with the BIND-valid comments `; --proxy` or `; --no-proxy`, and
+Cloudflare's `; cf_tags=cf-proxied:true|false` annotation is also understood.
+Per-record annotations take precedence over the command-wide `--proxy`,
+`--no-proxy`, or `--proxied` override. Cloudflare's JSON-quoted tag values are
+decoded, comments and custom tags are preserved, and `cf-flatten-cname` maps to
+the corresponding per-record CNAME setting.
+
+Every incoming record preserves its human comment from the BIND input. Genuine
+additions receive the same automatic attribution as `dns add`: Free zones
+append compact `A:<email>`, while paid zones append
+`Added by: Full Name <email>`.
+
+With `--replace-rrset`, an incoming record receives edit attribution only when
+it can be safely paired with an existing record of the same type: either it is
+an exact record match, or it is the sole remaining one-to-one pairing. That
+replacement preserves the existing record's prior attribution and uses
+`E:<email>` on Free zones or `Edited by: Full Name <email>` on paid zones; the
+normal rule that avoids repeating an already-attributed actor still applies.
+Ambiguous replacement posts and genuinely new records use `A:<email>` or
+`Added by` instead. The plan displays the complete final comment that will be
+stored, so it can be reviewed before the batch write.
+
+```bind
+$ORIGIN example.com.
+$TTL 300
+@     IN TXT "google-site-verification=..."
+www   IN A   192.0.2.10 ; --no-proxy
+api   60 AAAA 2001:db8::10 ; cf_tags=cf-proxied:true
+```
+
+`$ORIGIN`, `$TTL`, omitted owners, quoted/split TXT strings, and parenthesized
+records are supported. `$INCLUDE`, `$GENERATE`, and other directives are
+rejected by this locally planned import. Records must be types accepted by
+Cloudflare's Create DNS Record API; provider-managed zone-file records such as
+SOA are rejected before any change. Escaped DNS-name labels and arbitrary
+non-UTF-8 record text are also rejected rather than being transformed by the
+JSON API. When a zone ID is supplied, the command
+resolves its zone name so `@` and other relative owners have the correct origin
+and every owner can be checked for zone membership. Input is capped at
+Cloudflare's documented 256 KiB zone-file limit.
+
+The command parses and validates the whole file, then plans changes per RRset.
+New records and unique ordinary TXT values are added automatically. Exact
+records already present are reported as unchanged. A distinct existing
+non-TXT RRset prompts for add, replace, skip, or abort; replacement makes the
+incoming group the complete `(name, type)` RRset. Policy TXT records such as
+SPF, DKIM, DMARC, MTA-STS, and TLS-RPT remain singleton-safe and cannot be
+added alongside a different policy of the same family.
+
+For automation, `--rrset` adds legal distinct members but aborts the whole
+import on a duplicate or singleton conflict. `--force` warns and skips
+duplicates or conflicts while applying the remaining safe changes.
+`--replace-rrset` replaces each touched RRset. `--dry-run` prints the complete
+plan, and `--yes` skips only its final confirmation (it does not invent an
+interactive conflict choice). Once confirmed, the plan is sent as one
+Cloudflare DNS batch; it is never split. Cloudflare applies that request
+transactionally, although propagation is not atomic. The CLI currently caps an
+import at the all-plan-safe Free-zone limit of 200 operations; Cloudflare permits
+up to 3,500 on paid zones, but the CLI does not yet infer the zone plan. Explicit
+TTLs likewise use the all-plan range of 60 through 86,400 seconds (or `1` for
+automatic). See Cloudflare's
+[zone-file import guidance](https://developers.cloudflare.com/dns/manage-dns-records/how-to/import-and-export/)
+and [batch record documentation](https://developers.cloudflare.com/dns/manage-dns-records/how-to/batch-record-changes/).
+
+Imports apply the same owner-wide A/AAAA proxy check before planning the batch.
+Mixed proxy intent for imported A/AAAA records at one owner is rejected.
+Interactive imports can explicitly add a DNS-only request as proxied or skip
+the owner; `--rrset` aborts owner-wide proxy impacts, while `--force` warns and
+either proceeds with an intentional proxy enablement or skips an unachievable
+DNS-only addition. `--replace-rrset` remains type-scoped: it never deletes the
+other address family, evaluates the projected final owner state, and refuses a
+DNS-only replacement if a proxied sibling would survive.
+
+## R2 S3 API
+
+`cf` also talks directly to R2's S3-compatible API with AWS
+Signature Version 4 credentials; it does not route these commands through the
+Cloudflare REST API or attach `CF_API_TOKEN`:
+
+```bash
+export CF_R2_ACCOUNT_ID=0123456789abcdef0123456789abcdef
+export CF_R2_ACCESS_KEY_ID=...
+export CF_R2_SECRET_ACCESS_KEY=...
+
+cf r2 buckets
+cf r2 list media --prefix images/ --delimiter /
+cf r2 get media images/logo.png --output logo.png
+cf r2 put media images/logo.png --file logo.png --content-type image/png
+cf r2 delete media images/old.png --yes
+cf r2 presign get media images/logo.png --expires 3600
+```
+
+Credential families are selected without mixing values, in this order:
+`CF_R2_*`, `R2_*`, then `AWS_*`. The matching optional session token is used
+for temporary credentials. The account ID comes from `CF_R2_ACCOUNT_ID`, then
+`R2_ACCOUNT_ID`, then `CF_ACCOUNT_ID`. `--jurisdiction default|eu|fedramp`
+selects only Cloudflare's documented fixed endpoint for that jurisdiction;
+custom and ambient AWS endpoint overrides are not used. Signing always uses
+region `auto`. Requests use path-style addressing on that exact account host,
+and bucket names are validated against R2's lowercase, numeric, and hyphen
+rules. AWS-reserved alias suffixes are refused so SDK-only access-point, MRAP,
+or S3 Express behavior cannot change the endpoint or authentication flow.
+
+`put` is create-only by default (`If-None-Match: *`); use `--overwrite` or
+`--if-match` deliberately. `delete` prompts unless `--yes` is supplied.
+`--dry-run` for either mutation validates and prints the plan without loading
+credentials, reading stdin, signing, or opening a network connection. File
+uploads stream from disk. Stdin uploads use a private bounded temporary file so
+they can be signed safely, and reject data beyond R2's documented single-request
+ceiling of 5 GiB minus 5 MiB. Downloads to files are written atomically, and
+redirects are not followed. JSON listings are assembled atomically in a bounded
+64 MiB spool; use text output for larger inventories, or `--limit` for object
+listings. Larger uploads need a multipart-capable S3 tool.
+
+Presigned URLs support GET, PUT, HEAD, and DELETE, with expirations up to seven
+days. PUT presigns are also create-only by default, and an explicitly requested
+content type is included in the signed required headers.
+
+The implementation follows Cloudflare's official
+[AWS SDK for Go example](https://developers.cloudflare.com/r2/examples/aws/aws-sdk-go/),
+[S3 compatibility matrix](https://developers.cloudflare.com/r2/api/s3/api/),
+[bucket naming guidance](https://developers.cloudflare.com/r2/buckets/create-buckets/),
+[presigned URL guidance](https://developers.cloudflare.com/r2/api/s3/presigned-urls/),
+and [jurisdiction endpoint guidance](https://developers.cloudflare.com/r2/reference/data-location/#using-jurisdictions-with-the-s3-api).
+Its automated coverage uses local capturing clients and loopback servers, not
+production R2 calls.
+
+## Development and verification
+
+```bash
+./scripts/check
+```
+
+The check validates formatting, static analysis, unit tests, embedded assets,
+and the repository's full offline acceptance suite against a temporary `cf`
+binary. The test-only transport routes requests through `tests/mock-curl`;
+normal builds always use native HTTP. Tests do not contact Cloudflare.
+Both `scripts/check` and `scripts/build` capture and operate on one immutable
+index snapshot rather than the potentially different working tree. With no
+staged changes they require a clean, fully tracked source tree. They reject a
+success result if the live index changes while the snapshot operation runs.
+The snapshot is materialized directly from verified raw Git blobs, with Git
+checkout filters and caller-provided Git/Go override settings disabled. Builds
+also verify the module cache against `go.sum` before compiling.
+An index guard rejects dotenv secrets, local exports, build artifacts, symlinks,
+submodules, and unmerged entries even if an ignore rule was bypassed forcibly.
+
+The final shell definitions are maintained under `completions/`, mirrored in
+`internal/app/assets/completions/`, and embedded directly into the executable.
+The embedded copies are checked byte-for-byte against the published files.
+Refresh `cf-api.tsv` from Cloudflare's official OpenAPI schema with
+`scripts/update-api-completions`. Canonical refreshes download the immutable
+commit and verify both the schema and generated-catalog SHA-256 values recorded
+in `scripts/cloudflare-openapi.lock`; update that lock deliberately when adopting
+a newer schema or reviewed generator output. The declarative core vocabulary and its
+generated implementation references live under `completions/spec.json`,
+`completions/templates/`, and `completions/reference/`; update those references
+with `scripts/generate-completions` when the shared core changes. The published
+and embedded definitions include the complete DNS import, profile, open, AI
+Gateway, WAF managed rules, and R2 command layers.
+
+## Shell completion
+
+Load the generated definition for your shell:
+
+```bash
+# Bash
+source <(cf completion bash)
+
+# Zsh
+source <(cf completion zsh)
+
+# Fish
+cf completion fish | source
+```
+
+Add the matching command to your shell startup file for future sessions.
+
+Generic `api` completion is backed by the embedded Cloudflare OpenAPI catalog.
+It completes endpoint paths and parameter names, documented enum/default/example
+values after `name=` or `Header:`, and compact JSON request-body scaffolds after
+`--data`. The body scaffolds redact credential-like example fields and are
+bounded in size. These metadata suggestions are fully offline; only the
+separately documented account, Rules Lists, and live resource discovery features
+can perform read-only completion lookups.
+
+The emitted Bash, Zsh, and Fish definitions include command, alias, option,
+file, and bounded-value completion for the complete `cf` command suite,
+including DNS import, profile, open, and R2.

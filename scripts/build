@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_dir="$(cd "$script_dir/.." && pwd -P)"
+output="${CF_OUTPUT:-cf}"
+if [[ "$output" != /* ]]; then
+  output="$repo_dir/$output"
+fi
+
+unset CF_BUILD_SOURCE_TREE
+while IFS='=' read -r name _; do
+  case "$name" in
+    GIT_*) unset "$name" ;;
+  esac
+done < <(env)
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
+
+git_safe=(git --no-replace-objects \
+  -c core.attributesFile=/dev/null \
+  -c core.autocrlf=false \
+  -c core.fsmonitor=false \
+  -c core.excludesFile=/dev/null)
+
+if [[ -e "$repo_dir/.git" || -L "$repo_dir/.git" ]]; then
+  if ! git_top="$("${git_safe[@]}" -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null)"; then
+    echo "Unable to identify the repository; refusing an unverified build." >&2
+    exit 1
+  fi
+  if [[ "$git_top" != "$repo_dir" ]]; then
+    echo "Build script is not located at the repository root." >&2
+    exit 1
+  fi
+  if [[ "$#" -ne 0 ]]; then
+    echo "Snapshot identity arguments are only valid inside a materialized index tree." >&2
+    exit 2
+  fi
+  output_directory="$(dirname "$output")"
+  if [[ ! -d "$output_directory" ]]; then
+    echo "Build output directory does not exist: $output_directory" >&2
+    exit 1
+  fi
+  if [[ -L "$output" || ( -e "$output" && ! -f "$output" ) ]]; then
+    echo "Refusing non-regular or symlinked build output: $output" >&2
+    exit 1
+  fi
+  CF_OUTPUT="$output" "$script_dir/run-index-snapshot" scripts/build
+  exit $?
+fi
+
+cd "$repo_dir"
+source_tree=""
+if [[ "$#" -eq 2 && "$1" == "--cf-index-source-tree" ]]; then
+  source_tree="$2"
+  shift 2
+elif [[ "$#" -ne 0 ]]; then
+  echo "Usage: scripts/build" >&2
+  exit 2
+fi
+build_flags=(-trimpath)
+expected_build_id=""
+if [[ -n "$source_tree" ]]; then
+  [[ "$source_tree" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+    || { echo "Invalid staged Git source tree identity." >&2; exit 1; }
+  expected_build_id="cf-git-tree-$source_tree"
+  build_flags+=(-ldflags "-buildid=$expected_build_id")
+fi
+
+GOFLAGS='' GOWORK=off GOENV=off go mod verify
+GOFLAGS='' GOWORK=off GOENV=off go build "${build_flags[@]}" -o "$output" ./cmd/cf
+if [[ -n "$expected_build_id" ]]; then
+  actual_build_id="$(GOFLAGS='' GOWORK=off GOENV=off go tool buildid "$output")"
+  [[ "$actual_build_id" == "$expected_build_id" ]] \
+    || { echo "Built executable does not contain the staged Git tree identity." >&2; exit 1; }
+  printf 'Built cf: %s (source tree %s)\n' "$output" "$source_tree"
+else
+  printf 'Built cf: %s (source tree unavailable outside Git)\n' "$output"
+fi

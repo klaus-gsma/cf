@@ -1,0 +1,58 @@
+Usage:
+  cf zone <zone-name|id> get rate [options]
+  cf zone <zone-name|id> get plan [options]
+  cf zone <zone-name|id> set rate <plan-id> [options]
+  cf zone <zone-name|id> set plan <plan-id> [options]
+
+View or change a zone's Cloudflare subscription plan. "plan" is an alias
+for "rate". With no arguments, zone shows this help.
+
+Options:
+  --account <name|id>  Restrict the zone to this account; defaults to
+                       CF_ACCOUNT_ID when configured. --account-id is an alias.
+  --dry-run, -n       Set only: check and preview without submitting a change.
+  --yes, -y           Set only: skip confirmation; still check and preview.
+  --json              Print structured results; prompts go to stderr.
+  --help, -h          Show this help without API calls.
+
+Zone and plan selection:
+  Pass an exact zone name or a zone ID. Zone names are case-insensitive;
+  ambiguous names require --account or a specific zone ID.
+  The positional zone takes precedence over CF_ZONE_ID.
+  Use a rate plan ID such as free, pro, business, or enterprise. IDs are
+  case-insensitive and must be listed as available for the selected zone.
+
+Reading the current plan:
+  "get rate" shows the zone, account, and current subscription plan without
+  prompting or changing billing. --json also includes the full subscription
+  object. --yes and --dry-run are not accepted for get.
+
+Confirmation and billing:
+  The command shows the zone, account, current plan, and requested plan before
+  asking "Are you sure? [y/N]". Empty or unavailable input makes no changes.
+  If the requested plan is already selected, no update is sent.
+  The subscription is checked again before writing; a changed subscription
+  requires a fresh preview. Writes are not automatically retried.
+  Only rate_plan.id is submitted; no billing-frequency change is requested.
+  Available-plan component prices are not a quote for the resulting charge.
+  Enterprise availability and charges depend on your Cloudflare agreement.
+  A successful request confirms submission; Cloudflare may schedule a
+  downgrade for the end of the billing period.
+
+Permissions:
+  Use Zone Read and Billing Read/Write access as required by the API.
+  Account-name lookup also needs Account Read. Cloudflare's plan-change guide
+  requires a Super Administrator. If an Enterprise plan change is unavailable,
+  contact your Customer Success Manager.
+
+Examples:
+  cf zone gsmasignal.com get rate --account GSMA
+  cf zone gsmasignal.com get plan --json
+  cf zone gsmasignal.com set rate enterprise --account GSMA --dry-run
+  cf zone gsmasignal.com set rate enterprise --account GSMA
+  cf zone example.com set plan pro --yes --json
+
+Cloudflare documentation:
+  https://developers.cloudflare.com/api/resources/zones/subresources/subscriptions/methods/get/
+  https://developers.cloudflare.com/billing/manage/change-plan/
+  https://developers.cloudflare.com/api/resources/zones/subresources/subscriptions/methods/update/

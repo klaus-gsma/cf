@@ -1,0 +1,183 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestCommandHelpScopesAndDetails(t *testing.T) {
+	tests := []struct {
+		args    []string
+		include []string
+		exclude []string
+	}{
+		{
+			args:    []string{"user", "create", "--help"},
+			include: []string{"cf user create <email>", "--copy-permissions", "--account-id", "--dry-run", "--skip-email", "--json", "Enterprise", "existing Cloudflare user", "SCIM-managed", "separate requests"},
+			exclude: []string{"cf profile", "cf dns", "--yes"},
+		},
+		{
+			args:    []string{"user", "copy-permissions", "--help"},
+			include: []string{"<src-email> <dst-email>", "--replace", "--dry-run", "--account-id", "preserving", "removes extras"},
+			exclude: []string{"--skip-email", "cf user create", "--yes"},
+		},
+		{
+			args:    []string{"user", "compare", "--help"},
+			include: []string{"cf user compare <email> <email>", "assignment differences", "group-derived", "--json"},
+			exclude: []string{"--dry-run", "--replace", "--skip-email"},
+		},
+		{
+			args:    []string{"user", "permissions", "list", "--help"},
+			include: []string{"[search]", "name or description", "supported scopes", "--account-id"},
+			exclude: []string{"--permission", "--scope", "--dry-run", "cf user permissions add"},
+		},
+		{
+			args:    []string{"user", "permissions", "add", "--help"},
+			include: []string{"--permission", "--scope", "--zone", "--resource-group", "--dry-run", "explicit scope is required", "preserves"},
+			exclude: []string{"--replace", "--skip-email", "--yes"},
+		},
+		{
+			args:    []string{"dns", "add", "--help"},
+			include: []string{"cf dns add <fqdn>", "DUMMY", "--proxied", "--ttl", "--comment", "--tag", "--tags", "--zone", "--requested-by", "--rrset", "--force", "default", "Examples:"},
+			exclude: []string{"cf dns delete", "cf dns get", "cf dns import", "cf kv", "--include-subdomains"},
+		},
+		{
+			args:    []string{"dns", "--help"},
+			include: []string{"cf dns add", "cf dns set", "cf dns get", "cf dns import", "cf dns backup", "cf dns delete", "cf dns caa add", "cf dns caa get", "cf dns caa delete", "--requested-by", "--replace-rrset", "--include-subdomains", "--bundle"},
+			exclude: []string{"cf kv", "cf cache", "cf r2"},
+		},
+		{
+			args:    []string{"dns", "caa", "--help"},
+			include: []string{"cf dns caa add", "cf dns caa get", "cf dns caa delete", "--all", "--bundle"},
+			exclude: []string{"cf dns import", "cf dns backup"},
+		},
+		{
+			args:    []string{"lists", "item", "create", "--help"},
+			include: []string{"cf list items add", "--file", "--comment", "--status-code", "--account-id", "Examples:"},
+			exclude: []string{"cf list items delete", "cf list items replace"},
+		},
+		{
+			args:    []string{"settings", "baseline", "apply", "--help"},
+			include: []string{"cf settings baseline apply", "--dry-run", "--all-zones", "--yes", "--json"},
+			exclude: []string{"cf settings baseline create", "--from-consensus"},
+		},
+		{
+			args:    []string{"r2", "presign", "put", "--help"},
+			include: []string{"cf r2 presign put", "--expires", "--content-type", "--if-match"},
+			exclude: []string{"cf r2 get", "cf r2 presign get", "--retry"},
+		},
+		{
+			args:    []string{"zone", "example.com", "get", "plan", "--help"},
+			include: []string{"get rate", "--account", "--json"},
+			exclude: []string{"set rate", "--yes", "--dry-run"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			var output bytes.Buffer
+			if handled, code := (&App{out: &output}).handleHelp(test.args); !handled || code != 0 {
+				t.Fatalf("handled=%v code=%d", handled, code)
+			}
+			for _, text := range test.include {
+				if !strings.Contains(output.String(), text) {
+					t.Errorf("missing %q in help:\n%s", text, &output)
+				}
+			}
+			for _, text := range test.exclude {
+				if strings.Contains(output.String(), text) {
+					t.Errorf("unrelated %q in help", text)
+				}
+			}
+		})
+	}
+}
+
+func TestCommandHelpAfterArgumentsAndOptions(t *testing.T) {
+	tests := []struct {
+		args []string
+		path string
+	}{
+		{[]string{"dns", "add", "example.com", "A", "192.0.2.1", "--help"}, "dns add"},
+		{[]string{"user", "copy-permissions", "source@example.com", "destination@example.com", "--replace", "--help"}, "user copy-permissions"},
+		{[]string{"user", "permissions", "add", "member@example.com", "--permission", "DNS", "--zone", "example.com", "--help"}, "user permissions add"},
+		{[]string{"dns", "backup", "example.com", "--file", "--help"}, "dns backup"},
+		{[]string{"dns", "add", "example.com", "TXT", "text", "--comment", "--help", "-h"}, "dns add"},
+		{[]string{"api", "PATCH", "/zones/123", "--data", "{}", "--help"}, "api"},
+		{[]string{"kv", "namespace", "ls", "--account", "123", "-h"}, "kv namespaces list"},
+		{[]string{"cache", "wp", "install", "www.example.com", "--edge-ttl=3600", "-h"}, "cache wordpress apply"},
+		{[]string{"zone", "--account", "My Account", "example.com", "--json", "get", "plan", "-h"}, "zone <zone> get rate"},
+		{[]string{"aig", "billing", "topup", "10.00", "--help"}, "aig billing topup"},
+		{[]string{"r2", "GET", "bucket", "key", "--help"}, "r2 get"},
+		{[]string{"r2", "presign", "PUT", "--help"}, "r2 presign put"},
+		{[]string{"completion", "bash", "--help"}, "completion bash"},
+	}
+	for _, test := range tests {
+		path, requested := commandHelpRequest(test.args)
+		if !requested || path != test.path {
+			t.Errorf("%v: path=%q requested=%v, want %q", test.args, path, requested, test.path)
+		}
+	}
+}
+
+func TestCommandHelpPreservesLiteralArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"dns", "add", "example.com", "TXT", "text", "--comment", "--help"},
+		{"dns", "add", "example.com", "TXT", "text", "--comment=--help"},
+		{"api", "/zones", "--data-binary", "--help"},
+		{"list", "items", "add", "example", "192.0.2.1", "--comment", "--help"},
+		{"r2", "get", "bucket", "--", "--help"},
+		{"dns", "import", "--", "--help"},
+		{"zone", "--", "--help", "get", "rate"},
+		{"aig", "get", "help"},
+		{"aig", "url", "help", "openai"},
+		{"r2", "get", "help", "key"},
+	} {
+		var output bytes.Buffer
+		if handled, _ := (&App{out: &output}).handleHelp(args); handled || output.Len() != 0 {
+			t.Errorf("literal argument triggered help: %v", args)
+		}
+	}
+}
+
+func TestEveryCommandHelpIsOfflineAndIgnoresInvalidConfiguration(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "invalid.env")
+	if err := os.WriteFile(config, []byte("not a dotenv assignment\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CF_CONFIG_FILE", config)
+	for _, key := range []string{"CF_API_TOKEN", "CLOUDFLARE_API_TOKEN", "CF_API_KEY", "CLOUDFLARE_API_KEY", "CF_API_EMAIL", "CLOUDFLARE_EMAIL"} {
+		t.Setenv(key, "")
+	}
+	for path := range commandHelpTopics {
+		for _, flag := range []string{"--help", "-h"} {
+			args := append(strings.Fields(strings.ReplaceAll(path, "<zone>", "example.com")), flag)
+			var output, stderr bytes.Buffer
+			if code := Run(context.Background(), args, nil, &output, &stderr); code != 0 || stderr.Len() != 0 {
+				t.Fatalf("%v: code=%d stderr=%s", args, code, &stderr)
+			}
+			if !strings.HasPrefix(output.String(), "cf "+path+" — ") || !strings.Contains(output.String(), "Options:") {
+				t.Fatalf("wrong help for %v: %s", args, &output)
+			}
+		}
+	}
+}
+
+func TestCommandHelpAliasesAndRenamedExecutable(t *testing.T) {
+	for path, topic := range commandHelpTopics {
+		for _, alias := range topic.Aliases {
+			aliasPath := strings.TrimSpace(helpParent(path) + " " + alias)
+			args := append(strings.Fields(strings.ReplaceAll(aliasPath, "<zone>", "example.com")), "--help")
+			if got, requested := commandHelpRequest(args); !requested || got != path {
+				t.Errorf("alias %v resolved to %q, want %q", args, got, path)
+			}
+		}
+	}
+	output := renderCommandHelp("dns", "cloudctl")
+	if !strings.Contains(output, "cloudctl dns add") || strings.Contains(output, "cf dns") || !strings.Contains(output, "https://developers.cloudflare.com/dns/") {
+		t.Fatalf("renamed help corrupted command names or documentation URLs:\n%s", output)
+	}
+}

@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_dir="$(cd "$script_dir/.." && pwd -P)"
+
+unset CF_BUILD_SOURCE_TREE
+while IFS='=' read -r name _; do
+  case "$name" in
+    GIT_*) unset "$name" ;;
+  esac
+done < <(env)
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
+
+git_safe=(git --no-replace-objects \
+  -c core.attributesFile=/dev/null \
+  -c core.autocrlf=false \
+  -c core.fsmonitor=false \
+  -c core.excludesFile=/dev/null)
+
+if [[ -e "$repo_dir/.git" || -L "$repo_dir/.git" ]]; then
+  if ! git_top="$("${git_safe[@]}" -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null)"; then
+    echo "Unable to identify the repository; refusing unverified checks." >&2
+    exit 1
+  fi
+  if [[ "$git_top" != "$repo_dir" ]]; then
+    echo "Check script is not located at the repository root." >&2
+    exit 1
+  fi
+  if [[ "$#" -ne 0 ]]; then
+    echo "Snapshot identity arguments are only valid inside a materialized index tree." >&2
+    exit 2
+  fi
+  "$script_dir/run-index-snapshot" scripts/check
+  exit $?
+fi
+
+source_tree=""
+if [[ "$#" -eq 2 && "$1" == "--cf-index-source-tree" ]]; then
+  source_tree="$2"
+  shift 2
+elif [[ "$#" -ne 0 ]]; then
+  echo "Usage: scripts/check" >&2
+  exit 2
+fi
+
+test_dir="$(mktemp -d)"
+trap 'rm -rf "$test_dir"' EXIT HUP INT TERM
+
+cd "$repo_dir"
+
+"$script_dir/generate-completions" --check
+if ! cmp -s "$repo_dir/completions/cf-api.tsv" "$repo_dir/internal/app/assets/completions/cf-api.tsv"; then
+  echo "Embedded API completion catalog is stale; run scripts/update-api-completions." >&2
+  exit 1
+fi
+
+schema_repository="$(sed -n 's/^repository=//p' "$script_dir/cloudflare-openapi.lock")"
+schema_commit="$(sed -n 's/^commit=//p' "$script_dir/cloudflare-openapi.lock")"
+schema_sha256="$(sed -n 's/^sha256=//p' "$script_dir/cloudflare-openapi.lock")"
+catalog_sha256="$(sed -n 's/^catalog_sha256=//p' "$script_dir/cloudflare-openapi.lock")"
+[[ "$schema_repository" == "cloudflare/api-schemas" \
+  && "$schema_commit" =~ ^[0-9a-f]{40}$ \
+  && "$schema_sha256" =~ ^[0-9a-f]{64}$ \
+  && "$catalog_sha256" =~ ^[0-9a-f]{64}$ ]] \
+  || { echo "Invalid Cloudflare OpenAPI lock file." >&2; exit 1; }
+schema_url="https://raw.githubusercontent.com/$schema_repository/$schema_commit/openapi.json"
+for catalog in \
+  "$repo_dir/completions/cf-api.tsv" \
+  "$repo_dir/internal/app/assets/completions/cf-api.tsv"; do
+  grep -Fxq "# Source: $schema_url" "$catalog" \
+    || { echo "API completion catalog has mutable or stale source provenance: $catalog" >&2; exit 1; }
+  grep -Fxq "# SHA-256: $schema_sha256" "$catalog" \
+    || { echo "API completion catalog has stale schema digest: $catalog" >&2; exit 1; }
+  actual_catalog_sha256="$(python3 -c 'import hashlib, sys
+digest = hashlib.sha256()
+with open(sys.argv[1], "rb") as source:
+    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+        digest.update(chunk)
+print(digest.hexdigest())' "$catalog")"
+  [[ "$actual_catalog_sha256" == "$catalog_sha256" ]] \
+    || { echo "API completion catalog does not match the locked generated artifact: $catalog" >&2; exit 1; }
+done
+
+bash -n \
+  "$repo_dir/completions/cf.bash" \
+  "$repo_dir/completions/reference/cf.bash" \
+  "$repo_dir/internal/app/assets/completions/cf.bash" \
+  "$script_dir/build" \
+  "$script_dir/check" \
+  "$script_dir/run-index-snapshot" \
+  "$script_dir/verify-index" \
+  "$script_dir/update-api-completions" \
+  "$repo_dir/tests/run.sh" \
+  "$repo_dir/tests/smoke-readonly.sh" \
+  "$repo_dir/tests/mock-curl" \
+  "$repo_dir/tests/mock-dig" \
+  "$repo_dir/tests/cases/"*.sh
+
+python3 -c 'import pathlib, sys; [(lambda path: compile(path.read_text(encoding="utf-8"), str(path), "exec"))(pathlib.Path(name)) for name in sys.argv[1:]]' \
+  "$script_dir/generate-completions" \
+  "$script_dir/materialize-git-tree.py" \
+  "$script_dir/update-api-completions.py"
+
+if command -v zsh >/dev/null 2>&1; then
+  zsh -n "$repo_dir/completions/_cf"
+  zsh -n "$repo_dir/completions/reference/_cf"
+  zsh -n "$repo_dir/internal/app/assets/completions/_cf"
+fi
+if command -v fish >/dev/null 2>&1; then
+  fish -n "$repo_dir/completions/cf.fish"
+  fish -n "$repo_dir/completions/reference/cf.fish"
+  fish -n "$repo_dir/internal/app/assets/completions/cf.fish"
+fi
+
+for completion_name in cf.bash _cf cf.fish; do
+  if ! cmp -s \
+    "$repo_dir/completions/$completion_name" \
+    "$repo_dir/internal/app/assets/completions/$completion_name"; then
+    echo "Published $completion_name completion differs from the embedded definition." >&2
+    exit 1
+  fi
+done
+
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -x -P "$repo_dir/tests" \
+    "$script_dir/build" \
+    "$script_dir/check" \
+    "$script_dir/run-index-snapshot" \
+    "$script_dir/verify-index" \
+    "$script_dir/update-api-completions" \
+    "$repo_dir/tests/run.sh" \
+    "$repo_dir/tests/smoke-readonly.sh" \
+    "$repo_dir/tests/mock-curl" \
+    "$repo_dir/tests/mock-dig"
+else
+  echo "shellcheck not found; skipping lint." >&2
+fi
+
+unformatted="$(gofmt -l ./cmd ./internal)"
+if [[ -n "$unformatted" ]]; then
+  printf 'Go files need formatting:\n%s\n' "$unformatted" >&2
+  exit 1
+fi
+GOFLAGS='' GOWORK=off GOENV=off go mod verify
+GOFLAGS='' GOWORK=off GOENV=off go vet ./...
+GOFLAGS='' GOWORK=off GOENV=off go test ./...
+mkdir -p "$test_dir/production" "$test_dir/mock"
+production_bin="$test_dir/production/cf"
+mock_bin="$test_dir/mock/cf"
+if [[ -n "$source_tree" ]]; then
+  CF_OUTPUT="$production_bin" "$script_dir/build" --cf-index-source-tree "$source_tree"
+else
+  CF_OUTPUT="$production_bin" "$script_dir/build"
+fi
+GOFLAGS='' GOWORK=off GOENV=off go build -tags cftest -trimpath -o "$mock_bin" ./cmd/cf
+
+untrusted_dir="$test_dir/untrusted"
+mkdir -p "$untrusted_dir/completions"
+printf '%s\n' 'echo untrusted-completion' >"$untrusted_dir/completions/cf.bash"
+printf '%s\n' $'GET\t/zones/{zone_id}/dns_records\towned\t\tUntrusted' \
+  >"$untrusted_dir/completions/cf-api.tsv"
+(
+  cd "$untrusted_dir"
+  CF_CONFIG_FILE="$test_dir/missing.env" \
+  CF_API_TOKEN='' \
+  CLOUDFLARE_API_TOKEN='' \
+  CF_API_KEY='' \
+  CLOUDFLARE_API_KEY='' \
+  CF_API_EMAIL='' \
+  CLOUDFLARE_EMAIL='' \
+  CF_COMPLETION_ACCOUNT_LOOKUP=off \
+    "$production_bin" completion bash >"$test_dir/relocated.bash"
+)
+if ! grep -Eq '^complete .* cf$' "$test_dir/relocated.bash"; then
+  echo "Relocated binary did not register Bash completion for cf." >&2
+  exit 1
+fi
+if grep -Fq 'cf-go' "$test_dir/relocated.bash"; then
+  echo "Relocated binary still emitted completion for the retired cf-go name." >&2
+  exit 1
+fi
+if grep -Fq 'untrusted-completion' "$test_dir/relocated.bash"; then
+  echo "Relocated binary trusted completion assets from its working directory." >&2
+  exit 1
+fi
+catalog_output="$(
+  cd "$untrusted_dir"
+  CF_CONFIG_FILE="$test_dir/missing.env" \
+  CF_API_TOKEN='' \
+  CLOUDFLARE_API_TOKEN='' \
+  CF_COMPLETION_LIVE_LOOKUP=off \
+    "$production_bin" __complete api-parameter GET \
+      /zones/literal-zone/dns_records query na
+)"
+if [[ "$catalog_output" != *$'name=\tname'* || "$catalog_output" == *'owned='* ]]; then
+  echo "Relocated binary did not use its embedded API completion catalog." >&2
+  exit 1
+fi
+
+CF_TEST_BIN="$mock_bin" \
+CF_TEST_MOCK="$repo_dir/tests/mock-curl" \
+  "$repo_dir/tests/run.sh"

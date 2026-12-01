@@ -1,0 +1,839 @@
+_cf_prepare_shell_quoted_replies() {
+  # `filenames` can place a candidate containing $(...) inside double quotes,
+  # which is unsafe when the completed command is parsed. Quote candidates
+  # ourselves and ask newer Bash versions not to quote them a second time.
+  # Bash 3 lacks compopt; its default completion mode accepts the same %q form.
+  compopt +o filenames 2>/dev/null || true
+  compopt -o noquote 2>/dev/null || true
+}
+
+_cf_complete_words() {
+  local words="$1" current="$2" candidate
+  COMPREPLY=()
+  while IFS= read -r candidate; do
+    COMPREPLY+=("$candidate")
+  done < <(compgen -W "$words" -- "$current")
+}
+
+_cf_complete_files() {
+  local current="$1" candidate
+  local has_directory=0
+  COMPREPLY=()
+  _cf_prepare_shell_quoted_replies
+  while IFS= read -r candidate; do
+    if [[ -d "$candidate" ]]; then
+      candidate="${candidate%/}/"
+      has_directory=1
+    fi
+    printf -v candidate '%q' "$candidate"
+    COMPREPLY+=("$candidate")
+  done < <(compgen -f -- "$current")
+  if [[ "$has_directory" -eq 1 ]]; then
+    compopt -o nospace 2>/dev/null || true
+  fi
+}
+
+_cf_complete_at_files() {
+  local current="$1" fragment candidate
+  local has_directory=0
+  [[ "$current" == @* ]] || return 0
+  fragment="${current#@}"
+  COMPREPLY=()
+  _cf_prepare_shell_quoted_replies
+  while IFS= read -r candidate; do
+    if [[ -d "$candidate" ]]; then
+      candidate="${candidate%/}/"
+      has_directory=1
+    fi
+    candidate="@$candidate"
+    printf -v candidate '%q' "$candidate"
+    COMPREPLY+=("$candidate")
+  done < <(compgen -f -- "$fragment")
+  if [[ "$has_directory" -eq 1 ]]; then
+    compopt -o nospace 2>/dev/null || true
+  fi
+}
+
+_cf_complete_resource_values() {
+  local kind="$1" current="$2" account_ref="${3:-}" candidate
+
+  _cf_prepare_shell_quoted_replies
+  if [[ "$kind" == account ]]; then
+    while IFS=$'\t' read -r candidate _; do
+      if [[ -n "$candidate" ]]; then
+        printf -v candidate '%q' "$candidate"
+        COMPREPLY+=("$candidate")
+      fi
+    done < <(command "${COMP_WORDS[0]}" __complete account "$current" 2>/dev/null)
+  else
+    while IFS=$'\t' read -r candidate _; do
+      if [[ -n "$candidate" ]]; then
+        printf -v candidate '%q' "$candidate"
+        COMPREPLY+=("$candidate")
+      fi
+    done < <(command "${COMP_WORDS[0]}" __complete rules-list "$account_ref" "$current" 2>/dev/null)
+  fi
+}
+
+_cf_complete_settings_targets() {
+  local current="$1" account_ref candidate prefix
+
+  [[ "$current" == '$'* ]] || return 0
+  account_ref="$(_cf_command_account_ref)"
+  prefix="${current#\$}"
+  COMPREPLY=()
+  _cf_prepare_shell_quoted_replies
+  while IFS=$'\t' read -r candidate _; do
+    if [[ -n "$candidate" ]]; then
+      printf -v candidate '%q' "\$$candidate"
+      COMPREPLY+=("$candidate")
+    fi
+  done < <(command "${COMP_WORDS[0]}" __complete hostname-list "$account_ref" "$prefix" 2>/dev/null)
+}
+
+_cf_command_account_ref() {
+  local index value_index word
+
+  for ((index = 2; index < ${#COMP_WORDS[@]}; index++)); do
+    word="${COMP_WORDS[index]}"
+    case "$word" in
+      --account|--account-id)
+        value_index=$((index + 1))
+        [[ "${COMP_WORDS[value_index]:-}" != "=" ]] || value_index=$((value_index + 1))
+        ((value_index < ${#COMP_WORDS[@]})) && printf '%s\n' "${COMP_WORDS[value_index]}"
+        return
+        ;;
+      --account=*|--account-id=*) printf '%s\n' "${word#*=}"; return;;
+    esac
+  done
+}
+
+_cf_api_context() {
+  local first_upper index value_index word explicit_method=0 has_body=0
+
+  _cf_api_method="GET"
+  _cf_api_endpoint=""
+  first_upper="$(printf '%s' "${COMP_WORDS[2]:-}" | tr '[:lower:]' '[:upper:]')"
+  case "$first_upper" in
+    GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)
+      _cf_api_method="$first_upper"
+      _cf_api_endpoint="${COMP_WORDS[3]:-}"
+      explicit_method=1
+      ;;
+    *) _cf_api_endpoint="${COMP_WORDS[2]:-}";;
+  esac
+
+  for ((index = 2; index < ${#COMP_WORDS[@]}; index++)); do
+    word="${COMP_WORDS[index]}"
+    case "$word" in
+      -X|--method)
+        value_index=$((index + 1))
+        [[ "${COMP_WORDS[value_index]:-}" != "=" ]] || value_index=$((value_index + 1))
+        if ((value_index < ${#COMP_WORDS[@]})); then
+          _cf_api_method="$(printf '%s' "${COMP_WORDS[value_index]}" | tr '[:lower:]' '[:upper:]')"
+          explicit_method=1
+        fi
+        ;;
+      --method=*)
+        _cf_api_method="$(printf '%s' "${word#*=}" | tr '[:lower:]' '[:upper:]')"
+        explicit_method=1
+        ;;
+      -d|--data|--data=*|--data-binary|--data-binary=*|-F|--form|--form=*) has_body=1;;
+    esac
+  done
+
+  if [[ "$explicit_method" -eq 0 && "$has_body" -eq 1 ]]; then
+    _cf_api_method="POST"
+  fi
+}
+
+_cf_complete_api_paths() {
+  local method="$1" current="$2" candidate continuation
+  local has_continuation=0
+
+  COMPREPLY=()
+  _cf_prepare_shell_quoted_replies
+  while IFS=$'\t' read -r candidate _ continuation; do
+    [[ -n "$candidate" ]] || continue
+    [[ "$continuation" != continue ]] || has_continuation=1
+    printf -v candidate '%q' "$candidate"
+    COMPREPLY+=("$candidate")
+  done < <(command "${COMP_WORDS[0]}" __complete api-path "$method" "$current" 2>/dev/null)
+  if [[ "$has_continuation" -eq 1 ]]; then
+    compopt -o nospace 2>/dev/null || true
+  fi
+}
+
+_cf_complete_api_parameters() {
+  local location="$1" current="$2" candidate continuation
+  local has_continuation=0
+
+  _cf_api_context
+  [[ -n "$_cf_api_endpoint" ]] || return 0
+  COMPREPLY=()
+  while IFS=$'\t' read -r candidate _ continuation; do
+    [[ -n "$candidate" ]] && COMPREPLY+=("$candidate")
+    [[ "$continuation" != continue ]] || has_continuation=1
+  done < <(command "${COMP_WORDS[0]}" __complete api-parameter \
+    "$_cf_api_method" "$_cf_api_endpoint" "$location" "$current" 2>/dev/null)
+  if [[ "$has_continuation" -eq 1 ]]; then
+    compopt -o nospace 2>/dev/null || true
+  fi
+}
+
+_cf_complete_api_body() {
+  local current="$1" candidate
+
+  if [[ "$current" == @* ]]; then
+    _cf_complete_at_files "$current"
+    return
+  fi
+  _cf_api_context
+  [[ -n "$_cf_api_endpoint" ]] || return 0
+  COMPREPLY=()
+  while IFS=$'\t' read -r candidate _; do
+    [[ -n "$candidate" ]] && COMPREPLY+=("$candidate")
+  done < <(command "${COMP_WORDS[0]}" __complete api-body \
+    "$_cf_api_method" "$_cf_api_endpoint" "$current" 2>/dev/null)
+  _cf_shell_quote_replies
+}
+
+_cf_strip_completion_prefix() {
+  local prefix="$1" candidate
+  local stripped=()
+
+  [[ -n "$prefix" ]] || return 0
+  for candidate in "${COMPREPLY[@]}"; do
+    [[ "$candidate" == "$prefix"* ]] && stripped+=("${candidate#"$prefix"}")
+  done
+  COMPREPLY=("${stripped[@]}")
+}
+
+_cf_shell_quote_replies() {
+  local candidate index
+
+  _cf_prepare_shell_quoted_replies
+  for ((index = 0; index < ${#COMPREPLY[@]}; index++)); do
+    candidate="${COMPREPLY[index]}"
+    printf -v candidate '%q' "$candidate"
+    COMPREPLY[index]="$candidate"
+  done
+}
+
+_cf() {
+  local current previous command subcommand action candidate dns_option_start
+  local _cf_api_method _cf_api_endpoint option_prefix
+  local wordbreak_delimiter wordbreak_left wordbreak_owner wordbreak_index
+  local _cf_wordbreak_prefix=""
+  local methods api_paths api_flags dns_flags dns_get_flags dns_delete_flags
+  local cache_flags cache_read_flags cache_delete_flags
+  local list_flags list_common_flags list_create_flags list_delete_flags
+  local list_items_read_flags list_items_write_flags list_items_replace_flags list_items_delete_flags list_account_ref
+  local settings_flags settings_common_flags settings_audit_flags settings_baseline_create_flags settings_baseline_apply_flags settings_baseline_read_flags
+  local wordpress_flags wordpress_status_flags wordpress_purge_flags wordpress_remove_flags wordpress_plan_flags
+  local kv_flags kv_account_flags kv_delete_flags record_types
+  local top_commands auth_commands auth_verify_flags completion_targets dns_commands list_actions list_item_actions
+  local settings_actions settings_baseline_actions settings_get_path_values settings_path_values settings_operator_values
+  local cache_resources cache_rule_actions wordpress_actions kv_actions kv_namespace_actions
+  local boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
+  local list_kind_values redirect_status_values
+
+  COMPREPLY=()
+  current="${COMP_WORDS[COMP_CWORD]:-}"
+  previous=""
+  [[ "$COMP_CWORD" -gt 0 ]] && previous="${COMP_WORDS[COMP_CWORD-1]}"
+
+  # Bash splits '=' and ':' into separate COMP_WORDS entries. Reconstruct the
+  # semantic value for rich option completion, but return only the suffix that
+  # Readline is replacing so an already typed prefix is not duplicated.
+  if [[ "$current" == "=" || "$current" == ":" ]]; then
+    wordbreak_delimiter="$current"
+    if [[ "$wordbreak_delimiter" == "=" && "$previous" == -* ]]; then
+      current=""
+    else
+      wordbreak_left="$previous"
+      wordbreak_owner=""
+      for ((wordbreak_index = COMP_CWORD - 2; wordbreak_index >= 1 && wordbreak_index >= COMP_CWORD - 3; wordbreak_index--)); do
+        case "${COMP_WORDS[wordbreak_index]:-}" in
+          -q|--query|-H|--header) wordbreak_owner="${COMP_WORDS[wordbreak_index]}"; break;;
+          =) ;;
+          *) break;;
+        esac
+      done
+      if [[ -n "$wordbreak_owner" ]]; then
+        current="${wordbreak_left}${wordbreak_delimiter}"
+        previous="$wordbreak_owner"
+        _cf_wordbreak_prefix="$current"
+      fi
+    fi
+  elif [[ "$previous" == "=" || "$previous" == ":" ]]; then
+    wordbreak_delimiter="$previous"
+    wordbreak_left="${COMP_WORDS[COMP_CWORD-2]:-}"
+    if [[ "$wordbreak_delimiter" == "=" && "$wordbreak_left" == -* ]]; then
+      previous="$wordbreak_left"
+    else
+      wordbreak_owner=""
+      for ((wordbreak_index = COMP_CWORD - 3; wordbreak_index >= 1 && wordbreak_index >= COMP_CWORD - 4; wordbreak_index--)); do
+        case "${COMP_WORDS[wordbreak_index]:-}" in
+          -q|--query|-H|--header) wordbreak_owner="${COMP_WORDS[wordbreak_index]}"; break;;
+          =) ;;
+          *) break;;
+        esac
+      done
+      if [[ -n "$wordbreak_owner" ]]; then
+        current="${wordbreak_left}${wordbreak_delimiter}${current}"
+        previous="$wordbreak_owner"
+        _cf_wordbreak_prefix="${wordbreak_left}${wordbreak_delimiter}"
+      fi
+    fi
+  fi
+  # With an attached option (`--data=@path`), Bash can group the `=` and `@`
+  # into one preceding COMP_WORDS entry. Readline still replaces from the `@`,
+  # so return the full @file candidate for both forms.
+  if [[ "$previous" == "@" || "$previous" == "=@" ]]; then
+    wordbreak_owner=""
+    for ((wordbreak_index = COMP_CWORD - 2; wordbreak_index >= 1 && wordbreak_index >= COMP_CWORD - 6; wordbreak_index--)); do
+      case "${COMP_WORDS[wordbreak_index]:-}" in
+        -d|--data|--data-binary|--params|--parameters|--action-parameters|-F|--form)
+          wordbreak_owner="${COMP_WORDS[wordbreak_index]}"
+          break
+          ;;
+      esac
+    done
+    if [[ -n "$wordbreak_owner" ]]; then
+      current="@${current}"
+      previous="$wordbreak_owner"
+    fi
+  elif [[ "$current" == "@" || "$current" == "=@" ]]; then
+    [[ "$current" != "=@" ]] || current="@"
+    wordbreak_owner=""
+    for ((wordbreak_index = COMP_CWORD - 1; wordbreak_index >= 1 && wordbreak_index >= COMP_CWORD - 6; wordbreak_index--)); do
+      case "${COMP_WORDS[wordbreak_index]:-}" in
+        -d|--data|--data-binary|--params|--parameters|--action-parameters|-F|--form)
+          wordbreak_owner="${COMP_WORDS[wordbreak_index]}"
+          break
+          ;;
+      esac
+    done
+    [[ -z "$wordbreak_owner" ]] || previous="$wordbreak_owner"
+  fi
+  command="${COMP_WORDS[1]:-}"
+
+  methods="GET POST PUT PATCH DELETE HEAD OPTIONS"
+  api_paths="/accounts /accounts/{account_id}/ /zones /zones/{zone_id}/ /user/ /memberships /graphql"
+  api_flags="-X --method -q --query -d --data --data-binary -F --form -H --header --account --account-id --zone --zone-id --retry --result --jq --paginate --max-pages -i --include -o --output --dry-run --help"
+  dns_flags="--proxied --ttl --comment --tag --tags --zone"
+  dns_get_flags="--zone --resolve --no-resolve --verbose"
+  dns_delete_flags="--zone --force -f"
+  cache_flags="--zone --json --expression --expr --description --desc --params --parameters --action-parameters --cache --ref --enabled --before --after --first --last --index"
+  cache_read_flags="--zone --json"
+  cache_delete_flags="--zone --json --yes -y"
+  list_common_flags="--account --account-id --json"
+  list_create_flags="--account --account-id --description --desc --json"
+  list_delete_flags="--account --account-id --force -f --yes -y --json"
+  list_items_read_flags="--account --account-id --search --json"
+  list_items_write_flags="--account --account-id --comment --file --include-root --status-code --include-subdomains --subpath-matching --preserve-query-string --preserve-path-suffix --json"
+  list_items_replace_flags="--account --account-id --comment --file --include-root --status-code --include-subdomains --subpath-matching --preserve-query-string --preserve-path-suffix --force -f --yes -y --json"
+  list_items_delete_flags="--account --account-id --force -f --yes -y --json"
+  settings_common_flags="--account --account-id --all-accounts --zone --zone-id --include-inactive --json"
+  settings_audit_flags="--account --account-id --all-accounts --zone --zone-id --include-inactive --all --fail-on-findings --json"
+  settings_baseline_create_flags="--account --account-id --all-accounts --zone --zone-id --include-inactive --from-zone --from-consensus --empty --name --scope --target --force -f"
+  settings_baseline_apply_flags="--account --account-id --zone --zone-id --include-inactive --all-zones --dry-run -n --yes -y --force -f --json"
+  settings_baseline_read_flags="--json"
+  wordpress_flags="--zone --zone-id --edge-ttl --stale-while-revalidate --stale-if-error --bypass-cookie --bypass-path --purge --dry-run -n --json"
+  wordpress_status_flags="--zone --zone-id --json"
+  wordpress_purge_flags="--zone --zone-id --dry-run -n --json"
+  wordpress_remove_flags="--zone --zone-id --dry-run -n --yes -y --json"
+  wordpress_plan_flags="--zone --zone-id --edge-ttl --stale-while-revalidate --stale-if-error --bypass-cookie --bypass-path --dry-run -n --json"
+  kv_flags="--account --account-id --dry-run -n --ttl --expiration --metadata --file --path --stdin"
+  kv_account_flags="--account --account-id"
+  kv_delete_flags="--account --account-id --yes -y --dry-run -n"
+  record_types="A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI"
+  top_commands="user auth api request use list lists settings setting dns cache kv completion help"
+  auth_commands="verify help"
+  list_actions="list ls get show create add update set delete del rm items item status"
+  list_item_actions="list ls get show add create replace set delete del rm clear"
+  settings_actions="list ls get show find export audit baseline"
+  settings_baseline_actions="create apply validate show"
+  auth_verify_flags="--json --help"
+  completion_targets="bash zsh fish refresh-accounts refresh-lists"
+  dns_commands="add get caa backup import set del"
+  cache_resources="rules rule wordpress wp"
+  cache_rule_actions="list ls get show add create update set enable disable delete del rm"
+  wordpress_actions="plan preview apply install update set status show purge remove uninstall delete del rm"
+  kv_actions="namespaces namespace ns list ls get set delete del rm trunc truncate"
+  kv_namespace_actions="list ls"
+  boolean_values="true false"
+  dns_ttl_values="auto 60 120 300 600 1800 3600"
+  ttl_values="60 300 600 1800 3600 86400"
+  retry_values="0 1 2 3 5"
+  max_pages_values="10 50 100 500 1000"
+  wordpress_seconds_values="0 30 60 300 600 900 1800 3600 86400"
+  list_kind_values="ip hostname asn redirect"
+  redirect_status_values="301 302 307 308"
+  settings_get_path_values="always_use_https ciphers min_tls_version security_header.strict_transport_security.enabled security_header.strict_transport_security.include_subdomains security_header.strict_transport_security.max_age security_header.strict_transport_security.preload ssl tls_1_3 security_header.strict_transport_security.*"
+  settings_path_values="always_use_https ciphers min_tls_version security_header.strict_transport_security.enabled security_header.strict_transport_security.include_subdomains security_header.strict_transport_security.max_age security_header.strict_transport_security.preload ssl tls_1_3"
+  settings_operator_values="eq ne in not_in contains not_contains contains_all not_contains_any min max exists missing"
+
+  case "$previous" in
+    -X|--method) _cf_complete_words "$methods" "$current"; return;;
+    -q|--query)
+      if [[ "$command" == api || "$command" == request ]]; then
+        _cf_complete_api_parameters query "$current"
+        _cf_strip_completion_prefix "$_cf_wordbreak_prefix"
+        _cf_shell_quote_replies
+        return
+      fi
+      ;;
+    -H|--header)
+      if [[ "$command" == api || "$command" == request ]]; then
+        _cf_complete_api_parameters header "$current"
+        _cf_strip_completion_prefix "$_cf_wordbreak_prefix"
+        _cf_shell_quote_replies
+        return
+      fi
+      ;;
+    --proxied|--cache|--enabled) _cf_complete_words "$boolean_values" "$current"; return;;
+    --ttl)
+      if [[ "${COMP_WORDS[1]:-}" == "dns" ]]; then
+        _cf_complete_words "$dns_ttl_values" "$current"
+      else
+        _cf_complete_words "$ttl_values" "$current"
+      fi
+      return
+      ;;
+    --retry) _cf_complete_words "$retry_values" "$current"; return;;
+    --status-code) _cf_complete_words "$redirect_status_values" "$current"; return;;
+    --account|--account-id)
+      _cf_complete_resource_values account "$current"
+      return
+      ;;
+    --scope|--target)
+      if [[ "$command" == settings || "$command" == setting ]]; then
+        _cf_complete_settings_targets "$current"
+        return
+      fi
+      ;;
+    --max-pages) _cf_complete_words "$max_pages_values" "$current"; return;;
+    --edge-ttl|--stale-while-revalidate|--stale-if-error)
+      _cf_complete_words "$wordpress_seconds_values" "$current"
+      return
+      ;;
+    -o|--output|--file|--path) _cf_complete_files "$current"; return;;
+    -d|--data)
+      if [[ "$command" == api || "$command" == request ]]; then
+        _cf_complete_api_body "$current"
+      else
+        _cf_complete_at_files "$current"
+      fi
+      _cf_strip_completion_prefix "$_cf_wordbreak_prefix"
+      return
+      ;;
+    --data-binary|--params|--parameters|--action-parameters|-F|--form)
+      _cf_complete_at_files "$current"
+      _cf_strip_completion_prefix "$_cf_wordbreak_prefix"
+      return
+      ;;
+  esac
+
+  if [[ "$command" == api || "$command" == request ]]; then
+    case "$current" in
+      --query=*)
+        option_prefix="--query="
+        _cf_complete_api_parameters query "${current#*=}"
+        COMPREPLY=("${COMPREPLY[@]/#/$option_prefix}")
+        _cf_shell_quote_replies
+        return
+        ;;
+      --header=*)
+        option_prefix="--header="
+        _cf_complete_api_parameters header "${current#*=}"
+        COMPREPLY=("${COMPREPLY[@]/#/$option_prefix}")
+        _cf_shell_quote_replies
+        return
+        ;;
+      --data=*)
+        option_prefix="--data="
+        _cf_complete_api_body "${current#*=}"
+        COMPREPLY=("${COMPREPLY[@]/#/$option_prefix}")
+        return
+        ;;
+    esac
+  fi
+
+  if [[ "$COMP_CWORD" -eq 1 ]]; then
+    _cf_complete_words "$top_commands" "$current"
+    return
+  fi
+
+  case "$command" in
+    user)
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_words 'list get compare create copy-permissions permissions --help -h' "$current"
+        return
+      fi
+      local user_action="${COMP_WORDS[2]:-}" user_flags='--account --account-id --json --help -h'
+      if [[ "$user_action" == permissions ]]; then
+        if [[ "$COMP_CWORD" -eq 3 ]]; then
+          _cf_complete_words 'list get add --help -h' "$current"
+          return
+        fi
+        user_action="permissions ${COMP_WORDS[3]:-}"
+      fi
+      case "$previous" in
+        --copy-permissions|--permission|--zone|--resource-group) return;;
+        --scope) _cf_complete_words 'account' "$current"; return;;
+      esac
+      case "$current" in
+        --copy-permissions=*|--permission=*|--zone=*|--resource-group=*) return;;
+        --scope=*)
+          [[ account == "${current#*=}"* ]] && COMPREPLY=(--scope=account)
+          return
+          ;;
+      esac
+      case "$user_action" in
+        create) user_flags="$user_flags --copy-permissions --dry-run -n --skip-email";;
+        copy-permissions) user_flags="$user_flags --replace --dry-run -n";;
+        'permissions add') user_flags="$user_flags --permission --scope --zone --resource-group --dry-run -n";;
+        list|get|compare|'permissions list'|'permissions get') ;;
+        *) return;;
+      esac
+      _cf_complete_words "$user_flags" "$current"
+      ;;
+    auth)
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_words "$auth_commands" "$current"
+      elif [[ "${COMP_WORDS[2]:-}" == "verify" ]]; then
+        _cf_complete_words "$auth_verify_flags" "$current"
+      fi
+      ;;
+    use)
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_resource_values account "$current"
+        while IFS= read -r candidate; do COMPREPLY+=("$candidate"); done \
+          < <(compgen -W '--clear --help' -- "$current")
+      fi
+      ;;
+    list|lists)
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_words "$list_actions $list_common_flags" "$current"
+        return
+      fi
+      action="${COMP_WORDS[2]:-}"
+      list_account_ref="$(_cf_command_account_ref)"
+      if [[ "$action" == items || "$action" == item ]]; then
+        if [[ "$COMP_CWORD" -eq 3 ]]; then
+          _cf_complete_words "$list_item_actions" "$current"
+          return
+        fi
+        subcommand="${COMP_WORDS[3]:-}"
+        if [[ "$COMP_CWORD" -eq 4 && "$current" != -* ]]; then
+          _cf_complete_resource_values rules-list "$current" "$list_account_ref"
+          return
+        fi
+        case "$subcommand" in
+          list|ls) list_flags="$list_items_read_flags";;
+          get|show) list_flags="$list_common_flags";;
+          add|create) list_flags="$list_items_write_flags";;
+          replace|set) list_flags="$list_items_replace_flags";;
+          delete|del|rm|clear) list_flags="$list_items_delete_flags";;
+        esac
+        [[ "$current" != -* ]] || _cf_complete_words "$list_flags" "$current"
+        return
+      fi
+      case "$action" in
+        get|show|update|set|delete|del|rm)
+          if [[ "$COMP_CWORD" -eq 3 && "$current" != -* ]]; then
+            _cf_complete_resource_values rules-list "$current" "$list_account_ref"
+            return
+          fi
+          ;;
+      esac
+      case "$action" in
+        list|ls|get|show|status) list_flags="$list_common_flags";;
+        create|add|update|set) list_flags="$list_create_flags";;
+        delete|del|rm) list_flags="$list_delete_flags";;
+      esac
+      if [[ ( "$action" == create || "$action" == add ) && "$COMP_CWORD" -eq 4 \
+        && "$current" != -* ]]; then
+        _cf_complete_words "$list_kind_values" "$current"
+      elif [[ "$current" == -* ]]; then
+        _cf_complete_words "$list_flags" "$current"
+      fi
+      ;;
+    settings|setting)
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_words "$settings_actions" "$current"
+        return
+      fi
+      action="${COMP_WORDS[2]:-}"
+      if [[ "$action" == baseline ]]; then
+        if [[ "$COMP_CWORD" -eq 3 ]]; then
+          _cf_complete_words "$settings_baseline_actions" "$current"
+          return
+        fi
+        subcommand="${COMP_WORDS[3]:-}"
+        if [[ "$COMP_CWORD" -eq 4 && "$current" != -* ]]; then
+          _cf_complete_files "$current"
+          return
+        fi
+        case "$subcommand" in
+          create) settings_flags="$settings_baseline_create_flags";;
+          apply) settings_flags="$settings_baseline_apply_flags";;
+          validate|show) settings_flags="$settings_baseline_read_flags";;
+        esac
+        if [[ "$subcommand" == apply && "$COMP_CWORD" -ge 5 && "$current" != -* ]]; then
+          _cf_complete_settings_targets "$current"
+          return
+        fi
+        [[ "$current" != -* ]] || _cf_complete_words "$settings_flags" "$current"
+        return
+      fi
+      case "$action" in
+        get|show)
+          if [[ "$COMP_CWORD" -eq 3 && "$current" != -* ]]; then
+            _cf_complete_words "$settings_get_path_values" "$current"
+            return
+          fi
+          ;;
+        find)
+          if [[ "$COMP_CWORD" -eq 3 && "$current" != -* ]]; then
+            _cf_complete_words "$settings_path_values" "$current"
+            return
+          fi
+          ;;
+      esac
+      if [[ "$action" == find && "$COMP_CWORD" -eq 4 ]]; then
+        _cf_complete_words "$settings_operator_values" "$current"
+        return
+      fi
+      if [[ "$action" == audit && "$COMP_CWORD" -eq 3 && "$current" != -* ]]; then
+        _cf_complete_files "$current"
+        return
+      fi
+      case "$action" in
+        audit) settings_flags="$settings_audit_flags";;
+        *) settings_flags="$settings_common_flags";;
+      esac
+      [[ "$current" != -* ]] || _cf_complete_words "$settings_flags" "$current"
+      ;;
+    completion|completions)
+      [[ "$COMP_CWORD" -eq 2 ]] && _cf_complete_words "$completion_targets" "$current"
+      ;;
+    api|request)
+      if [[ "$current" == -* ]]; then
+        _cf_complete_words "$api_flags" "$current"
+        return
+      fi
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        if [[ -z "$current" || "$current" != /* ]]; then
+          _cf_complete_words "$methods $api_paths" "$current"
+        else
+          _cf_complete_api_paths GET "$current"
+        fi
+        return
+      fi
+      subcommand="$(printf '%s' "${COMP_WORDS[2]:-}" | tr '[:lower:]' '[:upper:]')"
+      case "$subcommand" in
+        GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)
+          if [[ "$COMP_CWORD" -eq 3 ]]; then
+            if [[ -z "$current" ]]; then
+              _cf_complete_words "$api_paths" "$current"
+            else
+              _cf_complete_api_paths "$subcommand" "$current"
+            fi
+          else
+            _cf_complete_words "$api_flags" "$current"
+          fi
+          ;;
+        *) _cf_complete_words "$api_flags" "$current";;
+      esac
+      ;;
+    dns)
+	  local dns_import_flags="--zone --proxy --no-proxy --proxied --comment --requested-by --tag --tags --rrset --force --replace-rrset --dry-run --yes"
+	  local dns_backup_flags="--zone --file"
+	  local dns_caa_actions="add create get list ls show delete del rm remove"
+	  local dns_caa_bundles="aws digicert google letsencrypt sectigo"
+	  local dns_caa_add_flags="--zone --ttl --comment --tag --tags --requested-by --bundle --rrset --force"
+	  local dns_caa_get_flags="--zone"
+	  local dns_caa_delete_flags="--zone --bundle --all --yes --force -f"
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_words "$dns_commands" "$current"
+        return
+      fi
+      subcommand="${COMP_WORDS[2]:-}"
+	  if [[ "$subcommand" == "add" ]]; then
+		dns_flags="$dns_flags --requested-by --rrset --force"
+	  fi
+	  if [[ "$subcommand" == "import" ]]; then
+		if [[ "$COMP_CWORD" -eq 3 ]]; then
+		  if [[ -z "$current" ]]; then
+			_cf_complete_files "$current"
+			while IFS= read -r candidate; do
+			  COMPREPLY+=("$candidate")
+			done < <(compgen -W "- $dns_import_flags" -- "$current")
+		  elif [[ "$current" == -* ]]; then
+			_cf_complete_words "- $dns_import_flags" "$current"
+		  else
+			_cf_complete_files "$current"
+		  fi
+		else
+		  _cf_complete_words "$dns_import_flags" "$current"
+		fi
+		return
+	  fi
+	  if [[ "$subcommand" == "backup" ]]; then
+		if [[ "$current" == -* || "$COMP_CWORD" -ge 4 ]]; then
+		  _cf_complete_words "$dns_backup_flags" "$current"
+		fi
+		return
+	  fi
+	  if [[ "$subcommand" == "caa" ]]; then
+		if [[ "$COMP_CWORD" -eq 3 ]]; then
+		  _cf_complete_words "$dns_caa_actions" "$current"
+		  return
+		fi
+		action="${COMP_WORDS[3]:-}"
+		if [[ "$previous" == "--bundle" ]]; then
+		  _cf_complete_words "$dns_caa_bundles" "$current"
+		  return
+		fi
+		case "$action" in
+		  add|create) dns_flags="$dns_caa_add_flags";;
+		  get|list|ls|show) dns_flags="$dns_caa_get_flags";;
+		  delete|del|rm|remove) dns_flags="$dns_caa_delete_flags";;
+		  *) return;;
+		esac
+		if [[ "$current" == -* || "$COMP_CWORD" -ge 5 ]]; then
+		  _cf_complete_words "$dns_flags" "$current"
+		fi
+		return
+	  fi
+      if [[ "$COMP_CWORD" -eq 4 ]]; then
+        case "$subcommand" in
+          add) _cf_complete_words "$record_types DUMMY $dns_flags" "$current"; return;;
+          set) _cf_complete_words "$record_types $dns_flags" "$current"; return;;
+          get) _cf_complete_words "$record_types $dns_get_flags" "$current"; return;;
+          delete|del|rm|remove) _cf_complete_words "$record_types $dns_delete_flags" "$current"; return;;
+        esac
+      fi
+      if [[ "$subcommand" == "add" || "$subcommand" == "set" ]]; then
+        if [[ "$COMP_CWORD" -eq 5 \
+          && "$(printf '%s' "${COMP_WORDS[4]:-}" | tr '[:lower:]' '[:upper:]')" == "IN" ]]; then
+          _cf_complete_words "$record_types" "$current"
+          return
+        fi
+        if [[ "$COMP_CWORD" -eq 6 && "${COMP_WORDS[4]:-}" =~ ^[0-9]+$ \
+          && "$(printf '%s' "${COMP_WORDS[5]:-}" | tr '[:lower:]' '[:upper:]')" == "IN" ]]; then
+          _cf_complete_words "$record_types" "$current"
+          return
+        fi
+        dns_option_start=6
+        if [[ "$subcommand" == "add" && "$(printf '%s' "${COMP_WORDS[4]:-}" | tr '[:lower:]' '[:upper:]')" == "DUMMY" ]]; then
+          dns_option_start=5
+        elif [[ "$(printf '%s' "${COMP_WORDS[4]:-}" | tr '[:lower:]' '[:upper:]')" == "IN" ]]; then
+          dns_option_start=7
+        elif [[ "${COMP_WORDS[4]:-}" =~ ^[0-9]+$ \
+          && "$(printf '%s' "${COMP_WORDS[5]:-}" | tr '[:lower:]' '[:upper:]')" == "IN" ]]; then
+          dns_option_start=8
+        fi
+        if [[ "$current" == -* || "$COMP_CWORD" -ge "$dns_option_start" ]]; then
+          _cf_complete_words "$dns_flags" "$current"
+        fi
+        return
+      fi
+	  if [[ "$subcommand" == "delete" || "$subcommand" == "del" || "$subcommand" == "rm" || "$subcommand" == "remove" ]]; then
+		if [[ "$COMP_CWORD" -eq 5 \
+		  && "$(printf '%s' "${COMP_WORDS[4]:-}" | tr '[:lower:]' '[:upper:]')" == "IN" ]]; then
+		  _cf_complete_words "CAA" "$current"
+		  return
+		fi
+		if [[ "$COMP_CWORD" -eq 6 && "${COMP_WORDS[4]:-}" =~ ^[0-9]+$ \
+		  && "$(printf '%s' "${COMP_WORDS[5]:-}" | tr '[:lower:]' '[:upper:]')" == "IN" ]]; then
+		  _cf_complete_words "CAA" "$current"
+		  return
+		fi
+	  fi
+      if [[ "$subcommand" == "get" && ( "$current" == -* || "$COMP_CWORD" -ge 5 ) ]]; then
+        _cf_complete_words "$dns_get_flags" "$current"
+      elif [[ ( "$subcommand" == "delete" || "$subcommand" == "del" || "$subcommand" == "rm" || "$subcommand" == "remove" ) \
+        && ( "$current" == -* || "$COMP_CWORD" -ge 5 ) ]]; then
+        _cf_complete_words "$dns_delete_flags" "$current"
+      fi
+      ;;
+    cache)
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_words "$cache_resources" "$current"
+        return
+      fi
+      subcommand="${COMP_WORDS[2]:-}"
+      if [[ "$subcommand" == "rules" || "$subcommand" == "rule" ]]; then
+        if [[ "$COMP_CWORD" -eq 3 ]]; then
+          _cf_complete_words "$cache_rule_actions" "$current"
+          return
+        fi
+        action="${COMP_WORDS[3]:-}"
+        case "$action" in
+          list|ls|get|show) cache_flags="$cache_read_flags";;
+          delete|del|rm) cache_flags="$cache_delete_flags";;
+        esac
+        if [[ "$current" == -* || "$action" == "add" || "$action" == "create" || "$COMP_CWORD" -ge 5 ]]; then
+          _cf_complete_words "$cache_flags" "$current"
+        fi
+      elif [[ "$subcommand" == "wordpress" || "$subcommand" == "wp" ]]; then
+        if [[ "$COMP_CWORD" -eq 3 ]]; then
+          _cf_complete_words "$wordpress_actions" "$current"
+          return
+        fi
+        action="${COMP_WORDS[3]:-}"
+        case "$action" in
+          status|show) wordpress_flags="$wordpress_status_flags";;
+          purge) wordpress_flags="$wordpress_purge_flags";;
+          remove|uninstall|delete|del|rm) wordpress_flags="$wordpress_remove_flags";;
+          plan|preview) wordpress_flags="$wordpress_plan_flags";;
+        esac
+        if [[ "$current" == -* || "$COMP_CWORD" -ge 4 ]]; then
+          _cf_complete_words "$wordpress_flags" "$current"
+        fi
+      fi
+      ;;
+    kv)
+      if [[ "$COMP_CWORD" -eq 2 ]]; then
+        _cf_complete_words "$kv_actions" "$current"
+        return
+      fi
+      subcommand="${COMP_WORDS[2]:-}"
+      case "$subcommand" in
+        namespaces|namespace|ns)
+          if [[ "$COMP_CWORD" -eq 3 ]]; then
+            _cf_complete_words "$kv_namespace_actions $kv_account_flags" "$current"
+          elif [[ "$current" == -* ]]; then
+            _cf_complete_words "$kv_account_flags" "$current"
+          fi
+          ;;
+        list|ls)
+          if [[ "$current" == -* || "$COMP_CWORD" -ge 4 ]]; then
+            _cf_complete_words "$kv_account_flags" "$current"
+          fi
+          ;;
+        get)
+          if [[ "$current" == -* || "$COMP_CWORD" -ge 5 ]]; then
+            _cf_complete_words "$kv_account_flags" "$current"
+          fi
+          ;;
+        set)
+          if [[ "$current" == -* || "$COMP_CWORD" -ge 6 ]]; then
+            _cf_complete_words "$kv_flags" "$current"
+          fi
+          ;;
+        delete|del|rm|trunc|truncate)
+          if [[ "$current" == -* || "$COMP_CWORD" -ge 5 || ( "$subcommand" == "trunc" && "$COMP_CWORD" -ge 4 ) || ( "$subcommand" == "truncate" && "$COMP_CWORD" -ge 4 ) ]]; then
+            _cf_complete_words "$kv_delete_flags" "$current"
+          fi
+          ;;
+      esac
+      ;;
+  esac
+}
+
+complete -F _cf cf

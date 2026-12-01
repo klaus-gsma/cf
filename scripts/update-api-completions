@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+schema_source="${1:-}"
+explicit_output="${2:-}"
+output_file="${explicit_output:-$repo_dir/completions/cf-api.tsv}"
+schema_lock="$repo_dir/scripts/cloudflare-openapi.lock"
+schema_repository="$(sed -n 's/^repository=//p' "$schema_lock")"
+schema_commit="$(sed -n 's/^commit=//p' "$schema_lock")"
+expected_schema_sha256="$(sed -n 's/^sha256=//p' "$schema_lock")"
+expected_catalog_sha256="$(sed -n 's/^catalog_sha256=//p' "$schema_lock")"
+[[ "$schema_repository" == "cloudflare/api-schemas" \
+  && "$schema_commit" =~ ^[0-9a-f]{40}$ \
+  && "$expected_schema_sha256" =~ ^[0-9a-f]{64}$ \
+  && "$expected_catalog_sha256" =~ ^[0-9a-f]{64}$ ]] \
+  || { echo "Error: Invalid Cloudflare OpenAPI lock file: $schema_lock" >&2; exit 1; }
+official_schema_url="https://raw.githubusercontent.com/$schema_repository/$schema_commit/openapi.json"
+schema_file=""
+downloaded_schema=""
+generated_catalog=""
+canonical_schema=false
+
+cleanup() {
+  if [[ -n "$downloaded_schema" ]]; then
+    rm -f "$downloaded_schema"
+  fi
+  if [[ -n "$generated_catalog" ]]; then
+    rm -f "$generated_catalog"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
+
+command -v python3 >/dev/null 2>&1 \
+  || { echo "Error: Missing dependency: python3" >&2; exit 1; }
+
+if [[ -z "$schema_source" ]]; then
+  command -v curl >/dev/null 2>&1 \
+    || { echo "Error: Missing dependency: curl" >&2; exit 1; }
+  downloaded_schema="$(mktemp)"
+  curl -fsSL "$official_schema_url" -o "$downloaded_schema"
+  schema_file="$downloaded_schema"
+  schema_source="$official_schema_url"
+  canonical_schema=true
+elif [[ "$schema_source" == "-" ]]; then
+  downloaded_schema="$(mktemp)"
+  cat >"$downloaded_schema"
+  schema_file="$downloaded_schema"
+  schema_source="stdin"
+else
+  [[ -r "$schema_source" ]] \
+    || { echo "Error: OpenAPI schema is not readable: $schema_source" >&2; exit 1; }
+  schema_file="$schema_source"
+fi
+
+file_sha256() {
+  python3 -c 'import hashlib, sys
+digest = hashlib.sha256()
+with open(sys.argv[1], "rb") as source:
+    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+        digest.update(chunk)
+print(digest.hexdigest())' "$1"
+}
+
+schema_sha256="$(file_sha256 "$schema_file")"
+if [[ "$canonical_schema" == true && "$schema_sha256" != "$expected_schema_sha256" ]]; then
+  echo "Error: Cloudflare OpenAPI SHA-256 mismatch for commit $schema_commit." >&2
+  exit 1
+fi
+
+generation_output="$output_file"
+if [[ "$canonical_schema" == true ]]; then
+  mkdir -p "$(dirname "$output_file")"
+  generated_catalog="$(mktemp "$output_file.XXXXXX")"
+  generation_output="$generated_catalog"
+fi
+
+python3 "$repo_dir/scripts/update-api-completions.py" \
+  "$schema_file" "$generation_output" "$schema_source" "$schema_sha256"
+
+if [[ "$canonical_schema" == true ]]; then
+  actual_catalog_sha256="$(file_sha256 "$generated_catalog")"
+  if [[ "$actual_catalog_sha256" != "$expected_catalog_sha256" ]]; then
+    echo "Error: Generated API completion catalog does not match catalog_sha256 in $schema_lock." >&2
+    exit 1
+  fi
+  mv -f "$generated_catalog" "$output_file"
+  generated_catalog=""
+fi
+
+if [[ -z "$explicit_output" ]]; then
+  cp "$output_file" "$repo_dir/internal/app/assets/completions/cf-api.tsv"
+fi

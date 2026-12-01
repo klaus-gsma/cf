@@ -1,0 +1,714 @@
+complete -c cf -f
+
+function __cf_api_target_position
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    if test "$token_count" -eq 2
+        return 0
+    end
+    if test "$token_count" -eq 3; and contains -- (string upper -- "$tokens[3]") GET POST PUT PATCH DELETE HEAD OPTIONS
+        return 0
+    end
+    return 1
+end
+
+function __cf_api_method
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    set -l method GET
+    set -l explicit_method 0
+    set -l has_body 0
+    if test "$token_count" -ge 3; and contains -- (string upper -- "$tokens[3]") GET POST PUT PATCH DELETE HEAD OPTIONS
+        set method (string upper -- "$tokens[3]")
+        set explicit_method 1
+    end
+    if test "$token_count" -ge 3
+        for index in (seq 3 $token_count)
+            switch "$tokens[$index]"
+                case '-X' '--method'
+                    set -l next_index (math $index + 1)
+                    if test "$next_index" -le "$token_count"
+                        set method $tokens[$next_index]
+                        set explicit_method 1
+                    end
+                case '--method=*'
+                    set method (string replace -- '--method=' '' "$tokens[$index]")
+                    set explicit_method 1
+                case '-d' '--data' '--data=*' '--data-binary' '--data-binary=*' '-F' '--form' '--form=*'
+                    set has_body 1
+            end
+        end
+    end
+    if test "$explicit_method" -eq 0; and test "$has_body" -eq 1
+        set method POST
+    end
+    string upper -- "$method"
+end
+
+function __cf_api_endpoint
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    if test "$token_count" -ge 4; and contains -- (string upper -- "$tokens[3]") GET POST PUT PATCH DELETE HEAD OPTIONS
+        printf '%s\n' "$tokens[4]"
+    else if test "$token_count" -ge 3
+        printf '%s\n' "$tokens[3]"
+    end
+end
+
+function __cf_api_targets
+    set -l tokens (commandline -opc)
+    set -l current (commandline -ct)
+    set -l token_count (count $tokens)
+    set -l explicit_method 0
+    if test "$token_count" -ge 3; and contains -- (string upper -- "$tokens[3]") GET POST PUT PATCH DELETE HEAD OPTIONS
+        set explicit_method 1
+    end
+
+    if not string match -q '/*' -- "$current"
+        if test "$explicit_method" -eq 0
+            printf '%s\tHTTP method\n' GET POST PUT PATCH DELETE HEAD OPTIONS
+        end
+        printf '%s\t%s\n' \
+            '/accounts' 'Account collection' \
+            '/accounts/{account_id}/' 'Account-scoped endpoints' \
+            '/zones' 'Zone collection' \
+            '/zones/{zone_id}/' 'Zone-scoped endpoints' \
+            '/user/' 'User-scoped endpoints' \
+            '/memberships' 'Memberships' \
+            '/graphql' 'GraphQL Analytics API'
+        return
+    end
+
+    command "$tokens[1]" __complete api-path (__cf_api_method) "$current" 2>/dev/null \
+        | command cut -f 1,2
+end
+
+function __cf_api_parameters
+    set -l location $argv[1]
+    set -l tokens (commandline -opc)
+    set -l endpoint (__cf_api_endpoint)
+    set -l current (string replace -- "--$location=" '' (commandline -ct))
+    test -n "$endpoint"; or return
+    command "$tokens[1]" __complete api-parameter (__cf_api_method) "$endpoint" "$location" "$current" 2>/dev/null \
+        | command cut -f 1,2
+end
+
+function __cf_api_bodies
+    set -l tokens (commandline -opc)
+    set -l endpoint (__cf_api_endpoint)
+    set -l current (string replace -- '--data=' '' (commandline -ct))
+    test -n "$endpoint"; or return
+    string match -q '@*' -- "$current"; and return
+    command "$tokens[1]" __complete api-body (__cf_api_method) "$endpoint" "$current" 2>/dev/null \
+        | command cut -f 1,2
+end
+
+function __cf_accounts
+    set -l tokens (commandline -opc)
+    command "$tokens[1]" __complete account (commandline -ct) 2>/dev/null
+end
+
+function __cf_command_account_ref
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    if test "$token_count" -ge 3
+        for index in (seq 3 $token_count)
+            switch "$tokens[$index]"
+                case '--account' '--account-id'
+                    set -l next_index (math $index + 1)
+                    if test "$next_index" -le "$token_count"
+                        printf '%s\n' "$tokens[$next_index]"
+                        return
+                    end
+                case '--account=*' '--account-id=*'
+                    string replace -r '^--account(-id)?=' '' -- "$tokens[$index]"
+                    return
+            end
+        end
+    end
+end
+
+function __cf_rules_lists
+    set -l tokens (commandline -opc)
+    set -l account_ref (__cf_command_account_ref)
+    if not set -q account_ref[1]
+        set account_ref ''
+    end
+    command "$tokens[1]" __complete rules-list "$account_ref" (commandline -ct) 2>/dev/null
+end
+
+function __cf_settings_scope_targets
+    set -l current (commandline -ct)
+    string match -q '$*' -- "$current"; or return
+    set -l tokens (commandline -opc)
+    set -l account_ref (__cf_command_account_ref)
+    if not set -q account_ref[1]
+        set account_ref ''
+    end
+    set -l prefix (string sub -s 2 -- "$current")
+    command "$tokens[1]" __complete hostname-list "$account_ref" "$prefix" 2>/dev/null \
+        | while read -l candidate description
+            printf '$%s\t%s\n' "$candidate" "$description"
+        end
+end
+
+function __cf_use_account_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = use
+end
+
+function __cf_list_ref_position
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    test "$token_count" -ge 3; or return 1
+    contains -- "$tokens[2]" list lists; or return 1
+    if test "$token_count" -eq 3; and contains -- "$tokens[3]" get show update set delete del rm
+        return 0
+    end
+    if test "$token_count" -eq 4; and contains -- "$tokens[3]" items item; and contains -- "$tokens[4]" list ls get show add create replace set delete del rm clear
+        return 0
+    end
+    return 1
+end
+
+function __cf_list_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and contains -- "$tokens[2]" list lists
+end
+
+function __cf_list_item_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" items item
+end
+
+function __cf_list_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" $argv
+end
+
+function __cf_list_item_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" items item; and contains -- "$tokens[4]" $argv
+end
+
+function __cf_list_kind_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" create add
+end
+
+function __cf_settings_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and contains -- "$tokens[2]" settings setting
+end
+
+function __cf_settings_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and contains -- "$tokens[2]" settings setting; and contains -- "$tokens[3]" $argv
+end
+
+function __cf_settings_baseline_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline
+end
+
+function __cf_settings_baseline_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and contains -- "$tokens[4]" $argv
+end
+
+function __cf_settings_get_path_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and contains -- "$tokens[3]" get show
+end
+
+function __cf_settings_find_path_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = find
+end
+
+function __cf_settings_operator_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = find
+end
+
+function __cf_settings_audit_file_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = audit
+end
+
+function __cf_settings_baseline_file_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and contains -- "$tokens[4]" create apply validate show
+end
+
+function __cf_settings_baseline_apply_target_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 5; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and test "$tokens[4]" = apply
+end
+
+function __cf_dns_type_position
+    set -l tokens (commandline -opc)
+	test "$tokens[2]" = dns; and contains -- "$tokens[3]" add get set delete del rm remove; or return 1
+    set -l token_count (count $tokens)
+    if test "$token_count" -eq 4
+        return 0
+    end
+    if test "$token_count" -eq 5; and test (string upper -- "$tokens[5]") = IN
+        return 0
+    end
+    test "$token_count" -eq 6; and string match -qr '^[0-9]+$' -- "$tokens[5]"; and test (string upper -- "$tokens[6]") = IN
+end
+
+function __cf_dns_dummy_type_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = add
+end
+
+complete -c cf -n __cf_dns_dummy_type_position -a DUMMY -d 'Shorthand for A 192.0.2.1'
+
+function __cf_dns_options_position
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    test "$token_count" -ge 3; or return 1
+    test "$tokens[2]" = dns; or return 1
+    switch "$tokens[3]"
+        case add set
+            if test "$tokens[3]" = add; and test "$token_count" -ge 5; and test (string upper -- "$tokens[5]") = DUMMY
+                return 0
+            end
+            if test "$token_count" -ge 5; and test (string upper -- "$tokens[5]") = IN
+                test "$token_count" -ge 7
+                return
+            end
+            if test "$token_count" -ge 6; and string match -qr '^[0-9]+$' -- "$tokens[5]"; and test (string upper -- "$tokens[6]") = IN
+                test "$token_count" -ge 8
+                return
+            end
+            test "$token_count" -ge 6
+        case get
+            test "$token_count" -ge 4
+		case delete del rm remove
+            test "$token_count" -ge 4
+        case '*'
+            return 1
+    end
+end
+
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'user' -d 'Manage account members and permissions'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'auth' -d 'Verify configured Cloudflare credentials'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'api' -d 'Call any Cloudflare REST API endpoint'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'request' -d 'Alias for api'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'use' -d 'Select the default Cloudflare account'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'list' -d 'Manage Cloudflare Rules Lists'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'lists' -d 'Alias for list'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'settings' -d 'Inventory and audit zone settings'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'setting' -d 'Alias for settings'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'dns' -d 'Manage DNS records'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'cache' -d 'Manage cache rules and WordPress caching'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'kv' -d 'Manage Workers KV'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'completion' -d 'Generate shell completion'
+complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'help' -d 'Show help'
+
+complete -c cf -n '__fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from verify help' -a 'verify' -d 'Verify configured credentials'
+complete -c cf -n '__fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from verify help' -a 'help' -d 'Show authentication help'
+complete -c cf -n '__fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify' -l json -d 'JSON output'
+complete -c cf -n '__fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify' -l help -d 'Show help'
+
+complete -c cf -n '__cf_use_account_position' -a '(__cf_accounts) --clear' -d 'Cloudflare account'
+complete -c cf -n '__cf_list_action_position' -a 'list' -d 'List Rules Lists'
+complete -c cf -n '__cf_list_action_position' -a 'ls' -d 'Alias for list'
+complete -c cf -n '__cf_list_action_position' -a 'get' -d 'Get a Rules List'
+complete -c cf -n '__cf_list_action_position' -a 'show' -d 'Alias for get'
+complete -c cf -n '__cf_list_action_position' -a 'create' -d 'Create a Rules List'
+complete -c cf -n '__cf_list_action_position' -a 'add' -d 'Alias for create'
+complete -c cf -n '__cf_list_action_position' -a 'update' -d 'Update a Rules List'
+complete -c cf -n '__cf_list_action_position' -a 'set' -d 'Alias for update'
+complete -c cf -n '__cf_list_action_position' -a 'delete' -d 'Delete a Rules List'
+complete -c cf -n '__cf_list_action_position' -a 'del' -d 'Alias for delete'
+complete -c cf -n '__cf_list_action_position' -a 'rm' -d 'Alias for delete'
+complete -c cf -n '__cf_list_action_position' -a 'items' -d 'Manage Rules List items'
+complete -c cf -n '__cf_list_action_position' -a 'item' -d 'Alias for items'
+complete -c cf -n '__cf_list_action_position' -a 'status' -d 'Get bulk operation status'
+complete -c cf -n '__cf_list_item_action_position' -a 'list' -d 'List items'
+complete -c cf -n '__cf_list_item_action_position' -a 'ls' -d 'Alias for list'
+complete -c cf -n '__cf_list_item_action_position' -a 'get' -d 'Get an item'
+complete -c cf -n '__cf_list_item_action_position' -a 'show' -d 'Alias for get'
+complete -c cf -n '__cf_list_item_action_position' -a 'add' -d 'Add items'
+complete -c cf -n '__cf_list_item_action_position' -a 'create' -d 'Alias for add'
+complete -c cf -n '__cf_list_item_action_position' -a 'replace' -d 'Replace every item'
+complete -c cf -n '__cf_list_item_action_position' -a 'set' -d 'Alias for replace'
+complete -c cf -n '__cf_list_item_action_position' -a 'delete' -d 'Delete items'
+complete -c cf -n '__cf_list_item_action_position' -a 'del' -d 'Alias for delete'
+complete -c cf -n '__cf_list_item_action_position' -a 'rm' -d 'Alias for delete'
+complete -c cf -n '__cf_list_item_action_position' -a 'clear' -d 'Delete every item'
+complete -c cf -n '__cf_list_ref_position' -a '(__cf_rules_lists)'
+complete -c cf -n '__cf_list_kind_position' -a 'ip hostname asn redirect' -d 'Rules List kind'
+complete -c cf -n '__cf_list_action_position' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_position' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_position' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_action_is list ls get show status' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_is list ls get show status' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_is list ls get show status' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_action_is create add update set' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_is create add update set' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_is create add update set' -l description -r -d 'List description'
+complete -c cf -n '__cf_list_action_is create add update set' -l desc -r -d 'List description'
+complete -c cf -n '__cf_list_action_is create add update set' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_action_is delete del rm' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_is delete del rm' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_action_is delete del rm' -l force -d 'Skip confirmation'
+complete -c cf -n '__cf_list_action_is delete del rm' -s f -d 'Skip confirmation'
+complete -c cf -n '__cf_list_action_is delete del rm' -l yes -d 'Skip confirmation'
+complete -c cf -n '__cf_list_action_is delete del rm' -s y -d 'Skip confirmation'
+complete -c cf -n '__cf_list_action_is delete del rm' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_item_action_is list ls' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is list ls' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is list ls' -l search -r -d 'Filter item values'
+complete -c cf -n '__cf_list_item_action_is list ls' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_item_action_is get show' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is get show' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is get show' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_item_action_is add create' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is add create' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is add create' -l comment -r -d 'Item comment'
+complete -c cf -n '__cf_list_item_action_is add create' -l file -r -F -d 'Native JSON item array'
+complete -c cf -n '__cf_list_item_action_is add create' -l include-root -d 'Include wildcard hostname root'
+complete -c cf -n '__cf_list_item_action_is add create' -l status-code -r -a '301 302 307 308' -d 'Redirect status code'
+complete -c cf -n '__cf_list_item_action_is add create' -l include-subdomains -d 'Redirect subdomains'
+complete -c cf -n '__cf_list_item_action_is add create' -l subpath-matching -d 'Redirect subpaths'
+complete -c cf -n '__cf_list_item_action_is add create' -l preserve-query-string -d 'Preserve redirect query'
+complete -c cf -n '__cf_list_item_action_is add create' -l preserve-path-suffix -d 'Preserve redirect path'
+complete -c cf -n '__cf_list_item_action_is add create' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_item_action_is replace set' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is replace set' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is replace set' -l comment -r -d 'Item comment'
+complete -c cf -n '__cf_list_item_action_is replace set' -l file -r -F -d 'Native JSON item array'
+complete -c cf -n '__cf_list_item_action_is replace set' -l include-root -d 'Include wildcard hostname root'
+complete -c cf -n '__cf_list_item_action_is replace set' -l status-code -r -a '301 302 307 308' -d 'Redirect status code'
+complete -c cf -n '__cf_list_item_action_is replace set' -l include-subdomains -d 'Redirect subdomains'
+complete -c cf -n '__cf_list_item_action_is replace set' -l subpath-matching -d 'Redirect subpaths'
+complete -c cf -n '__cf_list_item_action_is replace set' -l preserve-query-string -d 'Preserve redirect query'
+complete -c cf -n '__cf_list_item_action_is replace set' -l preserve-path-suffix -d 'Preserve redirect path'
+complete -c cf -n '__cf_list_item_action_is replace set' -l force -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is replace set' -s f -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is replace set' -l yes -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is replace set' -s y -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is replace set' -l json -d 'JSON output'
+complete -c cf -n '__cf_list_item_action_is delete del rm clear' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is delete del rm clear' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_list_item_action_is delete del rm clear' -l force -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is delete del rm clear' -s f -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is delete del rm clear' -l yes -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is delete del rm clear' -s y -d 'Skip confirmation'
+complete -c cf -n '__cf_list_item_action_is delete del rm clear' -l json -d 'JSON output'
+
+complete -c cf -n '__cf_settings_action_position' -a 'list' -d 'List setting paths and values'
+complete -c cf -n '__cf_settings_action_position' -a 'ls' -d 'Alias for list'
+complete -c cf -n '__cf_settings_action_position' -a 'get' -d 'Read one setting path across zones'
+complete -c cf -n '__cf_settings_action_position' -a 'show' -d 'Alias for get'
+complete -c cf -n '__cf_settings_action_position' -a 'find' -d 'Find zones matching a condition'
+complete -c cf -n '__cf_settings_action_position' -a 'export' -d 'Export the normalized inventory'
+complete -c cf -n '__cf_settings_action_position' -a 'audit' -d 'Audit zones against a baseline'
+complete -c cf -n '__cf_settings_action_position' -a 'baseline' -d 'Create and inspect baselines'
+complete -c cf -n '__cf_settings_baseline_action_position' -a 'create' -d 'Create a baseline interactively'
+complete -c cf -n '__cf_settings_baseline_action_position' -a 'apply' -d 'Apply a baseline to selected zones'
+complete -c cf -n '__cf_settings_baseline_action_position' -a 'validate' -d 'Validate a baseline offline'
+complete -c cf -n '__cf_settings_baseline_action_position' -a 'show' -d 'Display a validated baseline'
+complete -c cf -n '__cf_settings_get_path_position' -a 'always_use_https ciphers min_tls_version security_header.strict_transport_security.enabled security_header.strict_transport_security.include_subdomains security_header.strict_transport_security.max_age security_header.strict_transport_security.preload ssl tls_1_3 security_header.strict_transport_security.*' -d 'Cloudflare setting path or descendant selector'
+complete -c cf -n '__cf_settings_find_path_position' -a 'always_use_https ciphers min_tls_version security_header.strict_transport_security.enabled security_header.strict_transport_security.include_subdomains security_header.strict_transport_security.max_age security_header.strict_transport_security.preload ssl tls_1_3' -d 'Cloudflare setting path'
+complete -c cf -n '__cf_settings_operator_position' -a 'eq ne in not_in contains not_contains contains_all not_contains_any min max exists missing' -d 'Settings comparison operator'
+complete -c cf -n '__cf_settings_audit_file_position' -F
+complete -c cf -n '__cf_settings_baseline_file_position' -F
+complete -c cf -n '__cf_settings_baseline_apply_target_position' -a '(__cf_settings_scope_targets)' -d 'Zone, wildcard, or exact $list scope'
+complete -c cf -n '__cf_settings_action_is list ls get show find export' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_action_is list ls get show find export' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_action_is list ls get show find export' -l all-accounts -d 'Every accessible account'
+complete -c cf -n '__cf_settings_action_is list ls get show find export' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_settings_action_is list ls get show find export' -l zone-id -r -d 'Zone ID or name'
+complete -c cf -n '__cf_settings_action_is list ls get show find export' -l include-inactive -d 'Include inactive zones'
+complete -c cf -n '__cf_settings_action_is list ls get show find export' -l json -d 'JSON output'
+complete -c cf -n '__cf_settings_action_is audit' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_action_is audit' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_action_is audit' -l all-accounts -d 'Every accessible account'
+complete -c cf -n '__cf_settings_action_is audit' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_settings_action_is audit' -l zone-id -r -d 'Zone ID or name'
+complete -c cf -n '__cf_settings_action_is audit' -l include-inactive -d 'Include inactive zones'
+complete -c cf -n '__cf_settings_action_is audit' -l all -d 'Include passing checks'
+complete -c cf -n '__cf_settings_action_is audit' -l fail-on-findings -d 'Exit 2 when a rule fails'
+complete -c cf -n '__cf_settings_action_is audit' -l json -d 'JSON output'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l all-accounts -d 'Every accessible account'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l zone -r -d 'Limit source zones'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l zone-id -r -d 'Limit source zones'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l include-inactive -d 'Include inactive zones'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l from-zone -r -d 'Use a reference zone'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l from-consensus -d 'Use the most common values'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l empty -d 'Prompt for every desired value'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l name -r -d 'Baseline name'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l scope -r -a '(__cf_settings_scope_targets)' -d 'Store a zone, wildcard, or exact $list scope'
+complete -c cf -n '__cf_settings_baseline_action_is create' -l target -r -a '(__cf_settings_scope_targets)' -d 'Store a zone, wildcard, or exact $list scope'
+complete -c cf -n '__cf_settings_baseline_action_is create' -s f -l force -d 'Skip final confirmation'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l zone -r -d 'Restrict to one zone'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l zone-id -r -d 'Restrict to one zone'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l include-inactive -d 'Include inactive zones'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l all-zones -d 'Apply to every zone in the account'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -s n -l dry-run -d 'Show the complete plan without changes'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l yes -d 'Apply without confirmation'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -s y -d 'Apply without confirmation'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l force -d 'Apply without confirmation'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -s f -d 'Apply without confirmation'
+complete -c cf -n '__cf_settings_baseline_action_is apply' -l json -d 'JSON plan or result'
+complete -c cf -n '__cf_settings_baseline_action_is validate show' -l json -d 'JSON output'
+
+complete -c cf -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish refresh-accounts refresh-lists' -a 'bash' -d 'Generate Bash completion'
+complete -c cf -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish refresh-accounts refresh-lists' -a 'zsh' -d 'Generate Zsh completion'
+complete -c cf -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish refresh-accounts refresh-lists' -a 'fish' -d 'Generate Fish completion'
+complete -c cf -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish refresh-accounts refresh-lists' -a 'refresh-accounts' -d 'Refresh cached account names and IDs'
+complete -c cf -n '__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from bash zsh fish refresh-accounts refresh-lists' -a 'refresh-lists' -d 'Refresh cached Rules List names and IDs'
+
+complete -c cf -n '__fish_seen_subcommand_from api request; and __cf_api_target_position' -a '(__cf_api_targets)'
+complete -c cf -n '__fish_seen_subcommand_from api request' -s X -l method -r -a 'GET POST PUT PATCH DELETE HEAD OPTIONS' -d 'HTTP method'
+complete -c cf -n '__fish_seen_subcommand_from api request' -s q -l query -r -a '(__cf_api_parameters query)' -d 'Query parameter'
+complete -c cf -n '__fish_seen_subcommand_from api request' -s d -l data -r -a '(__cf_api_bodies)' -d 'JSON body'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l data-binary -r -F -d 'Binary body'
+complete -c cf -n '__fish_seen_subcommand_from api request' -s F -l form -r -d 'Multipart form field'
+complete -c cf -n '__fish_seen_subcommand_from api request' -s H -l header -r -a '(__cf_api_parameters header)' -d 'Request header'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l account -r -d 'Account ID or name'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l account-id -r -d 'Account ID or name'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l zone-id -r -d 'Zone ID or name'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l retry -r -a '0 1 2 3 5' -d 'Retry count'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l result -d 'Print result only'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l jq -r -d 'jq filter'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l paginate -d 'Fetch every page'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l max-pages -r -a '10 50 100 500 1000' -d 'Pagination limit'
+complete -c cf -n '__fish_seen_subcommand_from api request' -s i -l include -d 'Include response headers'
+complete -c cf -n '__fish_seen_subcommand_from api request' -s o -l output -r -F -d 'Output file'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l dry-run -d 'Print request only'
+complete -c cf -n '__fish_seen_subcommand_from api request' -l help -d 'Show help'
+
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'add' -d 'Add a DNS record'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'get' -d 'Read DNS records'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'caa' -d 'Manage CAA records'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'backup' -d 'Export a zone or host as BIND'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'import' -d 'Import DNS records from a zone file or stdin'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'set' -d 'Create or replace a DNS record'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'del' -d 'Delete a DNS record'
+complete -c cf -n '__cf_dns_type_position' -a 'A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI' -d 'DNS record type'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l proxied -r -a 'true false' -d 'Proxy through Cloudflare'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l ttl -r -a 'auto 60 120 300 600 1800 3600' -d 'DNS TTL'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l comment -r -d 'Record comment'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l tag -r -d 'Record tags'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l tags -r -d 'Record tags'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from get' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from get' -l resolve -d 'Follow CNAME targets'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from get' -l no-resolve -d 'Do not follow CNAME targets'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from get' -l verbose -d 'Show CNAME resolution sources'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm' -s f -l force -d 'Delete without confirmation'
+
+complete -c cf -n '__fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'rules' -d 'Manage cache rules'
+complete -c cf -n '__fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'rule' -d 'Alias for rules'
+complete -c cf -n '__fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'wordpress' -d 'Manage WordPress HTML caching'
+complete -c cf -n '__fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'wp' -d 'Alias for wordpress'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'list' -d 'List cache rules'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'ls' -d 'Alias for list'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'get' -d 'Get a cache rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'show' -d 'Alias for get'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'add' -d 'Add a cache rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'create' -d 'Alias for add'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'update' -d 'Update a cache rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'set' -d 'Alias for update'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'enable' -d 'Enable a cache rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'disable' -d 'Disable a cache rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'delete' -d 'Delete a cache rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'del' -d 'Alias for delete'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'rm' -d 'Alias for delete'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l json -d 'JSON output'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l expression -r -d 'Rule expression'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l expr -r -d 'Rule expression'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l description -r -d 'Rule description'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l desc -r -d 'Rule description'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l params -r -d 'Action parameters JSON'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l parameters -r -d 'Action parameters JSON'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l action-parameters -r -d 'Action parameters JSON'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l cache -r -a 'true false' -d 'Cache response'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l ref -r -d 'Rule reference'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l enabled -r -a 'true false' -d 'Enabled state'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l before -r -d 'Position before rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l after -r -d 'Position after rule'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l first -d 'First position'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l last -d 'Last position'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule' -l index -r -d 'Numeric position'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and __fish_seen_subcommand_from delete del rm' -s y -l yes -d 'Confirm deletion'
+
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'plan' -d 'Preview the managed policy'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'preview' -d 'Alias for plan'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'apply' -d 'Install or update the managed policy'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'install' -d 'Alias for apply'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'update' -d 'Alias for apply'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'set' -d 'Alias for apply'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'status' -d 'Show managed policy status'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'show' -d 'Alias for status'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'purge' -d 'Purge managed hosts'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'remove' -d 'Remove the managed policy'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'uninstall' -d 'Alias for remove'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'delete' -d 'Alias for remove'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'del' -d 'Alias for remove'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and not __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -a 'rm' -d 'Alias for remove'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp' -l zone-id -r -d 'Zone ID or name'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp' -l json -d 'JSON output'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from plan preview apply install update set' -l edge-ttl -r -a '60 300 600 900 1800 3600 86400' -d 'Edge cache lifetime in seconds'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from plan preview apply install update set' -l stale-while-revalidate -r -a '0 30 60 300 600' -d 'Stale refresh window in seconds'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from plan preview apply install update set' -l stale-if-error -r -a '0 300 3600 86400' -d 'Stale error window in seconds'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from plan preview apply install update set' -l bypass-cookie -r -d 'Additional cookie-name prefix'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from plan preview apply install update set' -l bypass-path -r -d 'Additional path prefix'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from apply install update set' -l purge -d 'Purge managed hosts after apply'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from plan preview apply install update set status show purge remove uninstall delete del rm' -s n -l dry-run -d 'Preview without mutation'
+complete -c cf -n '__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; and __fish_seen_subcommand_from remove uninstall delete del rm' -s y -l yes -d 'Confirm removal'
+
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'namespaces' -d 'Manage KV namespaces'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'namespace' -d 'Alias for namespaces'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'ns' -d 'Alias for namespaces'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'list' -d 'List keys'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'ls' -d 'Alias for list'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'get' -d 'Read a value'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'set' -d 'Write a value'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'delete' -d 'Delete values'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'del' -d 'Alias for delete'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'rm' -d 'Alias for delete'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'trunc' -d 'Delete every key in a namespace'
+complete -c cf -n '__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from namespaces namespace ns list ls get set delete del rm trunc truncate' -a 'truncate' -d 'Alias for trunc'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from namespaces namespace ns' -a 'list' -d 'List namespaces'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from namespaces namespace ns' -a 'ls' -d 'Alias for list'
+complete -c cf -n '__fish_seen_subcommand_from kv' -l account -r -d 'Account ID or name'
+complete -c cf -n '__fish_seen_subcommand_from kv' -l account-id -r -d 'Account ID or name'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from set delete del rm trunc truncate' -s n -l dry-run -d 'Preview without mutation'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from delete del rm trunc truncate' -s y -l yes -d 'Confirm deletion'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from set' -l ttl -r -a '60 300 600 1800 3600 86400' -d 'Expiration TTL'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from set' -l expiration -r -d 'Expiration timestamp'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from set' -l metadata -r -d 'JSON metadata'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from set' -l file -r -F -d 'Value file'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from set' -l path -r -F -d 'Value file'
+complete -c cf -n '__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from set' -l stdin -d 'Read value from stdin'
+
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add' -l requested-by -r -d 'Requester as Full Name <email>'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add' -l rrset -d 'Add a distinct RRset member without prompting'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add' -l force -d 'Add without prompting; skip duplicates'
+
+function __cf_dns_delete_options_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and contains -- "$tokens[3]" delete del rm remove
+end
+
+function __cf_dns_import_file_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -eq 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = import
+end
+
+function __cf_dns_import_options_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = import
+end
+
+complete -c cf -n '__cf_dns_delete_options_position' -l include-subdomains -d 'Also delete descendant owner names'
+complete -c cf -n '__cf_dns_delete_options_position' -l yes -d 'Delete without confirmation'
+complete -c cf -n '__cf_dns_import_file_position' -F -d 'Zone file'
+complete -c cf -n '__cf_dns_import_file_position' -a '-' -d 'Read zone text from stdin'
+complete -c cf -n '__cf_dns_import_options_position' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_import_options_position' -l proxy -d 'Proxy eligible records'
+complete -c cf -n '__cf_dns_import_options_position' -l no-proxy -d 'Keep records DNS-only'
+complete -c cf -n '__cf_dns_import_options_position' -l proxied -r -a 'true false' -d 'Proxy eligible records'
+complete -c cf -n '__cf_dns_import_options_position' -l comment -r -d 'Comment appended to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l requested-by -r -d 'Requester applied to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l tag -r -d 'Metadata tag appended to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l tags -r -d 'Comma-separated metadata tags appended to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l rrset -d 'Add distinct RRset members; fail on conflicts'
+complete -c cf -n '__cf_dns_import_options_position' -l force -d 'Skip conflicts and continue'
+complete -c cf -n '__cf_dns_import_options_position' -l replace-rrset -d 'Replace existing RRsets'
+complete -c cf -n '__cf_dns_import_options_position' -l dry-run -d 'Show the complete plan without writing'
+complete -c cf -n '__cf_dns_import_options_position' -l yes -d 'Skip the final confirmation'
+
+function __cf_dns_backup_options_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = backup
+end
+
+function __cf_dns_caa_needs_action
+	set -l tokens (commandline -opc)
+	test (count $tokens) -eq 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa
+end
+
+function __cf_dns_caa_action_is
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv
+end
+
+complete -c cf -n '__cf_dns_backup_options_position' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_backup_options_position' -l file -r -F -d 'Output file; defaults to <zone-or-host>.zone'
+complete -c cf -n '__cf_dns_caa_needs_action' -a 'add create' -d 'Add a CAA record'
+complete -c cf -n '__cf_dns_caa_needs_action' -a 'get list ls show' -d 'List CAA records'
+complete -c cf -n '__cf_dns_caa_needs_action' -a 'delete del rm remove' -d 'Delete CAA records'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l ttl -r -a 'auto 60 120 300 600 1800 3600' -d 'Record TTL'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l comment -r -d 'Record comment'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l tag -r -d 'Record metadata tag'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l tags -r -d 'Comma-separated record metadata tags'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l requested-by -r -d 'Requester as Full Name <email>'
+complete -c cf -n '__cf_dns_caa_action_is add create delete del rm remove' -l bundle -r -a 'aws digicert google letsencrypt sectigo' -d 'Built-in CAA issuer bundle'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l rrset -d 'Add a distinct RRset member without prompting'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l force -d 'Skip duplicate records'
+complete -c cf -n '__cf_dns_caa_action_is get list ls show delete del rm remove' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -l all -d 'Delete every CAA record at the owner'
+complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -l yes -d 'Delete without confirmation'
+complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -s f -l force -d 'Delete without confirmation'
+
+function __cf_user_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = user
+end
+function __cf_user_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and test "$tokens[2]" = user; and contains -- "$tokens[3]" $argv
+end
+function __cf_user_permission_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and test "$tokens[2]" = user; and test "$tokens[3]" = permissions
+end
+function __cf_user_permission_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and test "$tokens[2]" = user; and test "$tokens[3]" = permissions; and contains -- "$tokens[4]" $argv
+end
+function __cf_user_command_position
+    __cf_user_action_is list get compare create copy-permissions; or __cf_user_permission_action_is list get add
+end
+function __cf_user_write_position
+    __cf_user_action_is create copy-permissions; or __cf_user_permission_action_is add
+end
+complete -c cf -n __cf_user_action_position -a list -d 'List account members'
+complete -c cf -n __cf_user_action_position -a get -d 'Inspect member policies and groups'
+complete -c cf -n __cf_user_action_position -a compare -d 'Compare assigned policies and groups'
+complete -c cf -n __cf_user_action_position -a create -d 'Create an account member with copied access'
+complete -c cf -n __cf_user_action_position -a copy-permissions -d 'Copy policies and groups to an existing member'
+complete -c cf -n __cf_user_action_position -a permissions -d 'Inspect or assign permissions'
+complete -c cf -n __cf_user_permission_action_position -a list -d 'Search the permission catalog'
+complete -c cf -n __cf_user_permission_action_position -a get -d 'Inspect a permission and its scopes'
+complete -c cf -n __cf_user_permission_action_position -a add -d 'Add scoped permissions to a member'
+complete -c cf -n '__cf_user_action_is create' -l copy-permissions -r -d 'Source member email'
+complete -c cf -n '__cf_user_action_is create' -l skip-email -d 'Add immediately (Enterprise)'
+complete -c cf -n '__cf_user_action_is copy-permissions' -l replace -d 'Match source policies and groups'
+complete -c cf -n '__cf_user_permission_action_is add' -l permission -r -d 'Permission name or ID (repeatable)'
+complete -c cf -n '__cf_user_permission_action_is add' -l scope -r -a account -d 'Account scope'
+complete -c cf -n '__cf_user_permission_action_is add' -l zone -r -d 'Zone name or ID (repeatable)'
+complete -c cf -n '__cf_user_permission_action_is add' -l resource-group -r -d 'Resource group ID (repeatable)'
+complete -c cf -n __cf_user_command_position -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_user_command_position -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_user_command_position -l json -d 'Print structured results'
+complete -c cf -n __cf_user_write_position -s n -l dry-run -d 'Preview permission and group changes'
+complete -c cf -n '__cf_user_action_position; or __cf_user_permission_action_position; or __cf_user_command_position' -s h -l help -d 'Show help'

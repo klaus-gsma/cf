@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "Applicable Cloudflare zone settings",
+  "rules": [
+    {
+      "path": "min_tls_version",
+      "operator": "eq",
+      "value": "1.2"
+    },
+    {
+      "path": "security_header.strict_transport_security.enabled",
+      "operator": "eq",
+      "value": true,
+      "remediation": true
+    }
+  ]
+}

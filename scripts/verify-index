@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+
+snapshot_index="${GIT_INDEX_FILE:-}"
+while IFS='=' read -r name _; do
+  case "$name" in
+    GIT_*) unset "$name" ;;
+  esac
+done < <(env)
+if [[ -n "$snapshot_index" ]]; then
+  export GIT_INDEX_FILE="$snapshot_index"
+fi
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
+
+git_safe=(git --no-replace-objects \
+  -c core.attributesFile=/dev/null \
+  -c core.autocrlf=false \
+  -c core.fsmonitor=false \
+  -c core.excludesFile=/dev/null)
+
+if [[ ! -e "$repo_dir/.git" && ! -L "$repo_dir/.git" ]]; then
+  exit 0
+fi
+if ! inside_work_tree="$("${git_safe[@]}" -C "$repo_dir" rev-parse --is-inside-work-tree 2>/dev/null)"; then
+  echo "Unable to identify the repository while validating its index." >&2
+  exit 1
+fi
+if [[ "$inside_work_tree" != "true" ]]; then
+  echo "Index validation must run inside a Git work tree." >&2
+  exit 1
+fi
+
+unsafe=false
+while IFS= read -r -d '' entry; do
+  metadata="${entry%%$'\t'*}"
+  path="${entry#*$'\t'}"
+  read -r mode _ stage <<<"$metadata"
+
+  if [[ "$stage" != "0" ]]; then
+    printf 'Refusing unmerged index entry: %q\n' "$path" >&2
+    unsafe=true
+  fi
+  if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
+    printf 'Refusing non-regular index entry (%s): %q\n' "$mode" "$path" >&2
+    unsafe=true
+  fi
+
+  case "$path" in
+    .env.example|.idea/.gitignore)
+      ;;
+    .env|.env.*|*/.env|*/.env.*|cf|cf.exe|baseline.json|.idea/*|.DS_Store|*/.DS_Store|__pycache__/*|*/__pycache__/*|*.pyc|*.pyo|*.pyd)
+      printf 'Refusing local, generated, or sensitive index path: %q\n' "$path" >&2
+      unsafe=true
+      ;;
+  esac
+done < <("${git_safe[@]}" -C "$repo_dir" ls-files --stage -z)
+
+if [[ "$unsafe" == true ]]; then
+  exit 1
+fi

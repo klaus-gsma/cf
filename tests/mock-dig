@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+name=""
+type="A"
+
+for argument in "$@"; do
+  case "$argument" in
+    +*) ;;
+    A|AAAA) type="$argument";;
+    *) [[ -n "$name" ]] || name="$argument";;
+  esac
+done
+
+printf 'NAME=%s TYPE=%s\n' "$name" "$type" >>"${MOCK_DIG_LOG:?}"
+
+case "${MOCK_DIG_SCENARIO:-empty}" in
+  external)
+    case "$type" in
+      A)
+        printf '%s. 300 IN CNAME edge.external.test.\n' "$name"
+        printf 'edge.external.test. 60 IN A 203.0.113.10\n'
+        ;;
+      AAAA)
+        printf '%s. 300 IN CNAME edge.external.test.\n' "$name"
+        printf 'edge.external.test. 60 IN AAAA 2001:db8::10\n'
+        ;;
+    esac
+    ;;
+  tunnel)
+    if [[ "$type" == "AAAA" ]]; then
+      printf '%s. 86400 IN AAAA fd10:aec2:5dae::\n' "$name"
+    fi
+    ;;
+  empty)
+    ;;
+  *)
+    echo "Unknown mock dig scenario: ${MOCK_DIG_SCENARIO}" >&2
+    exit 97
+    ;;
+esac

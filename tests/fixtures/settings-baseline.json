@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "name": "Secure Cloudflare zone settings",
+  "rules": [
+    {
+      "path": "security_header.strict_transport_security.enabled",
+      "operator": "eq",
+      "value": true
+    },
+    {
+      "path": "min_tls_version",
+      "operator": "in",
+      "value": ["1.2", "1.3"]
+    },
+    {
+      "path": "ciphers",
+      "operator": "not_contains_any",
+      "value": ["DES-CBC3-SHA"]
+    }
+  ]
+}

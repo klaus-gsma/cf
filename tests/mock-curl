@@ -1,0 +1,482 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+method="GET"
+url=""
+header_file=""
+output_file=""
+write_out=""
+data_arg=""
+request_body=""
+headers=()
+forms=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -X|--request) method="$2"; shift 2;;
+    -D|--dump-header) header_file="$2"; shift 2;;
+    -o|--output) output_file="$2"; shift 2;;
+    -w|--write-out) write_out="$2"; shift 2;;
+    -H|--header) headers+=("$2"); shift 2;;
+    --data|--data-binary) data_arg="$2"; shift 2;;
+    -F|--form) forms+=("$2"); shift 2;;
+    -s|-S|-sS|--compressed) shift;;
+    http://*|https://*) url="$1"; shift;;
+    *) shift;;
+  esac
+done
+
+{
+  printf 'METHOD=%s\n' "$method"
+  printf 'URL=%s\n' "$url"
+  for header in "${headers[@]}"; do printf 'HEADER=%s\n' "$header"; done
+  for form in "${forms[@]}"; do printf 'FORM=%s\n' "$form"; done
+} >>"${MOCK_CURL_LOG:?}"
+
+if [[ -n "$data_arg" ]]; then
+  if [[ "$data_arg" == @* ]]; then
+    request_body="$(cat "${data_arg#@}")"
+  else
+    request_body="$data_arg"
+  fi
+  if [[ -n "${MOCK_CURL_BODY_LOG:-}" ]]; then
+    printf '%s' "$request_body" >"$MOCK_CURL_BODY_LOG"
+  fi
+  if [[ "${MOCK_CURL_SCENARIO:-}" == "wordpress" \
+    || "${MOCK_CURL_SCENARIO:-}" == "rules-lists" \
+    || "${MOCK_CURL_SCENARIO:-}" == "settings" ]]; then
+    printf 'BODY=%s\n' "$request_body" >>"${MOCK_CURL_LOG:?}"
+  fi
+fi
+
+status=200
+body='{"success":true,"errors":[],"messages":[],"result":{"ok":true}}'
+extra_header=""
+case "${MOCK_CURL_SCENARIO:-json}" in
+  json)
+    ;;
+  auth)
+    if [[ "$url" == *'/user/tokens/verify' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":{"id":"0123456789abcdef0123456789abcdef","status":"active","expires_on":"2030-01-01T00:00:00Z"}}'
+    elif [[ "$url" == *'/user' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":{"id":"fedcba9876543210fedcba9876543210","email":"admin@example.com"}}'
+    fi
+    ;;
+  binary)
+    body='binary-response'
+    ;;
+  page)
+    if [[ "$url" == *'page=2'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":2}],"result_info":{"page":2,"total_pages":2}}'
+    else
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":1}],"result_info":{"page":1,"total_pages":2}}'
+    fi
+    ;;
+  cursor)
+    if [[ "$url" == *'cursor=next'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":["b"],"result_info":{}}'
+    else
+      body='{"success":true,"errors":[],"messages":[],"result":["a"],"result_info":{"cursor":"next"}}'
+    fi
+    ;;
+  accounts)
+    if [[ "$url" == *'/accounts/abcdef0123456789abcdef0123456789/rules/lists' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"office_networks","kind":"ip","description":"Trusted office networks","num_items":2},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"redirect_rules","kind":"redirect","description":"Bulk redirects","num_items":4},{"id":"dddddddddddddddddddddddddddddddd","name":"events","kind":"hostname","description":"Event domains","num_items":3}]}'
+    elif [[ "$url" == *'/accounts/11111111111111111111111111111111/rules/lists' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"cccccccccccccccccccccccccccccccc","name":"partner_networks","kind":"ip","description":"Partner networks","num_items":1}]}'
+    elif [[ "$url" == *'page=2'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"11111111111111111111111111111111","name":"Second Account"}],"result_info":{"page":2,"total_pages":2}}'
+    else
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"abcdef0123456789abcdef0123456789","name":"Primary Account"}],"result_info":{"page":1,"total_pages":2}}'
+    fi
+    ;;
+  live-completion)
+    if [[ "$method" != "GET" ]]; then
+      echo "Unexpected live completion method: $method $url" >&2
+      exit 88
+    elif [[ "$url" == *'/accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/items?per_page=100' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"dddddddddddddddddddddddddddddddd","ip":"192.0.2.10","comment":"Office network"},{"id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","hostname":{"url_hostname":"*.example.com"},"comment":"Public sites"}],"result_info":{"count":2,"per_page":100}}'
+    elif [[ "$url" == *'/zones?per_page=100' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"22222222222222222222222222222222","name":"example.com"},{"id":"33333333333333333333333333333333","name":"example.net"}],"result_info":{"page":1,"per_page":100,"total_pages":1}}'
+    else
+      echo "Unexpected live completion request: $method $url" >&2
+      exit 87
+    fi
+    ;;
+  rules-lists)
+    rules_account='abcdef0123456789abcdef0123456789'
+    ip_list='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    hostname_list='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    asn_list='cccccccccccccccccccccccccccccccc'
+    redirect_list='ffffffffffffffffffffffffffffffff'
+    operation_id='99999999999999999999999999999999'
+    if [[ "$method" == "GET" && "$url" == *"/accounts/$rules_account/rules/lists/bulk_operations/$operation_id" ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"$operation_id\",\"status\":\"completed\",\"completed\":2}}"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$rules_account/rules/lists/$ip_list/items/"* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":{"id":"dddddddddddddddddddddddddddddddd","ip":"192.0.2.10","comment":"Office network","created_on":"2026-01-01T00:00:00Z","modified_on":"2026-01-01T00:00:00Z"}}'
+    elif [[ "$method" == "GET" \
+      && "$url" == "https://api.cloudflare.com/client/v4/accounts/$rules_account/rules/lists/$ip_list/items?per_page=500" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"dddddddddddddddddddddddddddddddd","ip":"192.0.2.10","comment":"Office network"}],"result_info":{"cursors":{"after":"next"}}}'
+    elif [[ "$method" == "GET" \
+      && "$url" == "https://api.cloudflare.com/client/v4/accounts/$rules_account/rules/lists/$ip_list/items?per_page=500&cursor=next" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","ip":"198.51.100.0/24","comment":"Remote office"}],"result_info":{"cursors":{}}}'
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$rules_account/rules/lists/$ip_list" ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"$ip_list\",\"name\":\"trusted_networks\",\"description\":\"Trusted networks\",\"kind\":\"ip\",\"num_items\":2}}"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$rules_account/rules/lists/$hostname_list" ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"$hostname_list\",\"name\":\"blocked_hosts\",\"description\":\"Blocked hosts\",\"kind\":\"hostname\",\"num_items\":1}}"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$rules_account/rules/lists/$asn_list" ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"$asn_list\",\"name\":\"trusted_asns\",\"description\":\"Trusted ASNs\",\"kind\":\"asn\",\"num_items\":1}}"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$rules_account/rules/lists/$redirect_list" ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"$redirect_list\",\"name\":\"redirects\",\"description\":\"Redirects\",\"kind\":\"redirect\",\"num_items\":1}}"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$rules_account/rules/lists" ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":[{\"id\":\"$ip_list\",\"name\":\"trusted_networks\",\"description\":\"Trusted networks\",\"kind\":\"ip\",\"num_items\":2},{\"id\":\"$hostname_list\",\"name\":\"blocked_hosts\",\"description\":\"Blocked hosts\",\"kind\":\"hostname\",\"num_items\":1},{\"id\":\"$asn_list\",\"name\":\"trusted_asns\",\"description\":\"Trusted ASNs\",\"kind\":\"asn\",\"num_items\":1},{\"id\":\"$redirect_list\",\"name\":\"redirects\",\"description\":\"Redirects\",\"kind\":\"redirect\",\"num_items\":1}]}"
+    elif [[ "$method" == "POST" && "$url" == *"/accounts/$rules_account/rules/lists" && "$url" != *'/items' ]]; then
+      name="$(printf '%s' "$request_body" | jq -r '.name')"
+      kind="$(printf '%s' "$request_body" | jq -r '.kind')"
+      description="$(printf '%s' "$request_body" | jq -r '.description // ""')"
+      body="$(jq -cn --arg id '12121212121212121212121212121212' --arg name "$name" \
+        --arg kind "$kind" --arg description "$description" \
+        '{success:true,errors:[],messages:[],result:{id:$id,name:$name,kind:$kind,description:$description,num_items:0}}')"
+    elif [[ "$method" == "PUT" && "$url" == *"/accounts/$rules_account/rules/lists/$ip_list" && "$url" != *'/items' ]]; then
+      description="$(printf '%s' "$request_body" | jq -r '.description')"
+      body="$(jq -cn --arg id "$ip_list" --arg description "$description" \
+        '{success:true,errors:[],messages:[],result:{id:$id,name:"trusted_networks",kind:"ip",description:$description,num_items:2}}')"
+    elif [[ "$method" == "DELETE" && "$url" == *"/accounts/$rules_account/rules/lists/$ip_list" && "$url" != *'/items' ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"$ip_list\"}}"
+    elif [[ ( "$method" == "POST" || "$method" == "PUT" || "$method" == "DELETE" ) \
+      && "$url" == *'/items' ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"operation_id\":\"$operation_id\"}}"
+    else
+      echo "Unexpected Rules Lists request: $method $url" >&2
+      exit 86
+    fi
+    ;;
+  settings)
+    primary_account='abcdef0123456789abcdef0123456789'
+    secondary_account='11111111111111111111111111111111'
+    modern_zone='22222222222222222222222222222222'
+    modern_zone_two='33333333333333333333333333333333'
+    legacy_zone='44444444444444444444444444444444'
+    denied_zone='55555555555555555555555555555555'
+    pending_zone='66666666666666666666666666666666'
+    secondary_zone='77777777777777777777777777777777'
+    events_list='88888888888888888888888888888888'
+    networks_list='99999999999999999999999999999999'
+    foreign_list='abababababababababababababababab'
+    if [[ "$method" == "PATCH" && "$url" =~ /zones/([0-9a-f]{32})/settings/([A-Za-z0-9_]+)$ ]]; then
+      setting_id="${BASH_REMATCH[2]}"
+      value="$(printf '%s' "$request_body" | jq -c '.value')"
+      body="$(jq -cn --arg id "$setting_id" --argjson value "$value" \
+        '{success:true,errors:[],messages:[],result:{id:$id,value:$value,editable:true}}')"
+    elif [[ "$method" == "GET" \
+      && "$url" == *"/accounts/$primary_account/rules/lists/$events_list/items?per_page=500" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","hostname":{"url_hostname":"modern.example"}},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","hostname":{"url_hostname":"www.legacy.example"}}],"result_info":{"cursors":{}}}'
+    elif [[ "$method" == "GET" \
+      && "$url" == *"/accounts/$primary_account/rules/lists/$foreign_list/items?per_page=500" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","hostname":{"url_hostname":"modern.example"}},{"id":"cccccccccccccccccccccccccccccccc","hostname":{"url_hostname":"external.invalid"}}],"result_info":{"cursors":{}}}'
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$primary_account/rules/lists/$events_list" ]]; then
+      body="$(jq -cn --arg id "$events_list" \
+        '{success:true,errors:[],messages:[],result:{id:$id,name:"events",kind:"hostname",num_items:2}}')"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$primary_account/rules/lists/$foreign_list" ]]; then
+      body="$(jq -cn --arg id "$foreign_list" \
+        '{success:true,errors:[],messages:[],result:{id:$id,name:"foreign",kind:"hostname",num_items:2}}')"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$primary_account/rules/lists" ]]; then
+      body="$(jq -cn --arg events "$events_list" --arg networks "$networks_list" --arg foreign "$foreign_list" '
+        {
+          success:true,
+          errors:[],
+          messages:[],
+          result:[
+            {id:$events,name:"events",kind:"hostname",num_items:2},
+            {id:$foreign,name:"foreign",kind:"hostname",num_items:2},
+            {id:$networks,name:"networks",kind:"ip",num_items:1}
+          ]
+        }
+      ')"
+    elif [[ "$method" != "GET" ]]; then
+      echo "Unexpected settings mutation: $method $url" >&2
+      exit 85
+    elif [[ "$url" == *'/accounts?per_page=50&page=1'* ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":[{\"id\":\"$primary_account\",\"name\":\"Primary Account\"},{\"id\":\"$secondary_account\",\"name\":\"Second Account\"}],\"result_info\":{\"page\":1,\"total_pages\":1}}"
+    elif [[ "$url" == *'/zones?per_page=50&page=1'* ]]; then
+      zones='[]'
+      if [[ "$url" != *'account.id='* || "$url" == *"account.id=$primary_account"* ]]; then
+        zones="$(jq -cn \
+          --arg account_id "$primary_account" \
+          --arg modern "$modern_zone" \
+          --arg modern_two "$modern_zone_two" \
+          --arg legacy "$legacy_zone" \
+          --arg denied "$denied_zone" \
+          '[
+            {id:$modern,name:"modern.example",status:"active",account:{id:$account_id,name:"Primary Account"}},
+            {id:$modern_two,name:"modern-two.example",status:"active",account:{id:$account_id,name:"Primary Account"}},
+            {id:$legacy,name:"legacy.example",status:"active",account:{id:$account_id,name:"Primary Account"}},
+            {id:$denied,name:"denied.example",status:"active",account:{id:$account_id,name:"Primary Account"}}
+          ]')"
+        if [[ "$url" != *'status=active'* ]]; then
+          zones="$(printf '%s' "$zones" | jq -c --arg id "$pending_zone" --arg account_id "$primary_account" \
+            '. + [{id:$id,name:"pending.example",status:"pending",account:{id:$account_id,name:"Primary Account"}}]')"
+        fi
+      fi
+      if [[ "$url" != *'account.id='* || "$url" == *"account.id=$secondary_account"* ]]; then
+        zones="$(printf '%s' "$zones" | jq -c --arg id "$secondary_zone" --arg account_id "$secondary_account" \
+          '. + [{id:$id,name:"secondary.example",status:"active",account:{id:$account_id,name:"Second Account"}}]')"
+      fi
+      body="$(jq -cn --argjson result "$zones" \
+        '{success:true,errors:[],messages:[],result:$result,result_info:{page:1,total_pages:1}}')"
+    elif [[ "$url" == *"/zones/$denied_zone/settings" ]]; then
+      status=403
+      body='{"success":false,"errors":[{"code":10000,"message":"zone settings denied"}],"messages":[],"result":null}'
+    elif [[ "$url" == *"/zones/$legacy_zone/settings" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"always_use_https","value":"off","editable":true},{"id":"ciphers","value":["DES-CBC3-SHA","ECDHE-RSA-AES128-GCM-SHA256"],"editable":true},{"id":"min_tls_version","value":"1.0","editable":true},{"id":"security_header","value":{"strict_transport_security":{"enabled":false,"max_age":0,"include_subdomains":false,"preload":false,"nosniff":false}},"editable":true},{"id":"ssl","value":"full","editable":true},{"id":"tls_1_3","value":"off","editable":true}]}'
+    elif [[ "$url" == *"/zones/$pending_zone/settings" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"always_use_https","value":"off","editable":true},{"id":"min_tls_version","value":"1.2","editable":true},{"id":"security_header","value":{"strict_transport_security":{"enabled":false,"max_age":0,"include_subdomains":false,"preload":false}},"editable":true}]}'
+    elif [[ "$url" == *"/zones/$secondary_zone/settings" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"always_use_https","value":"on","editable":true},{"id":"ciphers","value":["ECDHE-RSA-AES128-GCM-SHA256"],"editable":true},{"id":"min_tls_version","value":"1.3","editable":true},{"id":"security_header","value":{"strict_transport_security":{"enabled":true,"max_age":31536000,"include_subdomains":true,"preload":true}},"editable":true},{"id":"ssl","value":"strict","editable":true},{"id":"tls_1_3","value":"on","editable":true}]}'
+    elif [[ "$url" == *"/zones/$modern_zone/settings" || "$url" == *"/zones/$modern_zone_two/settings" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"always_use_https","value":"on","editable":true},{"id":"ciphers","value":["ECDHE-RSA-AES128-GCM-SHA256","ECDHE-RSA-AES256-GCM-SHA384"],"editable":true},{"id":"min_tls_version","value":"1.2","editable":true},{"id":"security_header","value":{"strict_transport_security":{"enabled":true,"max_age":31536000,"include_subdomains":true,"preload":false,"nosniff":true}},"editable":true},{"id":"ssl","value":"strict","editable":true},{"id":"tls_1_3","value":"on","editable":true}]}'
+    else
+      echo "Unexpected settings request: $method $url" >&2
+      exit 84
+    fi
+    ;;
+  error)
+    status=403
+    body='{"success":false,"errors":[{"code":10000,"message":"denied"}],"messages":[],"result":null}'
+    ;;
+  transport-error)
+    exit 7
+    ;;
+  false-envelope)
+    body='{"success":false,"errors":[{"code":9000,"message":"logical failure"}],"messages":[],"result":null}'
+    ;;
+  cache-forbidden)
+    if [[ "$url" == *'/rulesets/phases/http_request_cache_settings/entrypoint'* ]]; then
+      status=403
+      body='{"success":false,"errors":[{"code":10000,"message":"cache access denied"}],"messages":[],"result":null}'
+    fi
+    ;;
+  cache-missing)
+    if [[ "$url" == *'/rulesets/phases/http_request_cache_settings/entrypoint'* ]]; then
+      status=404
+      body='{"success":false,"errors":[{"code":1000,"message":"not found"}],"messages":[],"result":null}'
+    fi
+    ;;
+  wordpress)
+    state_file="${MOCK_CURL_STATE_FILE:?}"
+    if [[ ! -f "$state_file" ]]; then
+      printf '{"request":null,"response":null}' >"$state_file"
+    fi
+
+    if [[ "$method" == "GET" && "$url" == *'/zones?per_page=50&page='* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"0123456789abcdef0123456789abcdef","name":"example.com","status":"active"}],"result_info":{"page":1,"total_pages":1}}'
+    elif [[ "$method" == "GET" && "$url" =~ /zones/([0-9a-f]{32})$ ]]; then
+      zone_id="${BASH_REMATCH[1]}"
+      body="$(jq -cn --arg id "$zone_id" '{success:true,errors:[],messages:[],result:{id:$id,name:"example.com",status:"active"}}')"
+    elif [[ "$method" == "GET" && "$url" == *'/rulesets/phases/http_request_cache_settings/entrypoint' ]]; then
+      ruleset="$(jq -c '.request' "$state_file")"
+      if [[ "$ruleset" == "null" ]]; then
+        status=404
+        body='{"success":false,"errors":[{"code":1000,"message":"not found"}],"messages":[],"result":null}'
+      else
+        body="$(jq -cn --argjson result "$ruleset" '{success:true,errors:[],messages:[],result:$result}')"
+      fi
+    elif [[ "$method" == "GET" && "$url" == *'/rulesets/phases/http_response_cache_settings/entrypoint' ]]; then
+      ruleset="$(jq -c '.response' "$state_file")"
+      if [[ "$ruleset" == "null" ]]; then
+        status=404
+        body='{"success":false,"errors":[{"code":1000,"message":"not found"}],"messages":[],"result":null}'
+      else
+        body="$(jq -cn --argjson result "$ruleset" '{success:true,errors:[],messages:[],result:$result}')"
+      fi
+    elif [[ "$method" == "POST" && "$url" =~ /zones/([0-9a-f]{32})/purge_cache$ ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":{"id":"purge-id"}}'
+    elif [[ "$method" == "POST" && "$url" =~ /zones/([0-9a-f]{32})/rulesets$ ]]; then
+      phase="$(printf '%s' "$request_body" | jq -r '.phase')"
+      case "$phase" in
+        http_request_cache_settings) key=request; ruleset_id=request-ruleset;;
+        http_response_cache_settings) key=response; ruleset_id=response-ruleset;;
+        *) echo "Unexpected WordPress ruleset phase: $phase" >&2; exit 96;;
+      esac
+      ruleset="$(printf '%s' "$request_body" | jq -c --arg id "$ruleset_id" '. + {id:$id,rules:[]}')"
+      jq -c --arg key "$key" --argjson ruleset "$ruleset" '.[$key]=$ruleset' "$state_file" >"$state_file.tmp"
+      mv "$state_file.tmp" "$state_file"
+      body="$(jq -cn --argjson result "$ruleset" '{success:true,errors:[],messages:[],result:$result}')"
+    elif [[ "$url" =~ /rulesets/(request|response)-ruleset/rules/([^/?]+)$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      rule_id="${BASH_REMATCH[2]}"
+      if [[ "$method" == "PATCH" ]]; then
+        if printf '%s' "$request_body" | jq -e 'has("position")' >/dev/null; then
+          before="$(printf '%s' "$request_body" | jq -r '.position.before // empty')"
+          after="$(printf '%s' "$request_body" | jq -r '.position.after // empty')"
+          if [[ "$after" == "" && "$request_body" == *'"after"'* ]]; then
+            jq -c --arg key "$key" --arg id "$rule_id" '
+              .[$key].rules as $rules
+              | ($rules[] | select(.id==$id)) as $moving
+              | .[$key].rules=(($rules | map(select(.id!=$id))) + [$moving])
+            ' "$state_file" >"$state_file.tmp"
+          elif [[ -n "$before" ]]; then
+            jq -c --arg key "$key" --arg id "$rule_id" --arg before "$before" '
+              .[$key].rules as $rules
+              | ($rules[] | select(.id==$id)) as $moving
+              | ($rules | map(select(.id!=$id))) as $remaining
+              | .[$key].rules=(reduce $remaining[] as $rule ([];
+                  if $rule.id==$before then .+[$moving,$rule] else .+[$rule] end))
+            ' "$state_file" >"$state_file.tmp"
+          else
+            echo "Unsupported WordPress rule position: $request_body" >&2
+            exit 95
+          fi
+        else
+          jq -c --arg key "$key" --arg id "$rule_id" --argjson desired "$request_body" '
+            .[$key].rules |= map(if .id==$id then $desired+{id:$id} else . end)
+          ' "$state_file" >"$state_file.tmp"
+        fi
+        mv "$state_file.tmp" "$state_file"
+      elif [[ "$method" == "DELETE" ]]; then
+        jq -c --arg key "$key" --arg id "$rule_id" '.[$key].rules |= map(select(.id!=$id))' \
+          "$state_file" >"$state_file.tmp"
+        mv "$state_file.tmp" "$state_file"
+      else
+        echo "Unexpected WordPress rule method: $method" >&2
+        exit 94
+      fi
+      ruleset="$(jq -c --arg key "$key" '.[$key]' "$state_file")"
+      body="$(jq -cn --argjson result "$ruleset" '{success:true,errors:[],messages:[],result:$result}')"
+    elif [[ "$method" == "POST" && "$url" =~ /rulesets/(request|response)-ruleset/rules$ ]]; then
+      key="${BASH_REMATCH[1]}"
+      ref="$(printf '%s' "$request_body" | jq -r '.ref')"
+      case "$ref" in
+        cf_wordpress_html_cache_candidates_v1) rule_id=candidate-rule;;
+        cf_wordpress_html_cache_dynamic_bypass_v1) rule_id=bypass-rule;;
+        cf_wordpress_html_cache_safe_response_v1) rule_id=safe-rule;;
+        cf_wordpress_html_cache_unsafe_response_v1) rule_id=unsafe-rule;;
+        *) echo "Unexpected WordPress rule ref: $ref" >&2; exit 93;;
+      esac
+      rule="$(printf '%s' "$request_body" | jq -c --arg id "$rule_id" '.+{id:$id}')"
+      jq -c --arg key "$key" --argjson rule "$rule" '.[$key].rules += [$rule]' \
+        "$state_file" >"$state_file.tmp"
+      mv "$state_file.tmp" "$state_file"
+      ruleset="$(jq -c --arg key "$key" '.[$key]' "$state_file")"
+      body="$(jq -cn --argjson result "$ruleset" '{success:true,errors:[],messages:[],result:$result}')"
+    else
+      echo "Unexpected WordPress API request: $method $url" >&2
+      exit 92
+    fi
+    ;;
+  dns)
+    if [[ "$method" == "GET" && "$url" == *'/user' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":{"id":"fedcba9876543210fedcba9876543210","first_name":"Ada","last_name":"Lovelace","email":"ada@example.com"}}'
+    elif [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":{"id":"0123456789abcdef0123456789abcdef","name":"example.com","plan":{"legacy_id":"pro"}}}'
+    elif [[ "$method" == "GET" ]]; then
+      if [[ "$url" == *'_domainkey'* ]]; then
+        body='{"success":true,"errors":[],"messages":[],"result":[]}'
+      else
+        body='{"success":true,"errors":[],"messages":[],"result":[{"id":"record-id","type":"A","name":"www.example.com","content":"192.0.2.1","proxied":true,"ttl":1}]}'
+      fi
+    else
+      body="$(printf '%s' "$request_body" | jq -c \
+        '{success:true,errors:[],messages:[],result:(. + {id:"record-id"})}')"
+    fi
+    ;;
+  dns-delete)
+    if [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef' ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":{"id":"0123456789abcdef0123456789abcdef","name":"example.com","status":"active"}}'
+    elif [[ "$method" == "GET" ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"a-record-1","type":"A","name":"www.example.com","content":"192.0.2.1","proxied":true,"ttl":1},{"id":"a-record-2","type":"A","name":"www.example.com.","content":"192.0.2.2","proxied":false,"ttl":300},{"id":"txt-record","type":"TXT","name":"www.example.com","content":"verification=value","proxied":false,"ttl":300},{"id":"child-record","type":"A","name":"child.www.example.com","content":"192.0.2.10","proxied":false,"ttl":300},{"id":"deep-record","type":"TXT","name":"deep.child.www.example.com","content":"nested=value","proxied":false,"ttl":300},{"id":"suffix-confusion","type":"A","name":"not-www.example.com","content":"192.0.2.30","proxied":false,"ttl":300},{"id":"other-record","type":"A","name":"other.example.com","content":"192.0.2.99","proxied":false,"ttl":300}],"result_info":{"page":1,"per_page":100,"total_pages":1}}'
+    elif [[ "$method" == "DELETE" ]]; then
+      record_id="${url##*/}"
+      body="$(jq -cn --arg id "$record_id" '{success:true,errors:[],messages:[],result:{id:$id}}')"
+    fi
+    ;;
+  dns-cname-owned)
+    if [[ "$method" == "GET" && "$url" == *'/zones?per_page=50&page=1'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"0123456789abcdef0123456789abcdef","name":"example.com"},{"id":"abcdef0123456789abcdef0123456789","name":"other.test"}],"result_info":{"page":1,"total_pages":1}}'
+    elif [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef/dns_records?'* && "$url" == *'name=www.example.com'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"www-cname","zone_name":"example.com","type":"CNAME","name":"www.example.com","content":"internal.example.com","proxied":true,"ttl":1}]}'
+    elif [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef/dns_records?'* && "$url" == *'name=internal.example.com'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"internal-cname","zone_name":"example.com","type":"CNAME","name":"internal.example.com","content":"app.other.test","proxied":false,"ttl":300}]}'
+    elif [[ "$method" == "GET" && "$url" == *'/zones/abcdef0123456789abcdef0123456789/dns_records?'* && "$url" == *'name=app.other.test'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"app-a","zone_name":"other.test","type":"A","name":"app.other.test","content":"192.0.2.80","proxied":true,"ttl":1}]}'
+    else
+      echo "Unexpected owned CNAME request: $method $url" >&2
+      exit 91
+    fi
+    ;;
+  dns-cname-external)
+    if [[ "$method" == "GET" && "$url" == *'/zones?per_page=50&page=1'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"0123456789abcdef0123456789abcdef","name":"example.com"}],"result_info":{"page":1,"total_pages":1}}'
+    elif [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef/dns_records?'* && "$url" == *'name=www.example.com'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"external-cname","zone_name":"example.com","type":"CNAME","name":"www.example.com","content":"origin.external.test","proxied":true,"ttl":1}]}'
+    else
+      echo "Unexpected external CNAME request: $method $url" >&2
+      exit 90
+    fi
+    ;;
+  dns-cname-tunnel|dns-cname-tunnel-denied)
+    tunnel_id='11111111-2222-4333-8444-555555555555'
+    tunnel_account='abcdef0123456789abcdef0123456789'
+    if [[ "$method" == "GET" && "$url" == *'/zones?per_page=50&page=1'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"0123456789abcdef0123456789abcdef","name":"example.com"}],"result_info":{"page":1,"total_pages":1}}'
+    elif [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef/dns_records?'* && "$url" == *'name=www.example.com'* ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":[{\"id\":\"tunnel-cname\",\"zone_name\":\"example.com\",\"type\":\"CNAME\",\"name\":\"www.example.com\",\"content\":\"$tunnel_id.cfargotunnel.com\",\"proxied\":true,\"ttl\":1}]}"
+    elif [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef' ]]; then
+      body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"name\":\"example.com\",\"account\":{\"id\":\"$tunnel_account\",\"name\":\"Primary Account\"}}}"
+    elif [[ "$method" == "GET" && "$url" == *"/accounts/$tunnel_account/cfd_tunnel/$tunnel_id" ]]; then
+      if [[ "${MOCK_CURL_SCENARIO:-}" == 'dns-cname-tunnel-denied' ]]; then
+        status=403
+        body='{"success":false,"errors":[{"code":10000,"message":"denied"}],"messages":[],"result":null}'
+      else
+        body="{\"success\":true,\"errors\":[],\"messages\":[],\"result\":{\"id\":\"$tunnel_id\",\"account_tag\":\"$tunnel_account\",\"name\":\"office-tunnel\",\"status\":\"healthy\",\"config_src\":\"cloudflare\"}}"
+      fi
+    else
+      echo "Unexpected Tunnel CNAME request: $method $url" >&2
+      exit 98
+    fi
+    ;;
+  dns-cname-loop)
+    if [[ "$method" == "GET" && "$url" == *'name=www.example.com'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"loop-start","zone_name":"example.com","type":"CNAME","name":"www.example.com","content":"loop.example.com","proxied":false,"ttl":300}]}'
+    elif [[ "$method" == "GET" && "$url" == *'name=loop.example.com'* ]]; then
+      body='{"success":true,"errors":[],"messages":[],"result":[{"id":"loop-end","zone_name":"example.com","type":"CNAME","name":"loop.example.com","content":"www.example.com","proxied":false,"ttl":300}]}'
+    else
+      echo "Unexpected looping CNAME request: $method $url" >&2
+      exit 89
+    fi
+    ;;
+  kv)
+    if [[ "$method" == "GET" && "$url" == *'/values/'* ]]; then
+      body='raw-kv-value'
+    fi
+    ;;
+  retry)
+    retry_count=0
+    if [[ -f "${MOCK_CURL_COUNT_FILE:?}" ]]; then
+      retry_count="$(<"$MOCK_CURL_COUNT_FILE")"
+    fi
+    retry_count=$((retry_count + 1))
+    printf '%s' "$retry_count" >"$MOCK_CURL_COUNT_FILE"
+    if [[ "$retry_count" -eq 1 ]]; then
+      status=429
+      extra_header=$'Retry-After: 0\r\n'
+      body='{"success":false,"errors":[{"code":1015,"message":"rate limited"}],"messages":[],"result":null}'
+    fi
+    ;;
+  *)
+    echo "Unknown mock curl scenario: $MOCK_CURL_SCENARIO" >&2
+    exit 97
+    ;;
+esac
+
+if [[ -n "$header_file" ]]; then
+  printf 'HTTP/1.1 %s Mock\r\nContent-Type: application/json\r\n%s\r\n' "$status" "$extra_header" >"$header_file"
+fi
+if [[ -n "$output_file" ]]; then
+  printf '%s' "$body" >"$output_file"
+else
+  printf '%s' "$body"
+fi
+if [[ -n "$write_out" ]]; then
+  printf '%s' "$status"
+fi

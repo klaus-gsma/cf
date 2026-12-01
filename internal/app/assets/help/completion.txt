@@ -1,0 +1,24 @@
+Usage:
+  cf completion bash
+  cf completion zsh
+  cf completion fish
+  cf completion refresh-accounts
+  cf completion refresh-lists
+
+Load completion in the current shell:
+  source <(cf completion bash)
+  source <(cf completion zsh)
+  cf completion fish | source
+
+Account and Rules Lists path completion:
+  refresh-accounts queries GET /accounts and caches every account visible to
+  the current Cloudflare credentials. refresh-lists queries each cached account's
+  GET /accounts/{account_id}/rules/lists endpoint. Generating completion attempts
+  both refreshes; failed requests leave the previous credential-scoped cache
+  available to offline Tab completion.
+
+Live resource path completion:
+  When a path placeholder has a documented GET collection endpoint, pressing Tab
+  performs one short read-only lookup and replaces the placeholder with accessible
+  resource IDs. Failures are silent and fall back to cached or literal paths. Set
+  CF_COMPLETION_LIVE_LOOKUP=off to disable these Tab-time requests.

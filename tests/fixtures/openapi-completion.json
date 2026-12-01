@@ -1,0 +1,234 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Completion fixture",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/accounts/{account_identifier}/widgets": {
+      "parameters": [
+        {"$ref": "#/components/parameters/page"}
+      ],
+      "get": {
+        "summary": "  List\nwidgets  ",
+        "parameters": [
+          {
+            "name": "api_token",
+            "in": "query",
+            "schema": {"type": "string", "enum": ["must-not-be-suggested"]}
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "schema": {"type": "string", "enum": ["active", "paused"]}
+          },
+          {
+            "name": "unsafe",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["safe", "line\nbreak", "$(touch should-not-run)"]
+            }
+          },
+          {"name": "X-Widget", "in": "header", "schema": {"type": "boolean"}}
+        ],
+        "responses": {"200": {"description": "OK"}}
+      },
+      "post": {
+        "summary": "Create widget",
+        "requestBody": {
+          "$ref": "#/components/requestBodies/createWidget"
+        },
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/zones/{zoneId}/widgets/{widget_id}": {
+      "get": {
+        "operationId": "getWidget",
+        "parameters": [
+          {"$ref": "#/components/parameters/cursor"}
+        ],
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/accounts/{account_identifier}/example-object": {
+      "post": {
+        "summary": "Create example object",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": "{\"name\":\"unwrapped\"}",
+              "schema": {"$ref": "#/components/schemas/exampleObject"}
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/accounts/{account_identifier}/example-array": {
+      "post": {
+        "summary": "Create example array",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "example": "[1,2]"
+              }
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/accounts/{account_identifier}/mismatched-object": {
+      "post": {
+        "summary": "Create fallback object",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": "",
+              "schema": {"$ref": "#/components/schemas/exampleObject"}
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/accounts/{account_identifier}/scalar-body": {
+      "post": {
+        "summary": "Send scalar body",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {"type": "string", "example": "literal scalar"}
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      }
+    },
+    "/accounts/{account_identifier}/authorization-body": {
+      "post": {
+        "summary": "Send authorization body",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "bearer": "Bearer EXAMPLE_TOKEN",
+                "basic": "Basic dXNlcjpwYXNz",
+                "ordinary": "Bearer is a job title",
+                "credentials": {"username": "example-user"},
+                "api_tokens": ["example-token"],
+                "psk": "fixed-pre-shared-key",
+                "psks": [{"id": "tunnel-id", "psk": "nested-pre-shared-key"}],
+                "secret": true,
+                "password": 4.2
+              },
+              "schema": {
+                "type": "object",
+                "required": ["bearer", "basic", "ordinary", "credentials", "api_tokens", "psk", "psks", "secret", "password"],
+                "properties": {
+                  "bearer": {"type": "string", "example": "Bearer EXAMPLE_TOKEN"},
+                  "basic": {"type": "string", "example": "Basic dXNlcjpwYXNz"},
+                  "ordinary": {"type": "string", "example": "Bearer is a job title"},
+                  "credentials": {
+                    "type": "object",
+                    "properties": {"username": {"type": "string"}}
+                  },
+                  "api_tokens": {"type": "array", "items": {"type": "string"}},
+                  "psk": {"type": "string", "example": "fixed-pre-shared-key"},
+                  "psks": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["id", "psk"],
+                      "properties": {
+                        "id": {"type": "string"},
+                        "psk": {"type": "string"}
+                      }
+                    }
+                  },
+                  "secret": {"type": "boolean", "example": true},
+                  "password": {"type": "number", "example": 4.2}
+                }
+              }
+            }
+          }
+        },
+        "responses": {"200": {"description": "OK"}}
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "page": {
+        "name": "page",
+        "in": "query",
+        "schema": {"type": "integer", "default": 1}
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "example": "next-page",
+        "schema": {"type": "string"}
+      }
+    },
+    "requestBodies": {
+      "createWidget": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/createWidget"}
+          }
+        }
+      }
+    },
+    "schemas": {
+      "exampleObject": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {"type": "string", "example": "fallback"}
+        }
+      },
+      "createWidget": {
+        "type": "object",
+        "required": [
+          "name",
+          "mode",
+          "client_secret",
+          "api_token",
+          "access_key_id",
+          "secret-key",
+          "label",
+          "key",
+          "my_api_token",
+          "oauth_access_token",
+          "r2_secret_access_key",
+          "x-api-key"
+        ],
+        "properties": {
+          "access_key_id": {"type": "string", "example": "AKIAEXAMPLE"},
+          "api_token": {"type": "string", "example": "api-token-example"},
+          "client_secret": {"type": "string", "example": "do-not-suggest"},
+          "key": {"type": "string", "example": "ordinary-key-name"},
+          "label": {"type": "string", "example": "line\nbreak"},
+          "mode": {"$ref": "#/components/schemas/widgetMode"},
+          "my_api_token": {"type": "string", "example": "prefixed-token"},
+          "name": {"type": "string", "example": "demo"},
+          "oauth_access_token": {"type": "string", "example": "oauth-token"},
+          "r2_secret_access_key": {"type": "string", "example": "r2-secret-key"},
+          "read_only_id": {"type": "string", "readOnly": true},
+          "secret-key": {"type": "string", "example": "secret-key-example"},
+          "x-api-key": {"type": "string", "example": "header-style-api-key"}
+        }
+      },
+      "widgetMode": {
+        "type": "string",
+        "enum": ["active", "paused"]
+      }
+    }
+  }
+}

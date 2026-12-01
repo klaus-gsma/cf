@@ -1,0 +1,3 @@
+# Empty trailing columns are meaningful delimiters in the generated TSV catalog.
+/completions/cf-api.tsv whitespace=-blank-at-eol
+/internal/app/assets/completions/cf-api.tsv whitespace=-blank-at-eol

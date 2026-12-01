@@ -1,0 +1,22 @@
+Usage:
+  cf user create <email> --copy-permissions <src-email> [--account <name|id>] [--dry-run] [--skip-email] [--json]
+  cf user list [--account <name|id>] [--json]
+  cf user get <email> [--account <name|id>] [--json]
+  cf user compare <email> <email> [--account <name|id>] [--json]
+  cf user copy-permissions <src-email> <dst-email> [--replace] [--dry-run] [--account <name|id>] [--json]
+  cf user permissions list [search] [--account <name|id>] [--json]
+  cf user permissions get <name|id> [--account <name|id>] [--json]
+  cf user permissions add <email> --permission <name|id>... (--scope account | --zone <name|id>... | --resource-group <id>...) [--dry-run] [--account <name|id>] [--json]
+
+Inspect members and compare their direct policies and group assignments.
+Create sends an invitation with copied direct policies and Cloudflare-managed
+group memberships. Copy-permissions adds assignments to an existing member;
+--replace makes their assignments match the source and removes extras.
+
+Use permissions list to search the IAM catalog and permissions get for a
+permission group's description and scopes. Permissions add requires explicit
+account, zone, or resource-group scope and preserves existing assignments.
+Use --dry-run to inspect proposed writes. Each command has detailed --help.
+
+--skip-email requests immediate membership. Cloudflare requires an Enterprise
+account and a recipient who already has a Cloudflare user account.

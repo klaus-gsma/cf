@@ -1,0 +1,686 @@
+# OpenAPI catalog generation and shell completion behavior.
+
+reset_mock json
+
+"$repo_dir/scripts/generate-completions" --check >/dev/null
+pass "shell completions match the declarative command specification"
+
+catalog_count="$(grep -vc '^#' "$repo_dir/internal/app/assets/completions/cf-api.tsv")"
+[[ "$catalog_count" -gt 3000 ]] || fail "Cloudflare API completion catalog coverage"
+generator_output="$("$repo_dir/scripts/update-api-completions" \
+  "$repo_dir/tests/fixtures/openapi-completion.json" \
+  "$test_dir/generated-api.tsv")"
+[[ "$generator_output" == *'with 8 API operations.'* ]] || fail "OpenAPI completion generator output"
+"$repo_dir/scripts/update-api-completions" \
+  "$repo_dir/tests/fixtures/openapi-completion.json" \
+  "$test_dir/generated-api-second.tsv" >/dev/null
+cmp -s "$test_dir/generated-api.tsv" "$test_dir/generated-api-second.tsv" \
+  || fail "OpenAPI completion generator determinism"
+grep -Fq $'GET\t/accounts/{account_id}/widgets\tapi_token,name,page,unsafe\tX-Widget\tList widgets' "$test_dir/generated-api.tsv" \
+  || fail "OpenAPI parameter refs and account placeholder normalization"
+grep -Fq $'GET\t/zones/{zone_id}/widgets/{widget_id}\tcursor\t\tgetWidget' "$test_dir/generated-api.tsv" \
+  || fail "OpenAPI zone placeholder and operation ID fallback"
+grep -Fq $'POST\t/accounts/{account_id}/widgets\tpage\t\tCreate widget' "$test_dir/generated-api.tsv" \
+  || fail "OpenAPI method-specific operation generation"
+generated_query_hints="$(awk -F '\t' '$1 == "GET" && $2 == "/accounts/{account_id}/widgets" { print $6 }' \
+  "$test_dir/generated-api.tsv")"
+printf '%s' "$generated_query_hints" | jq -e '
+  .name == ["active", "paused"]
+  and .page == ["1"]
+  and .unsafe == ["safe"]
+  and (has("api_token") | not)
+' >/dev/null || fail "OpenAPI safe enum/default hints and sensitive parameter filtering"
+generated_header_hints="$(awk -F '\t' '$1 == "GET" && $2 == "/accounts/{account_id}/widgets" { print $7 }' \
+  "$test_dir/generated-api.tsv")"
+printf '%s' "$generated_header_hints" | jq -e '."X-Widget" == ["false", "true"]' >/dev/null \
+  || fail "OpenAPI boolean header value hints"
+generated_body_template="$(awk -F '\t' '$1 == "POST" && $2 == "/accounts/{account_id}/widgets" { print $8 }' \
+  "$test_dir/generated-api.tsv")"
+printf '%s' "$generated_body_template" | jq -e '
+  .access_key_id == ""
+  and .api_token == ""
+  and .client_secret == ""
+  and ."secret-key" == ""
+  and ."x-api-key" == ""
+  and .my_api_token == ""
+  and .oauth_access_token == ""
+  and .r2_secret_access_key == ""
+  and .key == "ordinary-key-name"
+  and .label == "line\nbreak"
+  and .mode == "active"
+  and .name == "demo"
+  and (has("read_only_id") | not)
+' >/dev/null || fail "OpenAPI JSON body secret sanitization and control-character escaping"
+generated_unwrapped_object="$(awk -F '\t' '$1 == "POST" && $2 == "/accounts/{account_id}/example-object" { print $8 }' \
+  "$test_dir/generated-api.tsv")"
+[[ "$generated_unwrapped_object" == '{"name":"unwrapped"}' ]] \
+  || fail "serialized JSON object example unwrapping"
+generated_unwrapped_array="$(awk -F '\t' '$1 == "POST" && $2 == "/accounts/{account_id}/example-array" { print $8 }' \
+  "$test_dir/generated-api.tsv")"
+[[ "$generated_unwrapped_array" == '[1,2]' ]] \
+  || fail "serialized JSON array schema example unwrapping"
+generated_mismatch_fallback="$(awk -F '\t' '$1 == "POST" && $2 == "/accounts/{account_id}/mismatched-object" { print $8 }' \
+  "$test_dir/generated-api.tsv")"
+[[ "$generated_mismatch_fallback" == '{"name":"fallback"}' ]] \
+  || fail "mismatched JSON object example schema fallback"
+generated_scalar_body="$(awk -F '\t' '$1 == "POST" && $2 == "/accounts/{account_id}/scalar-body" { print $8 }' \
+  "$test_dir/generated-api.tsv")"
+[[ "$generated_scalar_body" == '"literal scalar"' ]] \
+  || fail "legitimate scalar JSON body example preservation"
+generated_authorization_body="$(awk -F '\t' '$1 == "POST" && $2 == "/accounts/{account_id}/authorization-body" { print $8 }' \
+  "$test_dir/generated-api.tsv")"
+printf '%s' "$generated_authorization_body" | jq -e '
+  .bearer == ""
+  and .basic == ""
+  and .ordinary == "Bearer is a job title"
+  and .credentials == {}
+  and .api_tokens == []
+  and .psk == ""
+  and .psks[0].id == "tunnel-id"
+  and .psks[0].psk == ""
+  and .secret == false
+  and .password == 0
+' >/dev/null || fail "authorization-shaped JSON body value sanitization"
+awk -F '\t' '$0 !~ /^#/ && NF != 8 { exit 1 }' "$test_dir/generated-api.tsv" \
+  || fail "OpenAPI rich catalog TSV field safety"
+pass "Cloudflare OpenAPI generates a compact deterministic rich completion catalog"
+
+output="$(CF_API_TOKEN='' "$cf" __complete api-path GET '/zones/{zone_id}/dns_rec')"
+[[ "$output" == *$'/zones/{zone_id}/dns_records\tList DNS Records'* ]] \
+  || fail "OpenAPI endpoint completion"
+output="$(CF_API_TOKEN='' "$cf" __complete api-path GET '/zones/literal-zone-id/dns_rec')"
+[[ "$output" == *$'/zones/literal-zone-id/dns_records\tList DNS Records'* ]] \
+  || fail "OpenAPI endpoint completion with literal ID"
+output="$(CF_API_TOKEN='' "$cf" __complete api-path GET '/zones/{zo')"
+[[ "$output" == $'/zones/{zone_id}\tZone Details\tcontinue' \
+  && "$output" != *$'/zones/{zo/dns_records\t'* ]] \
+  || fail "OpenAPI endpoint completion for a partial placeholder"
+output="$(CF_API_TOKEN='' "$cf" __complete api-path GET '/zones')"
+[[ "$output" == $'/zones\tList Zones\tcontinue\n/zones/{zone_id}\tZone Details\tcontinue' \
+  && "$output" != *'/dns_records'* ]] \
+  || fail "OpenAPI completion advances one path level at a time"
+additional_account_id="11111111111111111111111111111111"
+output="$(CF_API_TOKEN='' CF_ACCOUNT_ID="$account_id" "$cf" \
+  __complete api-path GET '/accounts/{account_id}/zerotrust/subn')"
+[[ "$output" == *"/accounts/$account_id/zerotrust/subnets"$'\tList Subnets'* \
+  && "$output" != *'/accounts/{account_id}/zerotrust/subnets'* ]] \
+  || fail "OpenAPI endpoint completion with the configured account ID"
+output="$(CF_API_TOKEN='' CF_ACCOUNT_ID="$account_id" CF_ACCOUNT_IDS="$account_id,$additional_account_id" "$cf" \
+  __complete api-path GET '/accounts/{account_id}/zerotrust/subn')"
+[[ "$output" == *"/accounts/$account_id/zerotrust/subnets"* \
+  && "$output" == *"/accounts/$additional_account_id/zerotrust/subnets"* \
+  && "$output" != *'/accounts/{account_id}/zerotrust/subnets'* ]] \
+  || fail "OpenAPI endpoint completion with multiple configured account IDs"
+output="$(CF_API_TOKEN='' "$cf" __complete api-parameter GET '/zones/literal-zone-id/dns_records' query na)"
+[[ "$output" == *$'name=\tname'* && "$output" == *$'name.exact=\tname.exact'* ]] \
+  || fail "OpenAPI query parameter completion"
+output="$(CF_API_TOKEN='' "$cf" __complete api-parameter DELETE \
+  '/accounts/literal-account-id/r2/buckets/example' header cf-r2)"
+[[ "$output" == *$'cf-r2-jurisdiction:\tcf-r2-jurisdiction'* ]] \
+  || fail "OpenAPI header parameter completion"
+output="$(CF_API_TOKEN='' "$cf" __complete api-parameter GET \
+  '/accounts/literal-account-id/r2/buckets' query direction=a)"
+[[ "$output" == $'direction=asc\tvalue for direction' ]] \
+  || fail "OpenAPI query parameter value completion"
+output="$(CF_API_TOKEN='' "$cf" __complete api-parameter GET \
+  '/accounts/literal-account-id/r2/buckets' header cf-r2-jurisdiction:e)"
+[[ "$output" == $'cf-r2-jurisdiction:eu\tvalue for cf-r2-jurisdiction' ]] \
+  || fail "OpenAPI header parameter value completion"
+output="$(CF_API_TOKEN='' "$cf" __complete api-body POST \
+  '/accounts/literal-account-id/storage/kv/namespaces' '{')"
+[[ "$output" == $'{"title":"My Own Namespace"}\tJSON body template — edit values' ]] \
+  || fail "OpenAPI JSON request body completion"
+[[ ! -s "$MOCK_CURL_LOG" ]] || fail "offline API completion reached curl"
+pass "API endpoint, parameter value, and JSON body completion is method-aware and offline"
+
+rm -rf "$XDG_CACHE_HOME"
+reset_mock error
+CF_API_TOKEN='denied-token' CF_COMPLETION_ACCOUNT_LOOKUP=auto \
+  "$cf" completion zsh >"$test_dir/denied.zsh"
+[[ -s "$test_dir/denied.zsh" ]] || fail "completion output after failed account lookup"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 1 ]] || fail "initial failed account lookup"
+continue_mock error
+output="$(CF_API_TOKEN='denied-token' CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" \
+  __complete api-path GET '/accounts/{account_id}/zerotrust/subn')"
+[[ "$output" == *'/accounts/{account_id}/zerotrust/subnets'* \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "Tab completion after failed account lookup"
+
+rm -rf "$XDG_CACHE_HOME"
+reset_mock accounts
+CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" completion zsh >"$test_dir/discovered.zsh"
+[[ -s "$test_dir/discovered.zsh" ]] || fail "completion output after account lookup"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 4 ]] \
+  || fail "paginated account and Rules Lists completion lookup"
+[[ "$(grep -c '/rules/lists$' "$MOCK_CURL_LOG")" -eq 2 ]] \
+  || fail "Rules Lists completion lookup for every account"
+
+continue_mock accounts
+CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" completion bash >"$test_dir/refreshed.bash"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 4 ]] \
+  || fail "each completion generation refreshes accounts and Rules Lists"
+
+continue_mock transport-error
+CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" completion fish >"$test_dir/offline.fish"
+[[ -s "$test_dir/offline.fish" ]] || fail "completion output while Cloudflare is unavailable"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 1 ]] || fail "offline account refresh attempt"
+
+continue_mock error
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" \
+  __complete api-path GET '/accounts/{account_id}/zerotrust/subn')"
+[[ "$output" == *'/accounts/abcdef0123456789abcdef0123456789/zerotrust/subnets'* \
+  && "$output" == *'/accounts/11111111111111111111111111111111/zerotrust/subnets'* \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "offline completion uses the previous account cache"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete api-path GET '/accounts')"
+expected_account_choices=$'/accounts\tList Accounts\tcontinue\n'
+expected_account_choices+=$'/accounts/abcdef0123456789abcdef0123456789\tPrimary Account\tcontinue\n'
+expected_account_choices+=$'/accounts/11111111111111111111111111111111\tSecond Account\tcontinue'
+[[ "$output" == "$expected_account_choices" \
+  && "$output" != *'/abuse-reports'* \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "account boundary lists only named accounts"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete api-path GET '/accounts/abc')"
+[[ "$output" == $'/accounts/abcdef0123456789abcdef0123456789\tPrimary Account\tcontinue' \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "partial account ID stays at the account boundary"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete api-path GET \
+  '/accounts/abcdef0123456789abcdef0123456789')"
+[[ "$output" == /accounts/abcdef0123456789abcdef0123456789$'\tPrimary Account'* \
+  && "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/abuse-reports\tList abuse reports'* \
+  && "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/access\tMore endpoints\tcontinue'* \
+  && "$output" != *'/abuse-reports/{report_id}'* \
+  && "$output" != *'/accounts/11111111111111111111111111111111/'* \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "selected account expands its API endpoints"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete api-path GET \
+  '/accounts/abcdef0123456789abcdef0123456789/rules/lists')"
+[[ "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/rules/lists\tGet lists\tcontinue'* \
+  && "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\toffice_networks (ip)\tcontinue'* \
+  && "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/rules/lists/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\tredirect_rules (redirect)\tcontinue'* \
+  && "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/rules/lists/bulk_operations\tMore endpoints\tcontinue'* \
+  && "$output" != *'{list_id}'* \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "Rules List boundary expands cached IDs with names"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete api-path GET \
+  '/accounts/abcdef0123456789abcdef0123456789/rules/lists/a')"
+[[ "$output" == $'/accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\toffice_networks (ip)\tcontinue' \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "partial Rules List ID completion"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete api-path GET \
+  '/accounts/abcdef0123456789abcdef0123456789/rules/lists/{list_id}')"
+[[ "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\toffice_networks (ip)\tcontinue'* \
+  && "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/rules/lists/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\tredirect_rules (redirect)\tcontinue'* \
+  && "$output" != *'{list_id}'* \
+  && "$output" != *'/items'* \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "literal Rules List placeholder is replaceable from the cache"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete api-path GET \
+  '/accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')"
+[[ "$output" == /accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$'\toffice_networks (ip)'* \
+  && "$output" == *$'/accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/items\tGet list items\tcontinue'* \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "selected Rules List expands subsequent endpoint segments"
+
+output="$(CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete account Pri)"
+[[ "$output" == $'Primary Account\tabcdef0123456789abcdef0123456789' \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "account-name command completion"
+output="$(CF_ACCOUNT_ID=abcdef0123456789abcdef0123456789 \
+  CF_COMPLETION_ACCOUNT_LOOKUP=auto "$cf" __complete rules-list '' office)"
+[[ "$output" == $'office_networks\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (ip)' \
+  && ! -s "$MOCK_CURL_LOG" ]] || fail "Rules List name command completion"
+
+reset_mock accounts
+output="$("$cf" completion refresh-accounts)"
+[[ "$output" == *'Cached 2 accessible Cloudflare account(s):'* \
+  && "$output" == *'Primary Account (abcdef0123456789abcdef0123456789)'* \
+  && "$output" == *'Second Account (11111111111111111111111111111111)'* ]] \
+  || fail "explicit completion account refresh"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 2 ]] || fail "explicit account refresh pagination"
+continue_mock accounts
+output="$("$cf" completion refresh-lists)"
+[[ "$output" == *'Cached 3 Cloudflare Rules List(s) for Primary Account (abcdef0123456789abcdef0123456789).'* \
+  && "$output" == *'Cached 1 Cloudflare Rules List(s) for Second Account (11111111111111111111111111111111).'* ]] \
+  || fail "explicit Rules Lists completion refresh"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 2 ]] || fail "explicit Rules Lists refresh requests"
+continue_mock json
+pass "completion generation refreshes accounts and Rules Lists while Tab uses the offline cache"
+
+live_item_base='/accounts/abcdef0123456789abcdef0123456789/rules/lists/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/items'
+reset_mock live-completion
+output="$(CF_COMPLETION_LIVE_LOOKUP=auto "$cf" __complete api-path GET "$live_item_base")"
+[[ "$output" == *"$live_item_base"$'\tGet list items\tcontinue'* \
+  && "$output" == *"$live_item_base/dddddddddddddddddddddddddddddddd"$'\t192.0.2.10 - Office network'* \
+  && "$output" == *"$live_item_base/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"$'\t*.example.com - Public sites'* \
+  && "$output" != *'{item_id}'* ]] || fail "live collection resource completion"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 1 \
+  && "$(grep -cF "$live_item_base?per_page=100" "$MOCK_CURL_LOG")" -eq 1 ]] \
+  || fail "live completion read-only collection request"
+
+reset_mock live-completion
+output="$(CF_COMPLETION_LIVE_LOOKUP=auto "$cf" __complete api-path GET "$live_item_base/{item_id}")"
+[[ "$output" == *"$live_item_base/dddddddddddddddddddddddddddddddd"* \
+  && "$output" == *"$live_item_base/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"* \
+  && "$output" != *'{item_id}'* \
+  && "$output" != *$'\tGet list items\t'* ]] || fail "literal placeholder live replacement"
+
+reset_mock live-completion
+output="$(CF_COMPLETION_LIVE_LOOKUP=auto "$cf" __complete api-path GET "$live_item_base/d")"
+[[ "$output" == "$live_item_base/dddddddddddddddddddddddddddddddd"$'\t192.0.2.10 - Office network\t' ]] \
+  || fail "partial live resource ID completion"
+
+reset_mock live-completion
+output="$(CF_COMPLETION_LIVE_LOOKUP=auto "$cf" __complete api-path GET '/zones/{zone_id}')"
+[[ "$output" == *$'/zones/22222222222222222222222222222222\texample.com\tcontinue'* \
+  && "$output" == *$'/zones/33333333333333333333333333333333\texample.net\tcontinue'* \
+  && "$output" != *'{zone_id}'* ]] || fail "generic live placeholder completion"
+
+reset_mock live-completion
+output="$(CF_COMPLETION_LIVE_LOOKUP=auto "$cf" __complete api-path GET \
+  '/zones/22222222222222222222222222222222')"
+[[ "$output" == /zones/22222222222222222222222222222222$'\texample.com\tcontinue'* \
+  && "$output" == *$'/zones/22222222222222222222222222222222/access\tMore endpoints\tcontinue'* ]] \
+  || fail "exact live resource continues to child endpoints"
+
+reset_mock transport-error
+output="$(CF_COMPLETION_LIVE_LOOKUP=auto "$cf" __complete api-path GET "$live_item_base/{item_id}")"
+[[ "$output" == "$live_item_base/{item_id}"$'\tGet a list item\t' \
+  && "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 1 ]] \
+  || fail "live completion transport fallback"
+continue_mock json
+pass "Tab completion resolves documented resource placeholders with safe offline fallback"
+
+for completion_shell in bash zsh fish; do
+  CF_API_TOKEN='' "$cf" completion "$completion_shell" >"$test_dir/cf.$completion_shell"
+  [[ -s "$test_dir/cf.$completion_shell" ]] || fail "$completion_shell completion output"
+done
+[[ ! -s "$MOCK_CURL_LOG" ]] || fail "completion generation reached curl"
+grep -Fq "_describe -t path-prefixes 'API path' api_dynamic_continue -S ''" "$test_dir/cf.zsh" \
+  || fail "Zsh expandable API paths suppress the completion space"
+grep -Fq 'compopt -o nospace' "$test_dir/cf.bash" \
+  || fail "Bash account boundary suppresses the completion space"
+if grep -Fq 'cf-go' "$test_dir/cf.bash" "$test_dir/cf.zsh" "$test_dir/cf.fish"; then
+  fail "completion definitions must not mention the retired cf-go command"
+fi
+grep -Fq 'complete -F _cf_go cf' "$test_dir/cf.bash" \
+  || fail "Bash completion registers the complete cf command"
+grep -Fq '#compdef cf' "$test_dir/cf.zsh" \
+  || fail "Zsh completion header registers cf"
+grep -Fq 'compdef _cf_go cf' "$test_dir/cf.zsh" \
+  || fail "Zsh completion registers the complete cf command"
+grep -Fq 'complete -c cf -f' "$test_dir/cf.fish" \
+  || fail "Fish completion disables file fallback for cf"
+grep -Fq "complete -c cf -n 'not __fish_seen_subcommand_from" "$test_dir/cf.fish" \
+  || fail "Fish completion natively registers cf"
+bash -n "$test_dir/cf.bash"
+zsh -n "$test_dir/cf.zsh"
+zsh -fc 'source "$1"; [[ "${_comps[cf]-}" == _cf_go ]]' \
+  -- "$test_dir/cf.zsh" \
+  || fail "Zsh completion activates the complete cf command"
+if command -v fish >/dev/null 2>&1; then
+  fish -n "$test_dir/cf.fish"
+  output="$(fish \
+    -C "source \"$test_dir/cf.fish\"" \
+    -c 'complete -C "cf api GET /zones/{zone_id}/dns_records --query=na"')"
+  [[ "$output" == *$'--query=name=\tname'* ]] || fail "Fish attached API query completion"
+fi
+pass "Bash, Zsh, and Fish completion generation"
+
+# shellcheck disable=SC1090 # Generated definition path is known at test runtime.
+source "$test_dir/cf.bash"
+[[ "$(complete -p cf)" == *'_cf_go cf' ]] || fail "Bash completion activates the complete cf command"
+completion_compopt_modes=""
+compopt() {
+  completion_compopt_modes="$completion_compopt_modes $*"
+  return 0
+}
+COMP_WORDS=(cf "")
+COMP_CWORD=1
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' auth '* \
+  && " ${COMPREPLY[*]} " == *' api '* \
+  && " ${COMPREPLY[*]} " == *' cache '* \
+  && " ${COMPREPLY[*]} " == *' settings '* \
+  && " ${COMPREPLY[*]} " == *' use '* \
+  && " ${COMPREPLY[*]} " == *' list '* \
+  && " ${COMPREPLY[*]} " == *' r2 '* \
+  && " ${COMPREPLY[*]} " == *' profile '* \
+  && " ${COMPREPLY[*]} " == *' open '* ]] || fail "top-level completion"
+COMP_WORDS=(cf profile set first_)
+COMP_CWORD=3
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' first_name= '* \
+  && " ${COMPREPLY[*]} " != *' last_name= '* ]] || fail "profile field completion"
+COMP_WORDS=(cf open example.com "")
+COMP_CWORD=3
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' dns '* ]] || fail "dashboard destination completion"
+COMP_WORDS=(cf r2 "")
+COMP_CWORD=2
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' buckets '* \
+  && " ${COMPREPLY[*]} " == *' put '* \
+  && " ${COMPREPLY[*]} " == *' presign '* ]] || fail "R2 action completion"
+COMP_WORDS=(cf use "")
+COMP_CWORD=2
+_cf
+[[ " ${COMPREPLY[*]} " == *' Primary\ Account '* \
+  && " ${COMPREPLY[*]} " == *' --clear '* ]] || fail "default account selection completion"
+CF_ACCOUNT_ID="$account_id"
+COMP_WORDS=(cf list "")
+COMP_CWORD=2
+_cf
+[[ " ${COMPREPLY[*]} " == *' create '* \
+  && " ${COMPREPLY[*]} " == *' items '* \
+  && " ${COMPREPLY[*]} " == *' status '* ]] || fail "Rules Lists action completion"
+COMP_WORDS=(cf list get "")
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *' office_networks '* \
+  && " ${COMPREPLY[*]} " == *' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa '* ]] \
+  || fail "Rules List reference completion"
+COMP_WORDS=(cf list create new_list "")
+COMP_CWORD=4
+_cf
+[[ " ${COMPREPLY[*]} " == *' ip '* \
+  && " ${COMPREPLY[*]} " == *' hostname '* \
+  && " ${COMPREPLY[*]} " == *' redirect '* ]] || fail "Rules List kind completion"
+COMP_WORDS=(cf list items "")
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *' add '* \
+  && " ${COMPREPLY[*]} " == *' replace '* \
+  && " ${COMPREPLY[*]} " == *' clear '* ]] || fail "Rules List item action completion"
+COMP_WORDS=(cf list items add office_networks 192.0.2.1 --)
+COMP_CWORD=6
+_cf
+[[ " ${COMPREPLY[*]} " == *' --comment '* \
+  && " ${COMPREPLY[*]} " == *' --file '* \
+  && " ${COMPREPLY[*]} " == *' --status-code '* ]] || fail "Rules List item option completion"
+CF_ACCOUNT_ID=""
+COMP_WORDS=(cf auth "")
+COMP_CWORD=2
+_cf
+[[ " ${COMPREPLY[*]} " == *' verify '* ]] || fail "authentication completion"
+COMP_WORDS=(cf settings "")
+COMP_CWORD=2
+_cf
+[[ " ${COMPREPLY[*]} " == *' list '* \
+  && " ${COMPREPLY[*]} " == *' find '* \
+  && " ${COMPREPLY[*]} " == *' audit '* \
+  && " ${COMPREPLY[*]} " == *' baseline '* ]] || fail "settings action completion"
+COMP_WORDS=(cf settings get min)
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *' min_tls_version '* ]] || fail "settings path completion"
+COMP_WORDS=(cf settings get security_header.strict_transport_security.)
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *' security_header.strict_transport_security.* '* ]] \
+  || fail "settings descendant selector completion"
+COMP_WORDS=(cf settings find security_header.strict_transport_security.)
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " != *' security_header.strict_transport_security.* '* ]] \
+  || fail "settings find must not suggest descendant selectors"
+COMP_WORDS=(cf settings find min_tls_version not)
+COMP_CWORD=4
+_cf
+[[ " ${COMPREPLY[*]} " == *' not_in '* \
+  && " ${COMPREPLY[*]} " == *' not_contains_any '* ]] || fail "settings operator completion"
+COMP_WORDS=(cf settings baseline "")
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *' create '* \
+  && " ${COMPREPLY[*]} " == *' apply '* \
+  && " ${COMPREPLY[*]} " == *' validate '* \
+  && " ${COMPREPLY[*]} " == *' show '* ]] || fail "settings baseline action completion"
+COMP_WORDS=(cf settings baseline create baseline.json --)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' --from-zone '* \
+  && " ${COMPREPLY[*]} " == *' --from-consensus '* \
+  && " ${COMPREPLY[*]} " == *' --scope '* \
+  && " ${COMPREPLY[*]} " == *' --force '* ]] || fail "settings baseline creation option completion"
+COMP_WORDS=(cf settings baseline apply baseline.json --)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' --dry-run '* \
+  && " ${COMPREPLY[*]} " == *' --all-zones '* \
+  && " ${COMPREPLY[*]} " == *' --force '* ]] || fail "settings baseline apply option completion"
+CF_ACCOUNT_ID="$account_id"
+COMP_WORDS=(cf settings baseline apply baseline.json '$ev')
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' \$events '* \
+  && " ${COMPREPLY[*]} " != *' \$office_networks '* ]] \
+  || fail "settings baseline hostname-list target completion"
+CF_ACCOUNT_ID=""
+COMP_WORDS=(cf dns "")
+COMP_CWORD=2
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' del '* \
+  && " ${COMPREPLY[*]} " == *' import '* \
+  && " ${COMPREPLY[*]} " != *' delete '* \
+  && " ${COMPREPLY[*]} " != *' rm '* ]] || fail "canonical DNS deletion command completion"
+COMP_WORDS=(cf dns import --rep)
+COMP_CWORD=3
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --replace-rrset '* ]] || fail "DNS import option completion"
+COMP_WORDS=(cf dns add www.example.com "")
+COMP_CWORD=4
+_cf
+[[ " ${COMPREPLY[*]} " == *' A '* && " ${COMPREPLY[*]} " == *' HTTPS '* ]] || fail "DNS type completion"
+COMP_WORDS=(cf dns add selector._domainkey.example.com 300 IN "")
+COMP_CWORD=6
+_cf
+[[ " ${COMPREPLY[*]} " == *' CNAME '* && " ${COMPREPLY[*]} " == *' TXT '* ]] \
+  || fail "BIND-style DNS type completion after TTL and IN"
+COMP_WORDS=(cf dns set selector._domainkey.example.com IN "")
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' CNAME '* && " ${COMPREPLY[*]} " == *' TXT '* ]] \
+  || fail "BIND-style DNS type completion after IN"
+COMP_WORDS=(cf dns get www.example.com --)
+COMP_CWORD=4
+_cf
+[[ " ${COMPREPLY[*]} " == *' --resolve '* \
+  && " ${COMPREPLY[*]} " == *' --no-resolve '* \
+  && " ${COMPREPLY[*]} " == *' --verbose '* ]] \
+  || fail "DNS CNAME resolution completion"
+[[ " ${COMPREPLY[*]} " != *' --proxied '* && " ${COMPREPLY[*]} " != *' --ttl '* ]] \
+  || fail "DNS get offered mutation flags"
+for dns_delete_alias in del delete rm; do
+  COMP_WORDS=(cf dns "$dns_delete_alias" www.example.com A --)
+  COMP_CWORD=5
+  _cf
+  [[ " ${COMPREPLY[*]} " == *' --force '* \
+    && " ${COMPREPLY[*]} " == *' --zone '* ]] \
+    || fail "DNS deletion flag completion after $dns_delete_alias"
+  [[ " ${COMPREPLY[*]} " != *' --proxied '* && " ${COMPREPLY[*]} " != *' --resolve '* ]] \
+    || fail "DNS deletion offered unrelated flags after $dns_delete_alias"
+done
+COMP_WORDS=(cf cache rules add "")
+COMP_CWORD=4
+_cf
+[[ " ${COMPREPLY[*]} " == *' --expression '* && " ${COMPREPLY[*]} " == *' --zone '* ]] || fail "cache flag completion"
+[[ " ${COMPREPLY[*]} " != *' --yes '* ]] || fail "cache add offered a deletion confirmation flag"
+COMP_WORDS=(cf cache rules delete rule-id --)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' --yes '* ]] || fail "cache deletion confirmation completion"
+COMP_WORDS=(cf kv set namespace key value --)
+COMP_CWORD=6
+_cf
+[[ " ${COMPREPLY[*]} " == *' --dry-run '* \
+  && " ${COMPREPLY[*]} " != *' --yes '* ]] || fail "KV set completion safety flags"
+COMP_WORDS=(cf kv delete namespace key --)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' --yes '* ]] || fail "KV deletion confirmation completion"
+COMP_WORDS=(cf cache wordpress "")
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *' plan '* && " ${COMPREPLY[*]} " == *' apply '* && " ${COMPREPLY[*]} " == *' remove '* ]] || fail "WordPress action completion"
+COMP_WORDS=(cf cache wordpress apply --b)
+COMP_CWORD=4
+_cf
+[[ " ${COMPREPLY[*]} " == *' --bypass-cookie '* && " ${COMPREPLY[*]} " == *' --bypass-path '* ]] || fail "WordPress flag completion"
+[[ " ${COMPREPLY[*]} " != *' --ignore-query-param '* && " ${COMPREPLY[*]} " != *' --ignore-query-string '* ]] || fail "retired WordPress query flag completion"
+COMP_WORDS=(cf api GET "")
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *' /accounts/{account_id}/ '* && " ${COMPREPLY[*]} " == *' /zones/{zone_id}/ '* ]] || fail "API path completion"
+COMP_WORDS=(cf api GET "/zones/{zone_id}/dns_rec")
+COMP_CWORD=3
+_cf
+printf -v quoted_api_path '%q' '/zones/{zone_id}/dns_records'
+[[ " ${COMPREPLY[*]} " == *" $quoted_api_path "* ]] || fail "full API endpoint completion"
+CF_ACCOUNT_ID="$account_id"
+COMP_WORDS=(cf api GET "/accounts/{account_id}/zerotrust/subn")
+COMP_CWORD=3
+_cf
+[[ " ${COMPREPLY[*]} " == *" /accounts/$account_id/zerotrust/subnets "* ]] || fail "configured account API endpoint completion"
+CF_ACCOUNT_ID=""
+COMP_WORDS=(cf api GET "/zones/{zone_id}/dns_records" --query na)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' name= '* && " ${COMPREPLY[*]} " == *' name.exact= '* ]] || fail "API query parameter completion"
+printf -v quoted_parameter_name '%q' 'meta.<field>[<operator>]='
+COMP_WORDS=(cf api GET "/accounts/literal-account-id/images/v2" --query met)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *" $quoted_parameter_name "* ]] \
+  || fail "API parameter names are shell-quoted"
+COMP_WORDS=(cf api GET "/accounts/literal-account-id/r2/buckets" --query direction=a)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *' direction=asc '* ]] || fail "API query parameter value completion"
+COMP_WORDS=(cf api GET "/accounts/literal-account-id/r2/buckets" --query direction = a)
+COMP_CWORD=7
+_cf
+[[ " ${COMPREPLY[*]} " == *' asc '* && " ${COMPREPLY[*]} " != *' direction=asc '* ]] \
+  || fail "API query value completion across Bash equals wordbreak"
+COMP_WORDS=(cf api GET "/accounts/literal-account-id/r2/buckets/example" --header cf-r2-jurisdiction : e)
+COMP_CWORD=7
+_cf
+[[ " ${COMPREPLY[*]} " == *' eu '* && " ${COMPREPLY[*]} " != *' cf-r2-jurisdiction:eu '* ]] \
+  || fail "API header value completion across Bash colon wordbreak"
+completion_compopt_modes=""
+COMP_WORDS=(cf api POST "/accounts/literal-account-id/storage/kv/namespaces" --data "{")
+COMP_CWORD=5
+_cf
+printf -v quoted_json_body '%q' '{"title":"My Own Namespace"}'
+[[ " ${COMPREPLY[*]} " == *" $quoted_json_body "* \
+  && "$completion_compopt_modes" == *'+o filenames'* \
+  && "$completion_compopt_modes" == *'-o noquote'* ]] \
+  || fail "API JSON body template completion and shell quoting mode"
+completion_compopt_modes=""
+COMP_WORDS=(cf api POST "/accounts/literal-account-id/storage/kv/namespaces" --data = "{")
+COMP_CWORD=6
+_cf
+[[ " ${COMPREPLY[*]} " == *" $quoted_json_body "* \
+  && "$completion_compopt_modes" == *'+o filenames'* \
+  && "$completion_compopt_modes" == *'-o noquote'* ]] \
+  || fail "attached API JSON body completion across Bash equals wordbreak"
+body_completion_file="body completion.json"
+printf '{}\n' >"$test_dir/$body_completion_file"
+printf -v quoted_at_body_file '%q' "@$body_completion_file"
+pushd "$test_dir" >/dev/null
+completion_compopt_modes=""
+COMP_WORDS=(cf api POST /zones --data @ body)
+COMP_CWORD=6
+_cf
+[[ " ${COMPREPLY[*]} " == *" $quoted_at_body_file "* \
+  && "$completion_compopt_modes" == *'+o filenames'* \
+  && "$completion_compopt_modes" == *'-o noquote'* ]] \
+  || fail "API @file completion across Bash at-sign wordbreak"
+COMP_WORDS=(cf api POST /zones --data @)
+COMP_CWORD=5
+_cf
+[[ " ${COMPREPLY[*]} " == *" $quoted_at_body_file "* ]] \
+  || fail "API @file completion immediately after Bash at-sign wordbreak"
+COMP_WORDS=(cf api POST /zones --data = @ body)
+COMP_CWORD=7
+_cf
+[[ " ${COMPREPLY[*]} " == *" $quoted_at_body_file "* ]] \
+  || fail "attached API @file completion across Bash wordbreaks"
+COMP_WORDS=(cf api POST /zones --data '=@' body)
+COMP_CWORD=6
+_cf
+[[ " ${COMPREPLY[*]} " == *" $quoted_at_body_file "* ]] \
+  || fail "attached API @file completion across Bash grouped equals-at wordbreak"
+COMP_WORDS=(cf api POST /zones --form upload = @ body)
+COMP_CWORD=8
+_cf
+[[ " ${COMPREPLY[*]} " == *" $quoted_at_body_file "* ]] \
+  || fail "multipart @file completion across Bash wordbreaks"
+popd >/dev/null
+COMP_WORDS=(cf api "/zones/{zone_id}/hold" --data '{}' --query in)
+COMP_CWORD=6
+_cf
+[[ " ${COMPREPLY[*]} " == *' include_subdomains= '* ]] || fail "API inferred POST parameter completion"
+
+completion_probe="$test_dir/completion-injection-probe"
+completion_injection_marker="$test_dir/completion-injection-ran"
+cat >"$completion_probe" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == __complete && "${2:-}" == api-parameter ]]; then
+  printf 'mode=$(touch %s)\tprobe value\n' "$COMPLETION_INJECTION_MARKER"
+elif [[ "${1:-}" == __complete && "${2:-}" == api-body ]]; then
+  printf '{"value":"$(touch %s)"}\tprobe body\n' "$COMPLETION_INJECTION_MARKER"
+elif [[ "${1:-}" == __complete && "${2:-}" == account ]]; then
+  printf '$(touch %s) Account\tprobe account\n' "$COMPLETION_INJECTION_MARKER"
+elif [[ "${1:-}" == __complete && "${2:-}" == hostname-list ]]; then
+  printf 'danger $(touch %s)\tprobe list\n' "$COMPLETION_INJECTION_MARKER"
+fi
+EOF
+chmod 0700 "$completion_probe"
+COMPLETION_INJECTION_MARKER="$completion_injection_marker"
+export COMPLETION_INJECTION_MARKER
+printf -v quoted_resource '%q' "\$(touch $completion_injection_marker) Account"
+COMP_WORDS=("$completion_probe" use "")
+COMP_CWORD=2
+_cf
+[[ "${COMPREPLY[0]:-}" == "$quoted_resource" \
+  && ! -e "$completion_injection_marker" ]] || fail "resource names are shell-quoted"
+printf -v quoted_target '%q' "\$danger \$(touch $completion_injection_marker)"
+COMP_WORDS=("$completion_probe" settings baseline apply baseline.json)
+_cf_complete_settings_targets '$'
+[[ "${COMPREPLY[0]:-}" == "$quoted_target" \
+  && ! -e "$completion_injection_marker" ]] || fail "settings targets are shell-quoted"
+COMP_WORDS=("$completion_probe" api GET /widgets --query mode=)
+COMP_CWORD=5
+_cf
+printf -v quoted_parameter '%q' "mode=\$(touch $completion_injection_marker)"
+[[ "${COMPREPLY[0]:-}" == "$quoted_parameter" \
+  && ! -e "$completion_injection_marker" ]] || fail "parameter completion data is never shell-evaluated"
+COMP_WORDS=("$completion_probe" api POST /widgets --data "{")
+COMP_CWORD=5
+_cf
+dangerous_json_body="{\"value\":\"\$(touch $completion_injection_marker)\"}"
+printf -v quoted_json_injection '%q' "$dangerous_json_body"
+[[ "${COMPREPLY[0]:-}" == "$quoted_json_injection" \
+  && "$completion_compopt_modes" == *'-o noquote'* \
+  && ! -e "$completion_injection_marker" ]] || fail "JSON body completion data is shell-quoted"
+parsed_json_body="$(bash -c "set -- ${COMPREPLY[0]}; printf '%s' \"\$1\"")"
+[[ "$parsed_json_body" == "$dangerous_json_body" \
+  && ! -e "$completion_injection_marker" ]] || fail "completed JSON remains inert when parsed by Bash"
+dangerous_completion_file='danger $(touch completion-file-injection-ran).json'
+completion_file_injection_marker="$test_dir/completion-file-injection-ran"
+printf '{}\n' >"$test_dir/$dangerous_completion_file"
+pushd "$test_dir" >/dev/null
+completion_compopt_modes=""
+_cf_complete_files 'danger'
+printf -v quoted_completion_file '%q' "$dangerous_completion_file"
+[[ "${COMPREPLY[0]:-}" == "$quoted_completion_file" \
+  && "$completion_compopt_modes" == *'+o filenames'* \
+  && "$completion_compopt_modes" == *'-o noquote'* ]] || fail "file completion candidates are shell-quoted"
+parsed_completion_file="$(bash -c "set -- ${COMPREPLY[0]}; printf '%s' \"\$1\"")"
+[[ "$parsed_completion_file" == "$dangerous_completion_file" \
+  && ! -e "$completion_file_injection_marker" ]] || fail "completed filenames remain inert when parsed by Bash"
+popd >/dev/null
+unset COMPLETION_INJECTION_MARKER
+if grep -Eq '(^|[[:space:]])eval([[:space:]]|$)' \
+  "$test_dir/cf.bash" "$test_dir/cf.zsh" "$test_dir/cf.fish"; then
+  fail "generated completion definitions must not eval dynamic catalog values"
+fi
+pass "Bash completion is context-aware"

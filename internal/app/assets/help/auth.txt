@@ -1,0 +1,9 @@
+Usage:
+  cf auth verify [--json]
+
+Verify the configured Cloudflare credentials. API tokens are checked with
+GET /user/tokens/verify; Global API Keys are checked with GET /user.
+
+Options:
+  --json  Print Cloudflare's complete JSON response.
+  --help  Show this help.

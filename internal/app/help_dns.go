@@ -1,0 +1,325 @@
+package app
+
+func dnsCommandHelp() map[string]commandHelp {
+	zone := helpOption{Forms: []string{"--zone"}, Value: "name|id", Description: "Select the zone explicitly; otherwise use CF_ZONE_ID or infer it from the owner name."}
+	proxy := helpOption{Forms: []string{"--proxied"}, Value: "true|false", Description: "Set proxy status for A, AAAA, or CNAME. Defaults to true except for the DNS-only defaults below."}
+	ttl := helpOption{Forms: []string{"--ttl"}, Value: "seconds|auto", Description: "Set the TTL (default: auto, API value 1); overrides an inline BIND TTL. Cloudflare validates numeric TTLs for the zone."}
+	comment := helpOption{Forms: []string{"--comment"}, Value: "text", Description: "Set a human comment before automatic attribution; quote spaces. Line breaks are not allowed."}
+	tag := helpOption{Forms: []string{"--tag"}, Value: "tag", Description: "Add one record metadata tag; repeat to add more tags."}
+	tags := helpOption{Forms: []string{"--tags"}, Value: "a,b,c", Description: "Add comma-separated record metadata tags; may be combined with --tag."}
+	requestedBy := helpOption{Forms: []string{"--requested-by"}, Value: "Full Name <email>", Description: "Add requester attribution before the current user's attribution; quote the whole value. May be supplied once."}
+	rrset := helpOption{Forms: []string{"--rrset"}, Description: "Add a distinct member to an existing RRset without prompting. Fail on duplicates, conflicts, or an unsafe owner-wide proxy change."}
+	force := helpOption{Forms: []string{"--force"}, Description: "Add without RRset confirmation; warn and skip duplicates or an unachievable DNS-only addition. Does not bypass CNAME conflicts."}
+	confirmDelete := helpOption{Forms: []string{"--yes", "--force", "-f"}, Description: "Skip the deletion confirmation prompt."}
+	resolve := helpOption{Forms: []string{"--resolve"}, Description: "Follow CNAME targets (default)."}
+	noResolve := helpOption{Forms: []string{"--no-resolve"}, Description: "Print only the requested records without following CNAME targets."}
+	verbose := helpOption{Forms: []string{"--verbose"}, Description: "Include source information while resolving CNAME targets."}
+	bundle := helpOption{Forms: []string{"--bundle"}, Value: "name", Description: "Select aws, digicert, google, letsencrypt, or sectigo; repeat to combine bundles. Also accepts --bundle=name."}
+
+	return map[string]commandHelp{
+		"dns": {
+			Summary: "Read, create, replace, delete, import, and back up Cloudflare DNS records.",
+			Usage:   []string{"cf dns <command> [arguments] [options]"},
+			Details: "Owner names are fully qualified hostnames. Most commands accept --zone\n" +
+				"to select a zone by name or ID, falling back to CF_ZONE_ID and zone inference.\n" +
+				"Read operations require DNS Read or DNS Write; changes require DNS Write.\n" +
+				"The command help below includes all DNS subcommands and their options.",
+		},
+		"dns add": {
+			Summary: "Create one DNS record, preserving existing records at the same owner.",
+			Usage: []string{
+				"cf dns add <fqdn> <type> <content> [options]",
+				"cf dns add <fqdn> DUMMY [options]",
+				"cf dns add <fqdn> [<ttl>] IN <type> <content> [options]",
+				"cf dns add <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [options]",
+			},
+			Options: []helpOption{proxy, ttl, comment, tag, tags, zone, requestedBy, rrset, force},
+			Details: dnsWriteArgumentsHelp + "\n\n" +
+				"DUMMY is an add-only, case-insensitive shorthand for A 192.0.2.1 and\n" +
+				"takes no content argument. Normal options and duplicate checks still apply.\n\n" +
+				"Existing records:\n" +
+				"  An RRset is the set of records with the same owner name and record type.\n" +
+				"  Exact duplicates fail by default; --force warns and skips the write.\n" +
+				"  Duplicate identity ignores TTL, proxy status, comments, and tags.\n" +
+				"  Distinct TXT and CAA values are added directly. Other existing RRsets require\n" +
+				"  confirmation, --rrset, or --force. Those two flags are mutually exclusive.\n" +
+				"  A conflicting CNAME or a second distinct CNAME is rejected in every mode.\n" +
+				"  Both A and AAAA records are checked before changing effective proxy status:\n" +
+				"  if any address record is proxied, the whole owner is effectively proxied.\n" +
+				"  --rrset rejects such a change; --force warns before enabling proxying,\n" +
+				"  or skips a DNS-only addition when a proxied sibling makes it impossible.\n\n" +
+				dnsProxyDefaultsHelp + "\n\n" + dnsAttributionHelp + "\n\n" + dnsRecordsDocsHelp,
+			Examples: []string{
+				"cf dns add www.example.com A 192.0.2.10 --proxied false --ttl 300",
+				"cf dns add example.com DUMMY",
+				"cf dns add selector._domainkey.example.com. 300 IN CNAME selector.provider.example.",
+				"cf dns add example.com TXT 'site-verification=token' --comment 'Domain verification'",
+				"cf dns add api.example.com A 192.0.2.20 --rrset --requested-by 'Jane Doe <jane@example.com>'",
+			},
+		},
+		"dns set": {
+			Summary: "Create a missing record or replace an existing RRset with one record.",
+			Usage: []string{
+				"cf dns set <fqdn> <type> <content> [options]",
+				"cf dns set <fqdn> [<ttl>] IN <type> <content> [options]",
+				"cf dns set <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [options]",
+			},
+			Options: []helpOption{proxy, ttl, comment, tag, tags, zone},
+			Details: dnsWriteArgumentsHelp + "\n\n" +
+				"If records of this name and type exist, update the first and delete the\n" +
+				"remaining records of that name and type. This replacement does not prompt.\n" +
+				"Without a match, create a new record. Omitted TTL and proxy options use the\n" +
+				"defaults below rather than retaining those fields from the existing record.\n\n" +
+				dnsProxyDefaultsHelp + "\n\n" + dnsAttributionHelp + "\n\n" +
+				"Updates preserve existing attribution and add Edited by (E:<email> on\n" +
+				"Free zones) only when the current user is not already attributed.\n\n" + dnsRecordsDocsHelp,
+			Examples: []string{
+				"cf dns set www.example.com A 192.0.2.10 --proxied false --ttl 300",
+				"cf dns set selector._domainkey.example.com. IN CNAME selector.provider.example.",
+			},
+		},
+		"dns get": {
+			Summary: "Read records for a hostname, optionally filtered by record type.",
+			Usage:   []string{"cf dns get <fqdn|url> [<type>] [options]"},
+			Options: []helpOption{zone, resolve, noResolve, verbose},
+			Details: "Arguments:\n" +
+				"  fqdn|url  Owner hostname, or a URL whose hostname will be used.\n" +
+				"  type      Optional DNS record type, such as A, AAAA, CNAME, TXT, or CAA.\n\n" +
+				"Print all matching records with their content and metadata. CNAME chains\n" +
+				"are followed by default, using accessible Cloudflare zones and external\n" +
+				"DNS helpers when available. Resolution stops at loops or 16 levels.\n" +
+				"A missing match is an error. The --verbose flag explains resolution sources.\n\n" +
+				dnsRecordsDocsHelp,
+			Examples: []string{
+				"cf dns get www.example.com",
+				"cf dns get https://www.example.com/path A",
+				"cf dns get www.example.com CNAME --no-resolve",
+				"cf dns get www.example.com --resolve --verbose --zone example.com",
+			},
+		},
+		"dns delete": {
+			Summary: "Delete DNS records at an owner, with optional type and descendant filters.",
+			Aliases: []string{"del", "rm", "remove"},
+			Usage: []string{
+				"cf dns delete <fqdn> [<type>] [options]",
+				"cf dns delete <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f]",
+			},
+			Options: []helpOption{
+				zone,
+				{Forms: []string{"--include-subdomains"}, Description: "Include descendant owners in the same zone; the optional type filter applies to all matched owners."},
+				confirmDelete,
+			},
+			Details: "Arguments:\n" +
+				"  fqdn  Exact owner hostname to delete.\n" +
+				"  type  Optional record type; omit it to select every type at that owner.\n\n" +
+				"The complete matching record set is shown for confirmation before deletion.\n" +
+				"--include-subdomains matches the owner and its descendants, never siblings\n" +
+				"or another zone. Using the zone apex with this flag selects the whole zone.\n" +
+				"A missing match is an error. --yes, --force, and -f are equivalent.\n\n" +
+				"The BIND-style CAA form deletes only the exact flags/tag/value tuple. It\n" +
+				"accepts an optional IN, or a TTL followed by IN. An inline TTL is ignored\n" +
+				"for matching; --include-subdomains is not supported for tuple deletion.\n\n" +
+				dnsRecordsDocsHelp,
+			Examples: []string{
+				"cf dns delete old.example.com A",
+				"cf dns delete staging.example.com --include-subdomains --yes",
+				"cf dns remove example.com IN CAA 0 issue letsencrypt.org --yes",
+			},
+		},
+		"dns backup": {
+			Summary: "Export a zone or one exact hostname in BIND zone-file format.",
+			Usage:   []string{"cf dns backup <zone-or-host> [--zone <name|id>] [--file [path]]"},
+			Options: []helpOption{
+				zone,
+				{Forms: []string{"--file"}, Value: "path", OptionalValue: true, Description: "Write a file instead of stdout. Without a path, use <zone-or-host>.zone; --file=path is also accepted."},
+			},
+			Details: "Arguments:\n" +
+				"  zone-or-host  Zone name or ID for a complete export; hostname or URL for\n" +
+				"                records at one exact owner.\n\n" +
+				"A zone request writes Cloudflare's native export unchanged. A host request\n" +
+				"filters it to that exact owner, excluding descendants. Output defaults to\n" +
+				"stdout. Put an optional file path after --file and after the subject, or\n" +
+				"use --file=path. File output replaces the destination atomically with\n" +
+				"owner-only permissions. An empty host export is an error.\n\n" +
+				"Cloudflare documentation:\n" +
+				"  https://developers.cloudflare.com/dns/manage-dns-records/how-to/import-and-export/",
+			Examples: []string{
+				"cf dns backup example.com > example.com.zone",
+				"cf dns backup www.example.com --file",
+				"cf dns backup www.example.com --zone example.com --file backups/www.zone",
+			},
+		},
+		"dns import": {
+			Summary: "Plan and apply DNS changes from a relaxed BIND zone file or stdin.",
+			Usage:   []string{"cf dns import [file|-] [options]"},
+			Options: []helpOption{
+				zone,
+				{Forms: []string{"--proxy"}, Description: "Proxy eligible records unless a per-record annotation overrides it."},
+				{Forms: []string{"--no-proxy"}, Description: "Use DNS-only records unless a per-record annotation overrides it."},
+				{Forms: []string{"--proxied"}, Value: "true|false", Description: "Set the command-wide proxy default; mutually exclusive with --proxy and --no-proxy."},
+				comment, requestedBy, tag, tags,
+				{Forms: []string{"--rrset"}, Description: "Add legal distinct RRset members without conflict prompts; abort on duplicates or singleton conflicts."},
+				{Forms: []string{"--force"}, Description: "Warn and skip duplicates or conflicts, applying the remaining safe additions."},
+				{Forms: []string{"--replace-rrset"}, Description: "Replace each touched (owner, type) RRset with the incoming group."},
+				{Forms: []string{"--dry-run"}, Description: "Read and validate input, fetch existing records, and print the complete plan without writing or final confirmation."},
+				{Forms: []string{"--yes"}, Description: "Skip the final apply confirmation; does not choose how to handle RRset conflicts."},
+				{Forms: []string{"--"}, Description: "End options so a following filename beginning with a dash is treated literally."},
+			},
+			Details: "Input:\n" +
+				"  Omit file or use - to read stdin. Input is limited to 256 KiB.\n" +
+				"  Supports optional TTL and IN, $ORIGIN, $TTL, omitted owners, quoted/split\n" +
+				"  TXT strings, parenthesized records, comments, and Cloudflare tag metadata.\n" +
+				"  Without --zone, CF_ZONE_ID, or $ORIGIN, names without a trailing dot are\n" +
+				"  treated as absolute. With an origin, they are relative to that origin.\n" +
+				"  $INCLUDE, $GENERATE, unsupported types such as SOA, escaped DNS-name\n" +
+				"  labels, and non-UTF-8 text are rejected. Explicit TTLs must be 60..86400\n" +
+				"  seconds, or 1 for auto.\n\n" +
+				"Planning and confirmation:\n" +
+				"  The whole file is validated before changes are planned by RRset. New\n" +
+				"  records and distinct ordinary TXT values are added; exact records are\n" +
+				"  unchanged by default. Existing non-TXT RRsets prompt for add, replace,\n" +
+				"  skip, or abort. Policy TXT records remain singleton-safe.\n" +
+				"  --rrset, --force, and --replace-rrset are mutually exclusive.\n" +
+				"  When reading zone data from stdin, decisions use the controlling terminal.\n" +
+				"  With a file, decisions use stdin. Without confirmation input, supply a\n" +
+				"  conflict mode when needed and --yes to apply.\n" +
+				"  The confirmed plan uses one batch per zone, limited to 200 operations\n" +
+				"  per batch; it is not split. Zones are applied sequentially, so a later\n" +
+				"  failure can leave earlier zones applied. DNS propagation is not atomic.\n\n" +
+				"Metadata:\n" +
+				"  BIND comments and tags are preserved. --comment, --requested-by, --tag,\n" +
+				"  and --tags apply to every incoming record. Per-record ; --proxy,\n" +
+				"  ; --no-proxy, and cf-proxied annotations override command-wide defaults.\n" +
+				"  Replacement preserves prior attribution when an exact or sole one-to-one\n" +
+				"  pairing is safe; ambiguous or new posts receive new-record attribution.\n\n" +
+				dnsProxyDefaultsHelp + "\n\n" + dnsAttributionHelp + "\n\n" +
+				"Cloudflare documentation:\n" +
+				"  https://developers.cloudflare.com/dns/manage-dns-records/how-to/import-and-export/\n" +
+				"  https://developers.cloudflare.com/dns/manage-dns-records/how-to/batch-record-changes/",
+			Examples: []string{
+				"cf dns import records.zone --zone example.com --dry-run --rrset",
+				"pbpaste | cf dns import",
+				"cf dns import records.zone --zone example.com --replace-rrset --yes",
+				"cf dns import - --force --yes --requested-by 'Jane Doe <jane@example.com>'",
+			},
+		},
+		"dns caa": {
+			Summary: "Manage Certification Authority Authorization records and issuer bundles.",
+			Usage:   []string{"cf dns caa <add|get|delete> [arguments] [options]"},
+			Details: "CAA records control which certificate authorities may issue certificates\n" +
+				"for a name. This command supports individual flags/tag/value tuples and\n" +
+				"predefined bundles containing issue and issuewild entries.",
+		},
+		"dns caa add": {
+			Summary: "Add a CAA tuple or the members of one or more issuer bundles.",
+			Aliases: []string{"create"},
+			Usage: []string{
+				"cf dns caa add <fqdn> <flags> <tag> <value> [options]",
+				"cf dns caa add <fqdn> --bundle <name> [--bundle <name> ...] [options]",
+			},
+			Options: []helpOption{
+				bundle, ttl, comment, tag, tags, requestedBy, zone, rrset, force,
+				{Forms: []string{"--proxied"}, Value: "false", Description: "CAA records are always DNS-only; true is rejected."},
+			},
+			Details: dnsCAAArgumentsHelp + "\n\n" + dnsCAABundlesHelp + "\n\n" +
+				"Individual additions reject duplicates unless --force is used. Distinct\n" +
+				"CAA tuples are added directly, including to an existing CAA RRset.\n" +
+				"Bundle additions skip exact existing members by default. --rrset makes\n" +
+				"duplicates fail instead. Generated records get a caa-<bundle> metadata tag;\n" +
+				"additional supplied tags are preserved. Writes are performed sequentially,\n" +
+				"so a later failure can leave earlier bundle members added.\n\n" +
+				dnsAttributionHelp + "\n\n" + dnsRecordsDocsHelp,
+			Examples: []string{
+				"cf dns caa add example.com 0 issue letsencrypt.org --ttl 300",
+				"cf dns caa add example.com --bundle digicert --bundle google",
+				"cf dns caa create example.com --bundle=aws --comment 'Certificate authorities'",
+			},
+		},
+		"dns caa get": {
+			Summary: "Read all CAA records at an exact owner name.",
+			Aliases: []string{"list", "ls", "show"},
+			Usage:   []string{"cf dns caa get <fqdn|url> [options]"},
+			Options: []helpOption{zone, resolve, noResolve, verbose},
+			Details: "Print CAA flags, tag, value, and record metadata. URL-shaped input uses\n" +
+				"only its hostname. This is an exact-owner lookup, not a search of parent\n" +
+				"CAA policies. A missing match is an error. The shared CNAME resolution\n" +
+				"flags are accepted but have no effect on CAA-only results.\n\n" + dnsRecordsDocsHelp,
+			Examples: []string{"cf dns caa get example.com", "cf dns caa list www.example.com --zone example.com"},
+		},
+		"dns caa delete": {
+			Summary: "Delete an exact CAA tuple, selected bundle members, or all CAA at an owner.",
+			Aliases: []string{"del", "rm", "remove"},
+			Usage: []string{
+				"cf dns caa delete <fqdn> <flags> <tag> <value> [options]",
+				"cf dns caa delete <fqdn> --bundle <name> [--bundle <name> ...] [options]",
+				"cf dns caa delete <fqdn> --all [options]",
+			},
+			Options: []helpOption{
+				bundle,
+				{Forms: []string{"--all"}, Description: "Delete every CAA record at the exact owner. Cannot be combined with --bundle or tuple arguments."},
+				zone, confirmDelete,
+			},
+			Details: dnsCAAArgumentsHelp + "\n\n" + dnsCAABundlesHelp + "\n\n" +
+				"Only exact flags/tag/value matches are removed; TTL and metadata do not\n" +
+				"affect matching. Bundle deletion preserves unrelated CAA records, is\n" +
+				"idempotent, and warns when only part of a bundle exists. All matches are\n" +
+				"shown for one confirmation unless --yes, --force, or -f is supplied.\n" +
+				"Neither --all nor bundle deletion touches other record types or descendant\n" +
+				"owners. Individual tuple deletion fails when no exact match exists.\n\n" + dnsRecordsDocsHelp,
+			Examples: []string{
+				"cf dns caa delete example.com 0 issue letsencrypt.org",
+				"cf dns caa remove example.com --bundle digicert --bundle google --yes",
+				"cf dns caa remove example.com --all --yes",
+			},
+		},
+	}
+}
+
+const dnsWriteArgumentsHelp = `Arguments:
+  fqdn     Fully qualified owner name; a trailing dot is accepted.
+  type     DNS record type, such as A, AAAA, CNAME, TXT, or CAA.
+  content  Record value: IPv4 for A, IPv6 for AAAA, target hostname for CNAME,
+           or text for TXT. Quote content containing spaces.
+  ttl      Optional integer seconds before IN in BIND-style input.
+
+CAA content may be one quoted flags/tag/value string or three arguments.
+Direct CNAME targets are absolute with or without a trailing dot.`
+
+const dnsProxyDefaultsHelp = `Proxy defaults:
+  A, AAAA, and CNAME normally default to proxied. All other types are DNS-only.
+  Names containing _acme-challenge, _dmarc, or _domainkey labels, and names
+  beginning with mail, smtp, imap, pop, pop3, autodiscover, or autoconfig
+  default to DNS-only. CNAME targets of view.ceros.com also default DNS-only.
+  Explicit proxy flags override these defaults for proxy-eligible types.
+  Proxied records use Cloudflare's automatic TTL.`
+
+const dnsAttributionHelp = `Attribution:
+  New records append the current user's identity to their comments.
+  Set CF_FIRST_NAME, CF_LAST_NAME, and CF_API_EMAIL (or CLOUDFLARE_EMAIL)
+  together for local attribution. Partial local identities are rejected.
+  Otherwise GET /user supplies the identity and needs User Details Read.
+  Paid zones use full names and emails, with up to 500 comment characters.
+  Free zones use compact A:<email>, R:<email>, and E:<email> markers and
+  truncate the assembled comment to 100 characters. No line breaks are allowed.`
+
+const dnsCAAArgumentsHelp = `Arguments:
+  fqdn   Fully qualified owner name.
+  flags  Integer from 0 through 255; normally 0.
+  tag    CAA property such as issue, issuewild, or iodef; not a metadata tag.
+  value  Issuer domain or property value; quote spaces or an empty string.
+
+Tuple arguments and --bundle are alternative forms.`
+
+const dnsCAABundlesHelp = `Bundles (flags 0, with both issue and issuewild for each issuer):
+  aws          amazon.com, amazontrust.com, awstrust.com, amazonaws.com
+  digicert     digicert.com
+  google       pki.goog
+  letsencrypt  letsencrypt.org
+  sectigo      sectigo.com
+  Aliases: amazon and amazon-acm = aws; gts = google;
+           lets-encrypt = letsencrypt.
+Repeat --bundle to combine issuers; duplicate bundles and issuers are deduplicated.`
+
+const dnsRecordsDocsHelp = `Cloudflare documentation:
+  https://developers.cloudflare.com/dns/manage-dns-records/reference/dns-record-types/
+  https://developers.cloudflare.com/dns/proxy-status/`

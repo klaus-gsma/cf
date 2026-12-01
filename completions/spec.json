@@ -1,0 +1,407 @@
+{
+  "commands": [
+    {"name": "user", "description": "Manage account members and permissions"},
+    {"name": "auth", "description": "Verify configured Cloudflare credentials"},
+    {"name": "api", "description": "Call any Cloudflare REST API endpoint"},
+    {"name": "request", "description": "Alias for api"},
+    {"name": "use", "description": "Select the default Cloudflare account"},
+    {"name": "list", "description": "Manage Cloudflare Rules Lists"},
+    {"name": "lists", "description": "Alias for list"},
+    {"name": "settings", "description": "Inventory and audit zone settings"},
+    {"name": "setting", "description": "Alias for settings"},
+    {"name": "dns", "description": "Manage DNS records"},
+    {"name": "cache", "description": "Manage cache rules and WordPress caching"},
+    {"name": "kv", "description": "Manage Workers KV"},
+    {"name": "completion", "description": "Generate shell completion"},
+    {"name": "help", "description": "Show help"}
+  ],
+  "http_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+  "api_roots": [
+    {"value": "/accounts", "description": "Account collection"},
+    {"value": "/accounts/{account_id}/", "description": "Account-scoped endpoints"},
+    {"value": "/zones", "description": "Zone collection"},
+    {"value": "/zones/{zone_id}/", "description": "Zone-scoped endpoints"},
+    {"value": "/user/", "description": "User-scoped endpoints"},
+    {"value": "/memberships", "description": "Memberships"},
+    {"value": "/graphql", "description": "GraphQL Analytics API"}
+  ],
+  "dns_record_types": [
+    "A", "AAAA", "CAA", "CERT", "CNAME", "DNSKEY", "DS", "HTTPS", "LOC", "MX",
+    "NAPTR", "NS", "PTR", "SMIMEA", "SRV", "SSHFP", "SVCB", "TLSA", "TXT", "URI"
+  ],
+  "command_groups": {
+    "auth": [
+      {"name": "verify", "description": "Verify configured credentials"},
+      {"name": "help", "description": "Show authentication help"}
+    ],
+    "list_actions": [
+      {"name": "list", "description": "List Rules Lists"},
+      {"name": "ls", "description": "Alias for list"},
+      {"name": "get", "description": "Get a Rules List"},
+      {"name": "show", "description": "Alias for get"},
+      {"name": "create", "description": "Create a Rules List"},
+      {"name": "add", "description": "Alias for create"},
+      {"name": "update", "description": "Update a Rules List"},
+      {"name": "set", "description": "Alias for update"},
+      {"name": "delete", "description": "Delete a Rules List"},
+      {"name": "del", "description": "Alias for delete"},
+      {"name": "rm", "description": "Alias for delete"},
+      {"name": "items", "description": "Manage Rules List items"},
+      {"name": "item", "description": "Alias for items"},
+      {"name": "status", "description": "Get bulk operation status"}
+    ],
+    "list_item_actions": [
+      {"name": "list", "description": "List items"},
+      {"name": "ls", "description": "Alias for list"},
+      {"name": "get", "description": "Get an item"},
+      {"name": "show", "description": "Alias for get"},
+      {"name": "add", "description": "Add items"},
+      {"name": "create", "description": "Alias for add"},
+      {"name": "replace", "description": "Replace every item"},
+      {"name": "set", "description": "Alias for replace"},
+      {"name": "delete", "description": "Delete items"},
+      {"name": "del", "description": "Alias for delete"},
+      {"name": "rm", "description": "Alias for delete"},
+      {"name": "clear", "description": "Delete every item"}
+    ],
+    "settings_actions": [
+      {"name": "list", "description": "List setting paths and values"},
+      {"name": "ls", "description": "Alias for list"},
+      {"name": "get", "description": "Read one setting path across zones"},
+      {"name": "show", "description": "Alias for get"},
+      {"name": "find", "description": "Find zones matching a condition"},
+      {"name": "export", "description": "Export the normalized inventory"},
+      {"name": "audit", "description": "Audit zones against a baseline"},
+      {"name": "baseline", "description": "Create and inspect baselines"}
+    ],
+    "settings_baseline_actions": [
+      {"name": "create", "description": "Create a baseline interactively"},
+      {"name": "apply", "description": "Apply a baseline to selected zones"},
+      {"name": "validate", "description": "Validate a baseline offline"},
+      {"name": "show", "description": "Display a validated baseline"}
+    ],
+    "completion_targets": [
+      {"name": "bash", "description": "Generate Bash completion"},
+      {"name": "zsh", "description": "Generate Zsh completion"},
+      {"name": "fish", "description": "Generate Fish completion"},
+      {"name": "refresh-accounts", "description": "Refresh cached account names and IDs"},
+      {"name": "refresh-lists", "description": "Refresh cached Rules List names and IDs"}
+    ],
+    "dns_suggested": [
+      {"name": "add", "description": "Add a DNS record"},
+      {"name": "get", "description": "Read DNS records"},
+      {"name": "caa", "description": "Manage CAA records"},
+      {"name": "backup", "description": "Export a zone or host as BIND"},
+      {"name": "import", "description": "Import DNS records from a zone file or stdin"},
+      {"name": "set", "description": "Create or replace a DNS record"},
+      {"name": "del", "description": "Delete a DNS record"}
+    ],
+    "dns_accepted": [
+      {"name": "add", "description": "Add a DNS record"},
+      {"name": "get", "description": "Read DNS records"},
+      {"name": "caa", "description": "Manage CAA records"},
+      {"name": "backup", "description": "Export a zone or host as BIND"},
+      {"name": "import", "description": "Import DNS records from a zone file or stdin"},
+      {"name": "set", "description": "Create or replace a DNS record"},
+      {"name": "delete", "description": "Delete a DNS record"},
+      {"name": "del", "description": "Delete a DNS record"},
+      {"name": "rm", "description": "Delete a DNS record"},
+      {"name": "remove", "description": "Delete a DNS record"}
+    ],
+    "cache_resources": [
+      {"name": "rules", "description": "Manage cache rules"},
+      {"name": "rule", "description": "Alias for rules"},
+      {"name": "wordpress", "description": "Manage WordPress HTML caching"},
+      {"name": "wp", "description": "Alias for wordpress"}
+    ],
+    "cache_rule_actions": [
+      {"name": "list", "description": "List cache rules"},
+      {"name": "ls", "description": "Alias for list"},
+      {"name": "get", "description": "Get a cache rule"},
+      {"name": "show", "description": "Alias for get"},
+      {"name": "add", "description": "Add a cache rule"},
+      {"name": "create", "description": "Alias for add"},
+      {"name": "update", "description": "Update a cache rule"},
+      {"name": "set", "description": "Alias for update"},
+      {"name": "enable", "description": "Enable a cache rule"},
+      {"name": "disable", "description": "Disable a cache rule"},
+      {"name": "delete", "description": "Delete a cache rule"},
+      {"name": "del", "description": "Alias for delete"},
+      {"name": "rm", "description": "Alias for delete"}
+    ],
+    "wordpress_actions": [
+      {"name": "plan", "description": "Preview the managed policy"},
+      {"name": "preview", "description": "Alias for plan"},
+      {"name": "apply", "description": "Install or update the managed policy"},
+      {"name": "install", "description": "Alias for apply"},
+      {"name": "update", "description": "Alias for apply"},
+      {"name": "set", "description": "Alias for apply"},
+      {"name": "status", "description": "Show managed policy status"},
+      {"name": "show", "description": "Alias for status"},
+      {"name": "purge", "description": "Purge managed hosts"},
+      {"name": "remove", "description": "Remove the managed policy"},
+      {"name": "uninstall", "description": "Alias for remove"},
+      {"name": "delete", "description": "Alias for remove"},
+      {"name": "del", "description": "Alias for remove"},
+      {"name": "rm", "description": "Alias for remove"}
+    ],
+    "kv_actions": [
+      {"name": "namespaces", "description": "Manage KV namespaces"},
+      {"name": "namespace", "description": "Alias for namespaces"},
+      {"name": "ns", "description": "Alias for namespaces"},
+      {"name": "list", "description": "List keys"},
+      {"name": "ls", "description": "Alias for list"},
+      {"name": "get", "description": "Read a value"},
+      {"name": "set", "description": "Write a value"},
+      {"name": "delete", "description": "Delete values"},
+      {"name": "del", "description": "Alias for delete"},
+      {"name": "rm", "description": "Alias for delete"},
+      {"name": "trunc", "description": "Delete every key in a namespace"},
+      {"name": "truncate", "description": "Alias for trunc"}
+    ],
+    "kv_namespace_actions": [
+      {"name": "list", "description": "List namespaces"},
+      {"name": "ls", "description": "Alias for list"}
+    ]
+  },
+  "option_groups": {
+    "auth_verify": [
+      {"forms": ["--json"], "description": "JSON output"},
+      {"forms": ["--help"], "description": "Show help"}
+    ],
+    "list_common": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "list_create": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--description", "--desc"], "description": "List description"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "list_delete": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--force", "-f", "--yes", "-y"], "description": "Skip confirmation"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "list_items_read": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--search"], "description": "Filter item values"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "list_items_write": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--comment"], "description": "Item comment"},
+      {"forms": ["--file"], "description": "Native JSON item array"},
+      {"forms": ["--include-root"], "description": "Include wildcard hostname root"},
+      {"forms": ["--status-code"], "description": "Redirect status code"},
+      {"forms": ["--include-subdomains"], "description": "Redirect subdomains"},
+      {"forms": ["--subpath-matching"], "description": "Redirect subpaths"},
+      {"forms": ["--preserve-query-string"], "description": "Preserve redirect query"},
+      {"forms": ["--preserve-path-suffix"], "description": "Preserve redirect path"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "list_items_replace": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--comment"], "description": "Item comment"},
+      {"forms": ["--file"], "description": "Native JSON item array"},
+      {"forms": ["--include-root"], "description": "Include wildcard hostname root"},
+      {"forms": ["--status-code"], "description": "Redirect status code"},
+      {"forms": ["--include-subdomains"], "description": "Redirect subdomains"},
+      {"forms": ["--subpath-matching"], "description": "Redirect subpaths"},
+      {"forms": ["--preserve-query-string"], "description": "Preserve redirect query"},
+      {"forms": ["--preserve-path-suffix"], "description": "Preserve redirect path"},
+      {"forms": ["--force", "-f", "--yes", "-y"], "description": "Skip confirmation"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "list_items_delete": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--force", "-f", "--yes", "-y"], "description": "Skip confirmation"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "settings_common": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--all-accounts"], "description": "Every accessible account"},
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--include-inactive"], "description": "Include inactive zones"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "settings_audit": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--all-accounts"], "description": "Every accessible account"},
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--include-inactive"], "description": "Include inactive zones"},
+      {"forms": ["--all"], "description": "Include passing checks"},
+      {"forms": ["--fail-on-findings"], "description": "Exit 2 when a rule fails"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "settings_baseline_create": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--all-accounts"], "description": "Every accessible account"},
+      {"forms": ["--zone", "--zone-id"], "description": "Limit source zones"},
+      {"forms": ["--include-inactive"], "description": "Include inactive zones"},
+      {"forms": ["--from-zone"], "description": "Use a reference zone"},
+      {"forms": ["--from-consensus"], "description": "Use the most common values"},
+      {"forms": ["--empty"], "description": "Prompt for every desired value"},
+      {"forms": ["--name"], "description": "Baseline name"},
+      {"forms": ["--scope", "--target"], "description": "Store a zone, wildcard, or exact $list scope", "repeatable": true},
+      {"forms": ["--force", "-f"], "description": "Skip final confirmation"}
+    ],
+    "settings_baseline_apply": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--zone", "--zone-id"], "description": "Restrict to one zone"},
+      {"forms": ["--include-inactive"], "description": "Include inactive zones"},
+      {"forms": ["--all-zones"], "description": "Apply to every zone in the account"},
+      {"forms": ["--dry-run", "-n"], "description": "Show the complete plan without changes"},
+      {"forms": ["--yes", "-y", "--force", "-f"], "description": "Apply without confirmation"},
+      {"forms": ["--json"], "description": "JSON plan or result"}
+    ],
+    "settings_baseline_read": [
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "api": [
+      {"forms": ["-X", "--method"], "description": "HTTP method"},
+      {"forms": ["-q", "--query"], "description": "Query parameter"},
+      {"forms": ["-d", "--data"], "description": "JSON body"},
+      {"forms": ["--data-binary"], "description": "Binary body"},
+      {"forms": ["-F", "--form"], "description": "Multipart form field"},
+      {"forms": ["-H", "--header"], "description": "Request header"},
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--retry"], "description": "Retry count"},
+      {"forms": ["--result"], "description": "Print result only"},
+      {"forms": ["--jq"], "description": "jq filter"},
+      {"forms": ["--paginate"], "description": "Fetch every page"},
+      {"forms": ["--max-pages"], "description": "Pagination limit"},
+      {"forms": ["-i", "--include"], "description": "Include response headers"},
+      {"forms": ["-o", "--output"], "description": "Output file"},
+      {"forms": ["--dry-run"], "description": "Print request only"},
+      {"forms": ["--help"], "description": "Show help"}
+    ],
+    "dns_write": [
+      {"forms": ["--proxied"], "description": "Proxy through Cloudflare"},
+      {"forms": ["--ttl"], "description": "DNS TTL"},
+      {"forms": ["--comment"], "description": "Record comment"},
+      {"forms": ["--tag", "--tags"], "description": "Record tags"},
+      {"forms": ["--zone"], "description": "Zone ID or name"}
+    ],
+    "dns_get": [
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--resolve"], "description": "Follow CNAME targets"},
+      {"forms": ["--no-resolve"], "description": "Do not follow CNAME targets"},
+      {"forms": ["--verbose"], "description": "Show CNAME resolution sources"}
+    ],
+    "dns_delete": [
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--force", "-f"], "description": "Delete without confirmation"}
+    ],
+    "cache": [
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--json"], "description": "JSON output"},
+      {"forms": ["--expression", "--expr"], "description": "Rule expression"},
+      {"forms": ["--description", "--desc"], "description": "Rule description"},
+      {"forms": ["--params", "--parameters", "--action-parameters"], "description": "Action parameters JSON"},
+      {"forms": ["--cache"], "description": "Cache response"},
+      {"forms": ["--ref"], "description": "Rule reference"},
+      {"forms": ["--enabled"], "description": "Enabled state"},
+      {"forms": ["--before"], "description": "Position before rule"},
+      {"forms": ["--after"], "description": "Position after rule"},
+      {"forms": ["--first"], "description": "First position"},
+      {"forms": ["--last"], "description": "Last position"},
+      {"forms": ["--index"], "description": "Numeric position"}
+    ],
+    "cache_read": [
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "cache_delete": [
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--json"], "description": "JSON output"},
+      {"forms": ["--yes", "-y"], "description": "Confirm deletion"}
+    ],
+    "wordpress": [
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--edge-ttl"], "description": "Edge cache lifetime in seconds"},
+      {"forms": ["--stale-while-revalidate"], "description": "Stale refresh window in seconds"},
+      {"forms": ["--stale-if-error"], "description": "Stale error window in seconds"},
+      {"forms": ["--bypass-cookie"], "description": "Additional cookie-name prefix", "repeatable": true},
+      {"forms": ["--bypass-path"], "description": "Additional path prefix", "repeatable": true},
+      {"forms": ["--purge"], "description": "Purge managed hosts after apply"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview without mutation"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "wordpress_status": [
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "wordpress_purge": [
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview purge"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "wordpress_remove": [
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview removal"},
+      {"forms": ["--yes", "-y"], "description": "Confirm removal"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "wordpress_plan": [
+      {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
+      {"forms": ["--edge-ttl"], "description": "Edge cache lifetime in seconds"},
+      {"forms": ["--stale-while-revalidate"], "description": "Stale refresh window in seconds"},
+      {"forms": ["--stale-if-error"], "description": "Stale error window in seconds"},
+      {"forms": ["--bypass-cookie"], "description": "Additional cookie-name prefix", "repeatable": true},
+      {"forms": ["--bypass-path"], "description": "Additional path prefix", "repeatable": true},
+      {"forms": ["--dry-run", "-n"], "description": "Preview without mutation"},
+      {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "kv": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview without mutation"},
+      {"forms": ["--ttl"], "description": "Expiration TTL"},
+      {"forms": ["--expiration"], "description": "Expiration timestamp"},
+      {"forms": ["--metadata"], "description": "JSON metadata"},
+      {"forms": ["--file", "--path"], "description": "Value file"},
+      {"forms": ["--stdin"], "description": "Read value from stdin"}
+    ],
+    "kv_account": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"}
+    ],
+    "kv_delete": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--yes", "-y"], "description": "Confirm deletion"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview deletion"}
+    ]
+  },
+  "value_sets": {
+    "boolean": ["true", "false"],
+    "dns_ttl": ["auto", "60", "120", "300", "600", "1800", "3600"],
+    "ttl": ["60", "300", "600", "1800", "3600", "86400"],
+    "retry": ["0", "1", "2", "3", "5"],
+    "max_pages": ["10", "50", "100", "500", "1000"],
+    "wordpress_seconds": ["0", "30", "60", "300", "600", "900", "1800", "3600", "86400"],
+    "edge_ttl": ["60", "300", "600", "900", "1800", "3600", "86400"],
+    "stale_while_revalidate": ["0", "30", "60", "300", "600"],
+    "stale_if_error": ["0", "300", "3600", "86400"],
+    "list_kind": ["ip", "hostname", "asn", "redirect"],
+    "redirect_status": ["301", "302", "307", "308"]
+    ,
+    "settings_paths": [
+      "always_use_https",
+      "ciphers",
+      "min_tls_version",
+      "security_header.strict_transport_security.enabled",
+      "security_header.strict_transport_security.include_subdomains",
+      "security_header.strict_transport_security.max_age",
+      "security_header.strict_transport_security.preload",
+      "ssl",
+      "tls_1_3"
+    ],
+    "settings_descendant_selectors": [
+      "security_header.strict_transport_security.*"
+    ],
+    "settings_operators": [
+      "eq", "ne", "in", "not_in", "contains", "not_contains",
+      "contains_all", "not_contains_any", "min", "max", "exists", "missing"
+    ]
+  }
+}

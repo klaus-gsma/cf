@@ -1,0 +1,37 @@
+Manage account-level Cloudflare Rules Lists.
+
+Usage:
+  cf list [--account <account>] [--json]
+  cf list list [--account <account>] [--json]
+  cf list get <list-id|name> [--account <account>] [--json]
+  cf list create <name> <ip|hostname|asn|redirect> [--description <text>] [--account <account>] [--json]
+  cf list update <list-id|name> --description <text> [--account <account>] [--json]
+  cf list delete <list-id|name> [--account <account>] [--force] [--json]
+
+  cf list items list <list-id|name> [--search <value>] [--account <account>] [--json]
+  cf list items get <list-id|name> <item-id> [--account <account>] [--json]
+  cf list items add <list-id|name> <value> [<value> ...] [--comment <text>] [--account <account>] [--json]
+  cf list items add <list-id|name> --file <items.json|-> [--account <account>] [--json]
+  cf list items replace <list-id|name> --file <items.json|-> [--account <account>] [--force] [--json]
+  cf list items delete <list-id|name> <item-id> [<item-id> ...] [--account <account>] [--force] [--json]
+  cf list items clear <list-id|name> [--account <account>] [--force] [--json]
+  cf list status <operation-id> [--account <account>] [--json]
+
+Friendly item values:
+  ip        Pass IPv4/IPv6 addresses or CIDRs.
+  hostname  Pass hostnames; add --include-root for a wildcard to include its root.
+  asn       Pass numbers such as 13335 or AS13335.
+  redirect  Pass SOURCE_URL TARGET_URL pairs. Optional flags are --status-code,
+            --include-subdomains, --subpath-matching, --preserve-query-string,
+            and --preserve-path-suffix.
+
+Bulk JSON files use Cloudflare's native array format. Item mutations are
+asynchronous and print an operation ID for `cf list status`. List deletion,
+item replacement, deletion, and clearing prompt unless --force is supplied.
+
+Aliases:
+  lists; ls; show; add/create; set/update; delete/del/rm; item/items.
+
+Permissions:
+  Read commands require Account Filter Lists Read. Mutations require
+  Account Filter Lists Edit.

@@ -1,0 +1,44 @@
+Usage:
+  cf r2 buckets [--account <account-id>] [--jurisdiction <default|eu|fedramp>] [--retry <count>] [--json]
+  cf r2 list <bucket> [--prefix <prefix>] [--delimiter <delimiter>] [--start-after <key>] [--limit <count>] [common options] [--json]
+  cf r2 head <bucket> <key> [--if-match <etag>] [--if-none-match <etag>] [common options] [--json]
+  cf r2 get <bucket> <key> [--output <file|->] [--range <start-end>] [--if-match <etag>] [--if-none-match <etag>] [common options]
+  cf r2 put <bucket> <key> (--file <path>|--stdin) [--content-type <type>] [--cache-control <value>] [--content-disposition <value>] [--content-encoding <value>] [--content-language <value>] [--metadata <key=value>] [--storage-class <standard|infrequent-access>] [--overwrite|--if-match <etag>] [--dry-run] [common options] [--json]
+  cf r2 delete <bucket> <key> [--dry-run|--yes] [common options] [--json]
+  cf r2 presign <get|head|delete> <bucket> <key> [--expires <seconds>] [--account <account-id>] [--jurisdiction <default|eu|fedramp>] [--json]
+  cf r2 presign put <bucket> <key> [--expires <seconds>] [--content-type <type>] [--overwrite|--if-match <etag>] [--account <account-id>] [--jurisdiction <default|eu|fedramp>] [--json]
+
+Common options:
+  --account, --account-id <id>  Cloudflare account ID. Account names are not resolved.
+  --jurisdiction <value>        R2 jurisdiction: default, eu, or fedramp.
+  --retry <count>               Retries after the initial S3 request.
+
+Safety:
+  put creates a new object by default using If-None-Match: *. Use --overwrite
+  to replace any existing object, or --if-match for an atomic conditional update.
+  delete prompts before making the request; --yes skips the prompt for unattended use.
+  --dry-run validates and prints a put/delete plan without loading S3 credentials,
+  signing a request, reading stdin, or making a network call.
+  Bucket names must be 3-63 lowercase letters, numbers, or hyphens, and cannot
+  begin/end with a hyphen or use an AWS-reserved S3 alias suffix.
+
+Authentication precedence:
+  CF_R2_ACCESS_KEY_ID + CF_R2_SECRET_ACCESS_KEY
+  R2_ACCESS_KEY_ID + R2_SECRET_ACCESS_KEY
+  AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY
+
+  Use the matching *_SESSION_TOKEN variable for temporary credentials. R2 S3
+  credentials are distinct from CF_API_TOKEN and are signed with SigV4 in region
+  auto. Endpoints are fixed to Cloudflare's default, eu, or fedramp R2 hosts.
+  Account defaults use CF_R2_ACCOUNT_ID, then R2_ACCOUNT_ID, then CF_ACCOUNT_ID.
+  Jurisdiction defaults use CF_R2_JURISDICTION, then R2_JURISDICTION.
+
+Examples:
+  cf r2 buckets
+  cf r2 list media --prefix images/ --delimiter /
+  cf r2 head media images/logo.png --json
+  cf r2 get media images/logo.png --output logo.png
+  cf r2 put media images/logo.png --file logo.png --content-type image/png
+  cf r2 put media images/logo.png --file logo.png --overwrite --dry-run
+  cf r2 delete media images/old.png --yes
+  cf r2 presign get media images/logo.png --expires 3600

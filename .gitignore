@@ -23,8 +23,20 @@ $RECYCLE.BIN/
 *.tmp
 *.bak
 *.log
+/.idea/*
+!/.idea/.gitignore
+
+# Generated language caches
+__pycache__/
+*.py[cod]
 
 # Local environment
 .env
 .env.*
 !.env.example
+
+# Local settings baseline exports
+/baseline.json
+
+# Local Go build output
+/cf

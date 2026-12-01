@@ -1,0 +1,86 @@
+Inventory and audit Cloudflare-managed zone settings. These commands inspect
+Cloudflare configuration only; they do not probe origin or public HTTP headers.
+
+Usage:
+  cf settings list [scope options] [--json]
+  cf settings get <setting.path|setting.prefix.*> [scope options] [--json]
+  cf settings find <setting.path> <operator> [value] [scope options] [--json]
+  cf settings export [scope options]
+  cf settings audit <baseline.json> [scope options] [--all] [--fail-on-findings] [--json]
+  cf settings baseline create <file> [--from-zone <zone>|--from-consensus|--empty] [scope options] [--scope <target> ...] [--name <name>] [--force]
+  cf settings baseline apply <file> [ZONE|PATTERN|'$LIST' ...] [--dry-run|--yes] [--json]
+  cf settings baseline validate <file> [--json]
+  cf settings baseline show <file>
+
+Scope options:
+  --account <id|name>   Use one account; defaults to the account selected by `cf use`.
+  --all-accounts        Inventory every accessible account where supported.
+  --zone <id|name>      Limit the inventory to one zone.
+  --include-inactive    Include pending, initializing, moved, and deactivated zones.
+
+Get selectors:
+  Use an exact dot-separated path for one value. A final .* recursively returns
+  every descendant leaf path; quote the selector to prevent shell expansion.
+
+  cf settings get 'security_header.strict_transport_security.*'
+
+Operators:
+  eq, ne, in, not_in, contains, not_contains, contains_all,
+  not_contains_any, min, max, exists, missing
+
+Values may be JSON literals or unquoted strings. The in, not_in, contains_all,
+and not_contains_any operators accept a JSON array or comma-separated values.
+Hyphenated operator aliases such as not-in are accepted.
+
+Baseline apply:
+  A rule remediation is explicit with "remediation"; eq rules may omit it and
+  use their value. Apply performs a complete read-only preflight, preserves
+  unrelated nested values, and sends one PATCH per changed top-level setting.
+
+  Normal execution prints the complete plan and then asks once whether to
+  proceed. --dry-run prints the same plan and exits. --yes or -y proceeds
+  without prompting; --force and -f remain supported aliases.
+
+  Positional targets may be exact zones, zone IDs, or domain wildcards such as
+  '*.dev' and 'events*.com'. A quoted '$events' resolves one exact hostname
+  Rules List in the selected account; wildcard Rules List names are rejected.
+  Use --all-zones to opt into every zone when the baseline has no stored scope.
+
+  cf settings baseline apply baseline_production.json example.net example.io --dry-run
+  cf settings baseline apply baseline_production.json '$events' --force
+
+Stored apply scope:
+  Repeat --scope while creating a baseline. Scoped baselines require an explicit
+  --account and store its resolved ID. Command-line targets may restrict, but
+  cannot broaden, an embedded scope.
+
+  cf settings baseline create baseline_dev.json --account ACCOUNT \
+    --from-consensus --scope '*.dev' --scope '$development_sites'
+
+Baseline format:
+  {
+    "schema_version": 1,
+    "name": "Production zone policy",
+    "scope": {
+      "account": {"id":"0123456789abcdef0123456789abcdef"},
+      "zones": ["*.example"],
+      "lists": ["production_sites"]
+    },
+    "rules": [
+      {"path":"min_tls_version","operator":"in","value":["1.2","1.3"],"remediation":"1.2"},
+      {"path":"security_header.strict_transport_security.enabled","operator":"eq","value":true}
+    ]
+  }
+
+Audit output omits PASS rows unless --all is supplied. Inaccessible zones,
+missing settings, and incompatible value types are reported as UNKNOWN.
+--fail-on-findings returns status 2 when any rule fails. Baseline validate/show
+work offline and do not require Cloudflare credentials.
+
+Permissions:
+  Inventory/audit: Zone Read and Zone Settings Read.
+  Apply: Zone Read and Zone Settings Write. List scopes also need Account Rule
+  Lists Read (called Account Filter Lists Read by older tokens).
+
+Cloudflare API reference:
+  https://developers.cloudflare.com/api/resources/zones/subresources/settings/

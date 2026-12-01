@@ -1,0 +1,1585 @@
+#compdef cf
+
+if (( ! $+functions[compdef] )); then
+  autoload -Uz compinit
+  compinit -D
+fi
+
+_cf_settings_scope_targets() {
+  local account_ref="" prefix candidate description index word
+  local -a targets
+
+  [[ "${words[CURRENT]}" == '$'* ]] || return 0
+  for (( index = 3; index <= $#words; index++ )); do
+    word="${words[index]}"
+    case "$word" in
+      --account|--account-id) (( index < $#words )) && account_ref="${words[index+1]}";;
+      --account=*|--account-id=*) account_ref="${word#*=}";;
+    esac
+  done
+  prefix="${words[CURRENT]#\$}"
+  while IFS=$'\t' read -r candidate description; do
+    candidate="\$$candidate"
+    candidate="${candidate//:/\\:}"
+    description="${description//:/\\:}"
+    targets+=("$candidate:${description:-Rules List}")
+  done < <(command "${words[1]}" __complete hostname-list "$account_ref" "$prefix" 2>/dev/null)
+  _describe -t settings-targets 'settings scope target' targets
+}
+
+_cf() {
+  local command subcommand action endpoint_position api_method api_endpoint option_prefix candidate description continuation
+  local list_account_ref
+  local api_explicit_method=0 api_has_body=0
+  local index word
+  local -a commands methods api_paths api_starts api_options dns_options dns_import_sources dns_import_options dns_get_options dns_delete_options
+  local -a cache_options cache_read_options cache_delete_options
+  local -a list_options list_common_options list_create_options list_delete_options
+  local -a list_items_read_options list_items_write_options list_items_replace_options list_items_delete_options
+  local -a settings_common_options settings_audit_options settings_baseline_create_options settings_baseline_apply_options settings_baseline_read_options
+  local -a wordpress_options wordpress_status_options wordpress_purge_options wordpress_remove_options wordpress_plan_options
+  local -a kv_options kv_account_options kv_delete_options record_types
+  local -a auth_commands auth_verify_options completion_targets dns_commands list_actions list_item_actions
+  local -a settings_actions settings_baseline_actions settings_get_path_values settings_path_values settings_operator_values
+  local -a cache_resources cache_rule_actions wordpress_actions kv_actions kv_namespace_actions
+  local -a boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
+  local -a list_kind_values redirect_status_values resource_dynamic
+  local -a api_dynamic api_dynamic_continue api_dynamic_terminal
+
+  commands=(
+    'user:Manage account members and permissions'
+    'auth:Verify configured Cloudflare credentials'
+    'api:Call any Cloudflare REST API endpoint'
+    'request:Alias for api'
+    'use:Select the default Cloudflare account'
+    'list:Manage Cloudflare Rules Lists'
+    'lists:Alias for list'
+    'settings:Inventory and audit zone settings'
+    'setting:Alias for settings'
+    'dns:Manage DNS records'
+    'cache:Manage cache rules and WordPress caching'
+    'kv:Manage Workers KV'
+    'completion:Generate shell completion'
+    'help:Show help'
+  )
+  methods=(
+    'GET'
+    'POST'
+    'PUT'
+    'PATCH'
+    'DELETE'
+    'HEAD'
+    'OPTIONS'
+  )
+  api_paths=(
+    '/accounts:Account collection'
+    '/accounts/{account_id}/:Account-scoped endpoints'
+    '/zones:Zone collection'
+    '/zones/{zone_id}/:Zone-scoped endpoints'
+    '/user/:User-scoped endpoints'
+    '/memberships:Memberships'
+    '/graphql:GraphQL Analytics API'
+  )
+  api_starts=(
+    'GET:HTTP method'
+    'POST:HTTP method'
+    'PUT:HTTP method'
+    'PATCH:HTTP method'
+    'DELETE:HTTP method'
+    'HEAD:HTTP method'
+    'OPTIONS:HTTP method'
+    '/accounts:Account collection'
+    '/accounts/{account_id}/:Account-scoped endpoints'
+    '/zones:Zone collection'
+    '/zones/{zone_id}/:Zone-scoped endpoints'
+    '/user/:User-scoped endpoints'
+    '/memberships:Memberships'
+    '/graphql:GraphQL Analytics API'
+  )
+  api_options=(
+    '-X:HTTP method'
+    '--method:HTTP method'
+    '-q:Query parameter'
+    '--query:Query parameter'
+    '-d:JSON body'
+    '--data:JSON body'
+    '--data-binary:Binary body'
+    '-F:Multipart form field'
+    '--form:Multipart form field'
+    '-H:Request header'
+    '--header:Request header'
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--retry:Retry count'
+    '--result:Print result only'
+    '--jq:jq filter'
+    '--paginate:Fetch every page'
+    '--max-pages:Pagination limit'
+    '-i:Include response headers'
+    '--include:Include response headers'
+    '-o:Output file'
+    '--output:Output file'
+    '--dry-run:Print request only'
+    '--help:Show help'
+  )
+  dns_options=(
+    '--proxied:Proxy through Cloudflare'
+    '--ttl:DNS TTL'
+    '--comment:Record comment'
+    '--tag:Record tags'
+    '--tags:Record tags'
+    '--zone:Zone ID or name'
+  )
+  dns_import_sources=(
+    '-:Read zone text from stdin'
+  )
+  dns_import_options=(
+    '--zone:Zone ID or name'
+    '--proxy:Proxy eligible records'
+    '--no-proxy:Keep records DNS-only'
+    '--proxied:Proxy eligible records'
+    '--comment:Comment appended to every imported record'
+    '--requested-by:Requester applied to every imported record'
+    '--tag:Metadata tag appended to every imported record'
+    '--tags:Comma-separated metadata tags appended to every imported record'
+    '--rrset:Add distinct RRset members; fail on conflicts'
+    '--force:Skip conflicts and continue'
+    '--replace-rrset:Replace existing RRsets'
+    '--dry-run:Show the complete plan without writing'
+    '--yes:Skip the final confirmation'
+  )
+  dns_get_options=(
+    '--zone:Zone ID or name'
+    '--resolve:Follow CNAME targets'
+    '--no-resolve:Do not follow CNAME targets'
+    '--verbose:Show CNAME resolution sources'
+  )
+  dns_delete_options=(
+    '--zone:Zone ID or name'
+    '--yes:Delete without confirmation'
+    '--force:Delete without confirmation'
+    '-f:Delete without confirmation'
+    '--include-subdomains:Also delete descendant owner names'
+  )
+  cache_options=(
+    '--zone:Zone ID or name'
+    '--json:JSON output'
+    '--expression:Rule expression'
+    '--expr:Rule expression'
+    '--description:Rule description'
+    '--desc:Rule description'
+    '--params:Action parameters JSON'
+    '--parameters:Action parameters JSON'
+    '--action-parameters:Action parameters JSON'
+    '--cache:Cache response'
+    '--ref:Rule reference'
+    '--enabled:Enabled state'
+    '--before:Position before rule'
+    '--after:Position after rule'
+    '--first:First position'
+    '--last:Last position'
+    '--index:Numeric position'
+  )
+  cache_read_options=(
+    '--zone:Zone ID or name'
+    '--json:JSON output'
+  )
+  cache_delete_options=(
+    '--zone:Zone ID or name'
+    '--json:JSON output'
+    '--yes:Confirm deletion'
+    '-y:Confirm deletion'
+  )
+  list_common_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--json:JSON output'
+  )
+  list_create_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--description:List description'
+    '--desc:List description'
+    '--json:JSON output'
+  )
+  list_delete_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--force:Skip confirmation'
+    '-f:Skip confirmation'
+    '--yes:Skip confirmation'
+    '-y:Skip confirmation'
+    '--json:JSON output'
+  )
+  list_items_read_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--search:Filter item values'
+    '--json:JSON output'
+  )
+  list_items_write_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--comment:Item comment'
+    '--file:Native JSON item array'
+    '--include-root:Include wildcard hostname root'
+    '--status-code:Redirect status code'
+    '--include-subdomains:Redirect subdomains'
+    '--subpath-matching:Redirect subpaths'
+    '--preserve-query-string:Preserve redirect query'
+    '--preserve-path-suffix:Preserve redirect path'
+    '--json:JSON output'
+  )
+  list_items_replace_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--comment:Item comment'
+    '--file:Native JSON item array'
+    '--include-root:Include wildcard hostname root'
+    '--status-code:Redirect status code'
+    '--include-subdomains:Redirect subdomains'
+    '--subpath-matching:Redirect subpaths'
+    '--preserve-query-string:Preserve redirect query'
+    '--preserve-path-suffix:Preserve redirect path'
+    '--force:Skip confirmation'
+    '-f:Skip confirmation'
+    '--yes:Skip confirmation'
+    '-y:Skip confirmation'
+    '--json:JSON output'
+  )
+  list_items_delete_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--force:Skip confirmation'
+    '-f:Skip confirmation'
+    '--yes:Skip confirmation'
+    '-y:Skip confirmation'
+    '--json:JSON output'
+  )
+  settings_common_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--all-accounts:Every accessible account'
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--include-inactive:Include inactive zones'
+    '--json:JSON output'
+  )
+  settings_audit_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--all-accounts:Every accessible account'
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--include-inactive:Include inactive zones'
+    '--all:Include passing checks'
+    '--fail-on-findings:Exit 2 when a rule fails'
+    '--json:JSON output'
+  )
+  settings_baseline_create_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--all-accounts:Every accessible account'
+    '--zone:Limit source zones'
+    '--zone-id:Limit source zones'
+    '--include-inactive:Include inactive zones'
+    '--from-zone:Use a reference zone'
+    '--from-consensus:Use the most common values'
+    '--empty:Prompt for every desired value'
+    '--name:Baseline name'
+    '*--scope:Store a zone, wildcard, or exact $list scope'
+    '*--target:Store a zone, wildcard, or exact $list scope'
+    '--force:Skip final confirmation'
+    '-f:Skip final confirmation'
+  )
+  settings_baseline_apply_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--zone:Restrict to one zone'
+    '--zone-id:Restrict to one zone'
+    '--include-inactive:Include inactive zones'
+    '--all-zones:Apply to every zone in the account'
+    '--dry-run:Show the complete plan without changes'
+    '-n:Show the complete plan without changes'
+    '--yes:Apply without confirmation'
+    '-y:Apply without confirmation'
+    '--force:Apply without confirmation'
+    '-f:Apply without confirmation'
+    '--json:JSON plan or result'
+  )
+  settings_baseline_read_options=(
+    '--json:JSON output'
+  )
+  wordpress_options=(
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--edge-ttl:Edge cache lifetime in seconds'
+    '--stale-while-revalidate:Stale refresh window in seconds'
+    '--stale-if-error:Stale error window in seconds'
+    '*--bypass-cookie:Additional cookie-name prefix'
+    '*--bypass-path:Additional path prefix'
+    '--purge:Purge managed hosts after apply'
+    '--dry-run:Preview without mutation'
+    '-n:Preview without mutation'
+    '--json:JSON output'
+  )
+  wordpress_status_options=(
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--json:JSON output'
+  )
+  wordpress_purge_options=(
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--dry-run:Preview purge'
+    '-n:Preview purge'
+    '--json:JSON output'
+  )
+  wordpress_remove_options=(
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--dry-run:Preview removal'
+    '-n:Preview removal'
+    '--yes:Confirm removal'
+    '-y:Confirm removal'
+    '--json:JSON output'
+  )
+  wordpress_plan_options=(
+    '--zone:Zone ID or name'
+    '--zone-id:Zone ID or name'
+    '--edge-ttl:Edge cache lifetime in seconds'
+    '--stale-while-revalidate:Stale refresh window in seconds'
+    '--stale-if-error:Stale error window in seconds'
+    '*--bypass-cookie:Additional cookie-name prefix'
+    '*--bypass-path:Additional path prefix'
+    '--dry-run:Preview without mutation'
+    '-n:Preview without mutation'
+    '--json:JSON output'
+  )
+  kv_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--dry-run:Preview without mutation'
+    '-n:Preview without mutation'
+    '--ttl:Expiration TTL'
+    '--expiration:Expiration timestamp'
+    '--metadata:JSON metadata'
+    '--file:Value file'
+    '--path:Value file'
+    '--stdin:Read value from stdin'
+  )
+  kv_account_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+  )
+  kv_delete_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--yes:Confirm deletion'
+    '-y:Confirm deletion'
+    '--dry-run:Preview deletion'
+    '-n:Preview deletion'
+  )
+  auth_verify_options=(
+    '--json:JSON output'
+    '--help:Show help'
+  )
+  auth_commands=(
+    'verify'
+    'help'
+  )
+  list_actions=(
+    'list'
+    'ls'
+    'get'
+    'show'
+    'create'
+    'add'
+    'update'
+    'set'
+    'delete'
+    'del'
+    'rm'
+    'items'
+    'item'
+    'status'
+  )
+  list_item_actions=(
+    'list'
+    'ls'
+    'get'
+    'show'
+    'add'
+    'create'
+    'replace'
+    'set'
+    'delete'
+    'del'
+    'rm'
+    'clear'
+  )
+  settings_actions=(
+    'list'
+    'ls'
+    'get'
+    'show'
+    'find'
+    'export'
+    'audit'
+    'baseline'
+  )
+  settings_baseline_actions=(
+    'create'
+    'apply'
+    'validate'
+    'show'
+  )
+  completion_targets=(
+    'bash'
+    'zsh'
+    'fish'
+    'refresh-accounts'
+    'refresh-lists'
+  )
+  dns_commands=(
+    'add'
+    'get'
+	'caa:Manage CAA records'
+	'backup:Export a zone or host as BIND'
+	'import:Import DNS records from a zone file or stdin'
+	'set'
+	'del'
+  )
+  cache_resources=(
+    'rules'
+    'rule'
+    'wordpress'
+    'wp'
+  )
+  cache_rule_actions=(
+    'list'
+    'ls'
+    'get'
+    'show'
+    'add'
+    'create'
+    'update'
+    'set'
+    'enable'
+    'disable'
+    'delete'
+    'del'
+    'rm'
+  )
+  wordpress_actions=(
+    'plan'
+    'preview'
+    'apply'
+    'install'
+    'update'
+    'set'
+    'status'
+    'show'
+    'purge'
+    'remove'
+    'uninstall'
+    'delete'
+    'del'
+    'rm'
+  )
+  kv_actions=(
+    'namespaces'
+    'namespace'
+    'ns'
+    'list'
+    'ls'
+    'get'
+    'set'
+    'delete'
+    'del'
+    'rm'
+    'trunc'
+    'truncate'
+  )
+  kv_namespace_actions=(
+    'list:List namespaces'
+    'ls:Alias for list'
+  )
+  record_types=(
+    'A'
+    'AAAA'
+    'CAA'
+    'CERT'
+    'CNAME'
+    'DNSKEY'
+    'DS'
+    'HTTPS'
+    'LOC'
+    'MX'
+    'NAPTR'
+    'NS'
+    'PTR'
+    'SMIMEA'
+    'SRV'
+    'SSHFP'
+    'SVCB'
+    'TLSA'
+    'TXT'
+    'URI'
+  )
+  boolean_values=(
+    'true'
+    'false'
+  )
+  dns_ttl_values=(
+    'auto'
+    '60'
+    '120'
+    '300'
+    '600'
+    '1800'
+    '3600'
+  )
+  ttl_values=(
+    '60'
+    '300'
+    '600'
+    '1800'
+    '3600'
+    '86400'
+  )
+  retry_values=(
+    '0'
+    '1'
+    '2'
+    '3'
+    '5'
+  )
+  max_pages_values=(
+    '10'
+    '50'
+    '100'
+    '500'
+    '1000'
+  )
+  wordpress_seconds_values=(
+    '0'
+    '30'
+    '60'
+    '300'
+    '600'
+    '900'
+    '1800'
+    '3600'
+    '86400'
+  )
+  list_kind_values=(
+    'ip'
+    'hostname'
+    'asn'
+    'redirect'
+  )
+  redirect_status_values=(
+    '301'
+    '302'
+    '307'
+    '308'
+  )
+  settings_path_values=(
+    'always_use_https'
+    'ciphers'
+    'min_tls_version'
+    'security_header.strict_transport_security.enabled'
+    'security_header.strict_transport_security.include_subdomains'
+    'security_header.strict_transport_security.max_age'
+    'security_header.strict_transport_security.preload'
+    'ssl'
+    'tls_1_3'
+  )
+  settings_operator_values=(
+    'eq'
+    'ne'
+    'in'
+    'not_in'
+    'contains'
+    'not_contains'
+    'contains_all'
+    'not_contains_any'
+    'min'
+    'max'
+    'exists'
+    'missing'
+  )
+  settings_get_path_values=(
+    'always_use_https'
+    'ciphers'
+    'min_tls_version'
+    'security_header.strict_transport_security.enabled'
+    'security_header.strict_transport_security.include_subdomains'
+    'security_header.strict_transport_security.max_age'
+    'security_header.strict_transport_security.preload'
+    'ssl'
+    'tls_1_3'
+    'security_header.strict_transport_security.*'
+  )
+  command="${words[2]}"
+  api_method=GET
+  api_endpoint=""
+  if [[ "$command" == api || "$command" == request ]]; then
+    case "${words[3]:u}" in
+      GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)
+        api_method="${words[3]:u}"
+        api_endpoint="${words[4]}"
+        api_explicit_method=1
+        ;;
+      *) api_endpoint="${words[3]}";;
+    esac
+    for (( index = 3; index <= $#words; index++ )); do
+      word="${words[index]}"
+      case "$word" in
+        -X|--method)
+          if (( index < $#words )); then
+            api_method="${words[index+1]:u}"
+            api_explicit_method=1
+          fi
+          ;;
+        --method=*) api_method="${${word#*=}:u}"; api_explicit_method=1;;
+        -d|--data|--data=*|--data-binary|--data-binary=*|-F|--form|--form=*) api_has_body=1;;
+      esac
+    done
+    if (( ! api_explicit_method && api_has_body )); then
+      api_method=POST
+    fi
+  fi
+
+  if (( CURRENT == 2 )); then
+    _describe -t commands 'cf command' commands
+    return
+  fi
+
+  case "${words[CURRENT-1]}" in
+    -X|--method) _values 'HTTP method' $methods; return;;
+    -q|--query)
+      if [[ "$command" == api || "$command" == request ]] && [[ -n "$api_endpoint" ]]; then
+        api_dynamic=()
+        api_dynamic_continue=()
+        while IFS=$'\t' read -r candidate description continuation; do
+          candidate="${candidate//:/\\:}"
+          description="${description//:/\\:}"
+          if [[ "$continuation" == continue ]]; then
+            api_dynamic_continue+=("$candidate:${description:-query parameter}")
+          else
+            api_dynamic+=("$candidate:${description:-query parameter}")
+          fi
+        done < <(command "${words[1]}" __complete api-parameter "$api_method" "$api_endpoint" query "${words[CURRENT]}" 2>/dev/null)
+        _describe -t parameters 'query parameter' api_dynamic
+        _describe -t parameter-names 'query parameter name' api_dynamic_continue -S ''
+        return
+      fi
+      ;;
+    -H|--header)
+      if [[ "$command" == api || "$command" == request ]] && [[ -n "$api_endpoint" ]]; then
+        api_dynamic=()
+        api_dynamic_continue=()
+        while IFS=$'\t' read -r candidate description continuation; do
+          candidate="${candidate//:/\\:}"
+          description="${description//:/\\:}"
+          if [[ "$continuation" == continue ]]; then
+            api_dynamic_continue+=("$candidate:${description:-header}")
+          else
+            api_dynamic+=("$candidate:${description:-header}")
+          fi
+        done < <(command "${words[1]}" __complete api-parameter "$api_method" "$api_endpoint" header "${words[CURRENT]}" 2>/dev/null)
+        _describe -t parameters 'header' api_dynamic
+        _describe -t parameter-names 'header name' api_dynamic_continue -S ''
+        return
+      fi
+      ;;
+    --proxied|--cache|--enabled) _values 'boolean' $boolean_values; return;;
+    --ttl)
+      if [[ "${words[2]}" == dns ]]; then
+        _values 'DNS TTL' $dns_ttl_values
+      else
+        _values 'TTL' $ttl_values
+      fi
+      return
+      ;;
+    --retry) _values 'retry count' $retry_values; return;;
+    --status-code) _values 'redirect status' $redirect_status_values; return;;
+    --account|--account-id)
+      resource_dynamic=()
+      while IFS=$'\t' read -r candidate description; do
+        candidate="${candidate//:/\\:}"
+        description="${description//:/\\:}"
+        resource_dynamic+=("$candidate:${description:-Cloudflare account}")
+      done < <(command "${words[1]}" __complete account "${words[CURRENT]}" 2>/dev/null)
+      _describe -t accounts 'Cloudflare account' resource_dynamic
+      return
+      ;;
+    --scope|--target)
+      if [[ "$command" == settings || "$command" == setting ]]; then
+        _cf_settings_scope_targets
+        return
+      fi
+      ;;
+    --max-pages) _values 'page limit' $max_pages_values; return;;
+    --edge-ttl|--stale-while-revalidate|--stale-if-error)
+      _values 'seconds' $wordpress_seconds_values
+      return
+      ;;
+    -o|--output|--file|--path) _files; return;;
+    -d|--data)
+      if [[ "$command" == api || "$command" == request ]]; then
+        if [[ "${words[CURRENT]}" == @* ]]; then
+          _files -P '@'
+        elif [[ -n "$api_endpoint" ]]; then
+          api_dynamic=()
+          while IFS=$'\t' read -r candidate description; do
+            candidate="${candidate//:/\\:}"
+            description="${description//:/\\:}"
+            api_dynamic+=("$candidate:${description:-JSON body template}")
+          done < <(command "${words[1]}" __complete api-body "$api_method" "$api_endpoint" "${words[CURRENT]}" 2>/dev/null)
+          _describe -t request-bodies 'JSON request body' api_dynamic
+        fi
+      elif [[ "${words[CURRENT]}" == @* ]]; then
+        _files -P '@'
+      fi
+      return
+      ;;
+    --data-binary|--params|--parameters|--action-parameters)
+      [[ "${words[CURRENT]}" == @* ]] && _files -P '@'
+      return
+      ;;
+  esac
+
+  if [[ "$command" == api || "$command" == request ]]; then
+    case "${words[CURRENT]}" in
+      --query=*|--header=*)
+        if [[ "${words[CURRENT]}" == --query=* ]]; then
+          option_prefix='--query='
+          subcommand=query
+        else
+          option_prefix='--header='
+          subcommand=header
+        fi
+        api_dynamic=()
+        api_dynamic_continue=()
+        while IFS=$'\t' read -r candidate description continuation; do
+          candidate="${candidate//:/\\:}"
+          description="${description//:/\\:}"
+          if [[ "$continuation" == continue ]]; then
+            api_dynamic_continue+=("$option_prefix$candidate:${description:-$subcommand}")
+          else
+            api_dynamic+=("$option_prefix$candidate:${description:-$subcommand}")
+          fi
+        done < <(command "${words[1]}" __complete api-parameter "$api_method" "$api_endpoint" "$subcommand" "${words[CURRENT]#*=}" 2>/dev/null)
+        _describe -t parameters "$subcommand" api_dynamic
+        _describe -t parameter-names "$subcommand name" api_dynamic_continue -S ''
+        return
+        ;;
+      --data=*)
+        option_prefix='--data='
+        if [[ "${words[CURRENT]#*=}" == @* ]]; then
+          _files -P "$option_prefix@"
+          return
+        fi
+        api_dynamic=()
+        while IFS=$'\t' read -r candidate description; do
+          candidate="${candidate//:/\\:}"
+          description="${description//:/\\:}"
+          api_dynamic+=("$option_prefix$candidate:${description:-JSON body template}")
+        done < <(command "${words[1]}" __complete api-body "$api_method" "$api_endpoint" "${words[CURRENT]#*=}" 2>/dev/null)
+        _describe -t request-bodies 'JSON request body' api_dynamic
+        return
+        ;;
+    esac
+  fi
+
+  case "$command" in
+    user)
+      if (( CURRENT == 3 )); then
+        _values 'user command' list get compare create copy-permissions permissions --help -h
+        return
+      fi
+      local user_action="${words[3]}"
+      local -a user_options
+      if [[ "$user_action" == permissions ]]; then
+        if (( CURRENT == 4 )); then
+          _values 'permission command' list get add --help -h
+          return
+        fi
+        user_action="permissions ${words[4]}"
+      fi
+      case "${words[CURRENT-1]}" in
+        --copy-permissions|--permission|--zone|--resource-group) return;;
+        --scope) _values 'permission scope' account; return;;
+      esac
+      case "${words[CURRENT]}" in
+        --copy-permissions=*|--permission=*|--zone=*|--resource-group=*) return;;
+        --scope=*) compadd -P '--scope=' account; return;;
+      esac
+      user_options=(
+        '--account:Account ID or name' '--account-id:Account ID or name'
+        '--json:Print structured results' '--help:Show help' '-h:Show help'
+      )
+      case "$user_action" in
+        create)
+          user_options+=('--copy-permissions:Source member email' '--dry-run:Preview policies and groups' '-n:Preview policies and groups' '--skip-email:Add immediately (Enterprise)')
+          ;;
+        copy-permissions)
+          user_options+=('--replace:Match source policies and groups' '--dry-run:Preview policy and group changes' '-n:Preview policy and group changes')
+          ;;
+        'permissions add')
+          user_options+=('--permission:Permission name or ID (repeatable)' '--scope:Account scope' '--zone:Zone name or ID (repeatable)' '--resource-group:Resource group ID (repeatable)' '--dry-run:Preview permission changes' '-n:Preview permission changes')
+          ;;
+        list|get|compare|'permissions list'|'permissions get') ;;
+        *) return;;
+      esac
+      _describe -t options 'user option' user_options
+      ;;
+    auth)
+      if (( CURRENT == 3 )); then
+        _values 'authentication command' $auth_commands
+      elif [[ "${words[3]}" == verify ]]; then
+        _describe -t options 'authentication option' auth_verify_options
+      fi
+      ;;
+    use)
+      if (( CURRENT == 3 )); then
+        resource_dynamic=()
+        while IFS=$'\t' read -r candidate description; do
+          candidate="${candidate//:/\\:}"
+          description="${description//:/\\:}"
+          resource_dynamic+=("$candidate:${description:-Cloudflare account}")
+        done < <(command "${words[1]}" __complete account "${words[CURRENT]}" 2>/dev/null)
+        _describe -t accounts 'Cloudflare account' resource_dynamic
+        _values 'use option' --clear --help
+      fi
+      ;;
+    list|lists)
+      if (( CURRENT == 3 )); then
+        _values 'Rules Lists command' $list_actions
+        _describe -t options 'Rules List option' list_common_options
+        return
+      fi
+      action="${words[3]}"
+      list_account_ref=""
+      for (( index = 3; index <= $#words; index++ )); do
+        word="${words[index]}"
+        case "$word" in
+          --account|--account-id)
+            (( index < $#words )) && list_account_ref="${words[index+1]}"
+            ;;
+          --account=*|--account-id=*) list_account_ref="${word#*=}";;
+        esac
+      done
+      if [[ "$action" == items || "$action" == item ]]; then
+        if (( CURRENT == 4 )); then
+          _values 'Rules List items command' $list_item_actions
+          return
+        fi
+        subcommand="${words[4]}"
+        if (( CURRENT == 5 )) && [[ "${words[CURRENT]}" != -* ]]; then
+          resource_dynamic=()
+          while IFS=$'\t' read -r candidate description; do
+            candidate="${candidate//:/\\:}"
+            description="${description//:/\\:}"
+            resource_dynamic+=("$candidate:${description:-Rules List}")
+          done < <(command "${words[1]}" __complete rules-list "$list_account_ref" "${words[CURRENT]}" 2>/dev/null)
+          _describe -t rules-lists 'Rules List' resource_dynamic
+          return
+        fi
+        case "$subcommand" in
+          list|ls) list_options=("${list_items_read_options[@]}");;
+          get|show) list_options=("${list_common_options[@]}");;
+          add|create) list_options=("${list_items_write_options[@]}");;
+          replace|set) list_options=("${list_items_replace_options[@]}");;
+          delete|del|rm|clear) list_options=("${list_items_delete_options[@]}");;
+        esac
+        _describe -t options 'Rules List item option' list_options
+        return
+      fi
+      case "$action" in
+        get|show|update|set|delete|del|rm)
+          if (( CURRENT == 4 )) && [[ "${words[CURRENT]}" != -* ]]; then
+            resource_dynamic=()
+            while IFS=$'\t' read -r candidate description; do
+              candidate="${candidate//:/\\:}"
+              description="${description//:/\\:}"
+              resource_dynamic+=("$candidate:${description:-Rules List}")
+            done < <(command "${words[1]}" __complete rules-list "$list_account_ref" "${words[CURRENT]}" 2>/dev/null)
+            _describe -t rules-lists 'Rules List' resource_dynamic
+            return
+          fi
+          ;;
+      esac
+      case "$action" in
+        list|ls|get|show|status) list_options=("${list_common_options[@]}");;
+        create|add|update|set) list_options=("${list_create_options[@]}");;
+        delete|del|rm) list_options=("${list_delete_options[@]}");;
+      esac
+      if [[ "$action" == create || "$action" == add ]] && (( CURRENT == 5 )) \
+        && [[ "${words[CURRENT]}" != -* ]]; then
+        _values 'Rules List kind' $list_kind_values
+      else
+        _describe -t options 'Rules List option' list_options
+      fi
+      ;;
+    settings|setting)
+      if (( CURRENT == 3 )); then
+        _values 'settings command' $settings_actions
+        return
+      fi
+      action="${words[3]}"
+      if [[ "$action" == baseline ]]; then
+        if (( CURRENT == 4 )); then
+          _values 'baseline command' $settings_baseline_actions
+          return
+        fi
+        subcommand="${words[4]}"
+        if (( CURRENT == 5 )) && [[ "${words[CURRENT]}" != -* ]]; then
+          _files
+          return
+        fi
+        case "$subcommand" in
+          create) _describe -t options 'baseline creation option' settings_baseline_create_options;;
+          apply)
+            if (( CURRENT >= 6 )) && [[ "${words[CURRENT]}" != -* ]]; then
+              _cf_settings_scope_targets
+            else
+              _describe -t options 'baseline apply option' settings_baseline_apply_options
+            fi
+            ;;
+          validate|show) _describe -t options 'baseline option' settings_baseline_read_options;;
+        esac
+        return
+      fi
+      case "$action" in
+        get|show)
+          if (( CURRENT == 4 )) && [[ "${words[CURRENT]}" != -* ]]; then
+            _values 'setting path or descendant selector' $settings_get_path_values
+            return
+          fi
+          ;;
+        find)
+          if (( CURRENT == 4 )) && [[ "${words[CURRENT]}" != -* ]]; then
+            _values 'setting path' $settings_path_values
+            return
+          fi
+          ;;
+      esac
+      if [[ "$action" == find ]] && (( CURRENT == 5 )); then
+        _values 'settings operator' $settings_operator_values
+        return
+      fi
+      if [[ "$action" == audit ]] && (( CURRENT == 4 )) && [[ "${words[CURRENT]}" != -* ]]; then
+        _files
+      elif [[ "$action" == audit ]]; then
+        _describe -t options 'settings audit option' settings_audit_options
+      else
+        _describe -t options 'settings option' settings_common_options
+      fi
+      ;;
+    completion|completions)
+      (( CURRENT == 3 )) && _values 'completion target' $completion_targets
+      ;;
+    api|request)
+      endpoint_position=3
+      case "${words[3]:u}" in
+        GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) endpoint_position=4;;
+      esac
+      if (( CURRENT < endpoint_position )); then
+        _values 'HTTP method' $methods
+      elif (( CURRENT == endpoint_position )); then
+        if [[ -n "${words[CURRENT]}" && "${words[CURRENT]}" == /* ]]; then
+          api_dynamic=()
+          api_dynamic_continue=()
+          api_dynamic_terminal=()
+          while IFS=$'\t' read -r candidate description continuation; do
+            description="${description//:/\\:}"
+            api_dynamic+=("$candidate:${description:-Cloudflare API endpoint}")
+            if [[ "$continuation" == continue ]]; then
+              api_dynamic_continue+=("$candidate:${description:-More endpoints}")
+            else
+              api_dynamic_terminal+=("$candidate:${description:-Cloudflare API endpoint}")
+            fi
+          done < <(command "${words[1]}" __complete api-path "$api_method" "${words[CURRENT]}" 2>/dev/null)
+          if (( ${#api_dynamic[@]} > 0 )); then
+            (( ${#api_dynamic_continue[@]} == 0 )) \
+              || _describe -t path-prefixes 'API path' api_dynamic_continue -S ''
+            (( ${#api_dynamic_terminal[@]} == 0 )) \
+              || _describe -t paths 'API path' api_dynamic_terminal
+          elif (( endpoint_position == 3 )); then
+            _describe -t api-starts 'HTTP method or API path' api_starts
+          else
+            _describe -t paths 'API path' api_paths
+          fi
+        elif (( endpoint_position == 3 )); then
+          _describe -t api-starts 'HTTP method or API path' api_starts
+        else
+          _describe -t paths 'API path' api_paths
+        fi
+      else
+        _describe -t options 'API option' api_options
+      fi
+      ;;
+    dns)
+	  local -a dns_backup_options dns_caa_actions dns_caa_bundles dns_caa_add_options dns_caa_get_options dns_caa_delete_options
+	  dns_backup_options=('--zone:Zone ID or name' '--file:Output file; defaults to <zone-or-host>.zone')
+	  dns_caa_actions=(
+		'add:Add a CAA record' 'create:Alias for add' 'get:List CAA records' 'list:Alias for get'
+		'ls:Alias for get' 'show:Alias for get' 'delete:Delete CAA records' 'del:Alias for delete'
+		'rm:Alias for delete' 'remove:Alias for delete'
+	  )
+	  dns_caa_bundles=(aws digicert google letsencrypt sectigo)
+	  dns_caa_add_options=(
+		'--zone:Zone ID or name' '--ttl:Record TTL' '--comment:Record comment' '--tag:Record metadata tag'
+		'--tags:Comma-separated record metadata tags' '--requested-by:Requester as Full Name <email>'
+		'--bundle:Built-in CAA issuer bundle' '--rrset:Add a distinct RRset member without prompting'
+		'--force:Skip duplicate records'
+	  )
+	  dns_caa_get_options=('--zone:Zone ID or name')
+	  dns_caa_delete_options=(
+		'--zone:Zone ID or name' '--bundle:Built-in CAA issuer bundle' '--all:Delete every CAA record at the owner'
+		'--yes:Delete without confirmation' '--force:Delete without confirmation' '-f:Delete without confirmation'
+	  )
+      if (( CURRENT == 3 )); then
+        _values 'DNS command' $dns_commands
+      else
+        subcommand="${words[3]}"
+        if [[ "$subcommand" == add ]]; then
+          dns_options+=(
+            '--requested-by:Requester as Full Name <email>'
+            '--rrset:Add a distinct RRset member without prompting'
+            '--force:Add without prompting; skip duplicates'
+          )
+        fi
+        if [[ "$subcommand" == import ]]; then
+          if (( CURRENT == 4 )); then
+            _describe -t values 'DNS import source' dns_import_sources
+          fi
+          if (( CURRENT == 4 )) && [[ "${words[CURRENT]}" != -* ]]; then
+            _files
+          fi
+          _describe -t options 'DNS import option' dns_import_options
+          return
+        fi
+		if [[ "$subcommand" == backup ]]; then
+		  _describe -t options 'DNS backup option' dns_backup_options
+		  return
+		fi
+		if [[ "$subcommand" == caa ]]; then
+		  if (( CURRENT == 4 )); then
+			_values 'CAA command' $dns_caa_actions
+			return
+		  fi
+		  action="${words[4]}"
+		  if [[ "${words[CURRENT-1]}" == --bundle ]]; then
+			_values 'CAA bundle' $dns_caa_bundles
+			return
+		  fi
+		  case "$action" in
+			add|create) _describe -t options 'CAA add option' dns_caa_add_options;;
+			get|list|ls|show) _describe -t options 'CAA get option' dns_caa_get_options;;
+			delete|del|rm|remove) _describe -t options 'CAA deletion option' dns_caa_delete_options;;
+		  esac
+		  return
+		fi
+        case "$subcommand" in
+          add|set)
+            if (( CURRENT == 5 )); then
+              if [[ "$subcommand" == add ]]; then
+                _values 'DNS record type' $record_types DUMMY
+              else
+                _values 'DNS record type' $record_types
+              fi
+            elif (( CURRENT == 6 )) && [[ "${words[5]:u}" == "IN" ]]; then
+              _values 'DNS record type' $record_types
+            elif (( CURRENT == 7 )) && [[ "${words[5]}" == <-> && "${words[6]:u}" == "IN" ]]; then
+              _values 'DNS record type' $record_types
+            elif { [[ "$subcommand" == add && "${words[5]:u}" == DUMMY ]] && (( CURRENT >= 6 )); } \
+              || { [[ "${words[5]:u}" == "IN" ]] && (( CURRENT >= 8 )); } \
+              || { [[ "${words[5]}" == <-> && "${words[6]:u}" == "IN" ]] && (( CURRENT >= 9 )); } \
+              || { [[ "${words[5]:u}" != "IN" && "${words[5]}" != <-> ]] && (( CURRENT >= 7 )); }; then
+              _describe -t options 'DNS option' dns_options
+            fi
+            ;;
+          get)
+            if (( CURRENT == 5 )) && [[ "${words[CURRENT]}" != -* ]]; then
+              _values 'DNS record type' $record_types
+            elif (( CURRENT >= 5 )); then
+              _describe -t options 'DNS option' dns_get_options
+            fi
+            ;;
+          delete|del|rm|remove)
+            if (( CURRENT == 5 )) && [[ "${words[CURRENT]}" != -* ]]; then
+              _values 'DNS record type' $record_types
+			elif (( CURRENT == 6 )) && [[ "${words[5]:u}" == "IN" ]]; then
+			  _values 'DNS record type' CAA
+			elif (( CURRENT == 7 )) && [[ "${words[5]}" == <-> && "${words[6]:u}" == "IN" ]]; then
+			  _values 'DNS record type' CAA
+            elif (( CURRENT >= 5 )); then
+              _describe -t options 'DNS deletion option' dns_delete_options
+            fi
+            ;;
+        esac
+      fi
+      ;;
+    cache)
+      if (( CURRENT == 3 )); then
+        _values 'cache resource' $cache_resources
+      elif [[ "${words[3]}" == rules || "${words[3]}" == rule ]]; then
+        if (( CURRENT == 4 )); then
+          _values 'cache rules command' $cache_rule_actions
+          return
+        fi
+        action="${words[4]}"
+        case "$action" in
+          list|ls|get|show) cache_options=("${cache_read_options[@]}");;
+          delete|del|rm) cache_options=("${cache_delete_options[@]}");;
+        esac
+        _describe -t options 'cache rule option' cache_options
+      elif [[ "${words[3]}" == wordpress || "${words[3]}" == wp ]]; then
+        if (( CURRENT == 4 )); then
+          _values 'WordPress cache command' $wordpress_actions
+          return
+        fi
+        action="${words[4]}"
+        case "$action" in
+          status|show) wordpress_options=("${wordpress_status_options[@]}");;
+          purge) wordpress_options=("${wordpress_purge_options[@]}");;
+          remove|uninstall|delete|del|rm) wordpress_options=("${wordpress_remove_options[@]}");;
+          plan|preview) wordpress_options=("${wordpress_plan_options[@]}");;
+        esac
+        _describe -t options 'WordPress cache option' wordpress_options
+      else
+        return
+      fi
+      ;;
+    kv)
+      if (( CURRENT == 3 )); then
+        _values 'KV command' $kv_actions
+      else
+        subcommand="${words[3]}"
+        case "$subcommand" in
+          namespaces|namespace|ns) kv_options=("${kv_namespace_actions[@]}" "${kv_account_options[@]}");;
+          list|ls|get) kv_options=("${kv_account_options[@]}");;
+          delete|del|rm|trunc|truncate) kv_options=("${kv_delete_options[@]}");;
+        esac
+        _describe -t options 'KV option' kv_options
+      fi
+      ;;
+  esac
+}
+
+compdef _cf cf
+# Go R2 completion. The shared _cf function continues to serve cf.
+
+_cf_go_r2_output() {
+  _alternative \
+    'stdout:standard output:(-)' \
+    'files:output file:_files'
+}
+
+_cf_go_r2() {
+  local action="${words[3]:l}"
+  local operation="${words[4]:l}"
+  local -a actions operations common
+
+  actions=(
+    'buckets:List R2 buckets'
+    'bucket:Alias for buckets'
+    'list:List objects in a bucket'
+    'ls:Alias for list'
+    'head:Show object metadata'
+    'get:Download an object'
+    'put:Upload an object'
+    'delete:Delete an object'
+    'del:Alias for delete'
+    'rm:Alias for delete'
+    'presign:Create a presigned S3 URL'
+    'help:Show R2 help'
+    '--help:Show R2 help'
+    '-h:Show R2 help'
+  )
+  operations=(
+    'get:Presign an object download'
+    'put:Presign an object upload'
+    'head:Presign an object metadata request'
+    'delete:Presign an object deletion'
+  )
+
+  if (( CURRENT == 3 )); then
+    _describe -t r2-actions 'R2 action' actions
+    return
+  fi
+  if [[ "$action" == presign ]] && (( CURRENT == 4 )); then
+    _describe -t r2-presign-operations 'R2 presign operation' operations
+    return
+  fi
+
+  common=(
+    '--account[Cloudflare account ID]:account ID:'
+    '--account-id[Cloudflare account ID]:account ID:'
+    '--jurisdiction[R2 jurisdiction]:jurisdiction:(default eu fedramp)'
+    '--retry[Retries after the initial request]:retry count:(0 1 2 3 5 10 20)'
+    '(-h --help)-h[Show R2 help]'
+    '(-h --help)--help[Show R2 help]'
+  )
+
+  case "$action" in
+    buckets|bucket)
+      _arguments -s -S \
+        '1:R2 command:(r2)' '2:R2 action:buckets' \
+        "${common[@]}" '--json[Print JSON]'
+      ;;
+    list|ls)
+      _arguments -s -S \
+        '1:R2 command:(r2)' '2:R2 action:(list ls)' '3:bucket name:' \
+        "${common[@]}" \
+        '--prefix[Restrict results to a key prefix]:prefix:' \
+        '--delimiter[Group keys by delimiter]:delimiter:' \
+        '--start-after[Start after this key]:key:' \
+        '--limit[Maximum results]:limit:(1 10 100 500 1000 10000)' \
+        '--json[Print JSON]'
+      ;;
+    head)
+      _arguments -s -S \
+        '1:R2 command:(r2)' '2:R2 action:head' '3:bucket name:' '4:object key:' \
+        "${common[@]}" \
+        '--if-match[Require this ETag]:ETag:' \
+        '--if-none-match[Require a different ETag]:ETag:' \
+        '--json[Print JSON]'
+      ;;
+    get)
+      _arguments -s -S \
+        '1:R2 command:(r2)' '2:R2 action:get' '3:bucket name:' '4:object key:' \
+        "${common[@]}" \
+        '(-o --output)-o[Write to a file]:output target:_cf_go_r2_output' \
+        '(-o --output)--output[Write to a file or - for stdout]:output target:_cf_go_r2_output' \
+        '--range[Download one byte range]:range:' \
+        '--if-match[Require this ETag]:ETag:' \
+        '--if-none-match[Require a different ETag]:ETag:'
+      ;;
+    put)
+      _arguments -s -S \
+        '1:R2 command:(r2)' '2:R2 action:put' '3:bucket name:' '4:object key:' \
+        "${common[@]}" \
+        '(--file --path --stdin)--file[Upload this file]:input file:_files' \
+        '(--file --path --stdin)--path[Alias for --file]:input file:_files' \
+        '(--file --path --stdin)--stdin[Read the object from stdin]' \
+        '--content-type[Object Content-Type]:media type:' \
+        '--cache-control[Object Cache-Control]:value:' \
+        '--content-disposition[Object Content-Disposition]:value:' \
+        '--content-encoding[Object Content-Encoding]:value:' \
+        '--content-language[Object Content-Language]:value:' \
+        '*--metadata[Object metadata key=value]:metadata:' \
+        '--storage-class[R2 storage class]:storage class:(standard infrequent-access)' \
+        '(--overwrite --if-match)--overwrite[Allow replacement of an existing object]' \
+        '(--overwrite --if-match)--if-match[Replace only this ETag]:ETag:' \
+        '(-n --dry-run)-n[Preview without signing or sending]' \
+        '(-n --dry-run)--dry-run[Preview without signing or sending]' \
+        '--json[Print JSON]'
+      ;;
+    delete|del|rm)
+      _arguments -s -S \
+        '1:R2 command:(r2)' '2:R2 action:(delete del rm)' '3:bucket name:' '4:object key:' \
+        "${common[@]}" \
+        '(-n --dry-run -y --yes)-n[Preview without signing or sending]' \
+        '(-n --dry-run -y --yes)--dry-run[Preview without signing or sending]' \
+        '(-n --dry-run -y --yes)-y[Confirm permanent deletion]' \
+        '(-n --dry-run -y --yes)--yes[Confirm permanent deletion]' \
+        '--json[Print JSON]'
+      ;;
+    presign)
+      local -a presign_options
+      presign_options=(
+        '--account[Cloudflare account ID]:account ID:'
+        '--account-id[Cloudflare account ID]:account ID:'
+        '--jurisdiction[R2 jurisdiction]:jurisdiction:(default eu fedramp)'
+        '--expires[Validity in seconds]:seconds:(60 300 900 3600 21600 86400 604800)'
+        '--json[Print JSON]'
+        '(-h --help)-h[Show R2 help]'
+        '(-h --help)--help[Show R2 help]'
+      )
+      if [[ "$operation" == put ]]; then
+        presign_options+=(
+          '--content-type[Required upload Content-Type]:media type:'
+          '(--overwrite --if-match)--overwrite[Allow replacement of an existing object]'
+          '(--overwrite --if-match)--if-match[Replace only this ETag]:ETag:'
+        )
+      fi
+      _arguments -s -S \
+        '1:R2 command:(r2)' '2:R2 action:presign' \
+        '3:operation:(get put head delete)' '4:bucket name:' '5:object key:' \
+        "${presign_options[@]}"
+      ;;
+  esac
+}
+
+_cf_go_base() {
+  local -a r2_command
+  if [[ "${words[2]:-}" == r2 ]]; then
+    _cf_go_r2
+    return
+  fi
+  (( $+functions[_cf] )) && _cf
+  if (( CURRENT == 2 )); then
+    r2_command=('r2:Work with R2 through its S3-compatible API')
+    _describe -t commands 'command' r2_command
+  fi
+}
+
+# The final compdef enables the complete cf command set.
+compdef _cf_go cf
+# Go Cloudflare user profile completion. The shared generated definition
+# remains the source of truth for commands in cf.
+
+_cf_go_profile() {
+  local action="${words[3]:l}"
+  local -a actions fields flags
+  actions=(
+    'get:Show the authenticated user profile'
+    'show:Alias for get'
+    'set:Update profile fields'
+  )
+  fields=(
+    'first_name=:Given name'
+    'last_name=:Family name'
+    'country=:Country'
+    'telephone=:Telephone number'
+    'zipcode=:Postal or ZIP code'
+  )
+  flags=(
+    '--json:Print JSON'
+    '--help:Show profile help'
+    '-h:Show profile help'
+  )
+
+  if (( CURRENT == 3 )); then
+    _describe -t profile-actions 'profile action' actions
+    _describe -t options 'profile option' flags
+    return
+  fi
+  if [[ "$action" == set && "${words[CURRENT]}" != -* ]]; then
+    _describe -t profile-fields 'profile field=value' fields
+  else
+    _describe -t options 'profile option' flags
+  fi
+}
+
+_cf_go_before_open() {
+  local -a profile_command
+  if [[ "${words[2]:-}" == profile ]]; then
+    _cf_go_profile
+    return
+  fi
+  _cf_go_base
+  if (( CURRENT == 2 )); then
+    profile_command=('profile:View or update the authenticated user profile')
+    _describe -t commands 'command' profile_command
+  fi
+}
+
+# The final compdef enables the complete cf command set.
+compdef _cf_go cf
+# Go Cloudflare dashboard completion. The shared generated definition
+# remains the source of truth for commands in cf.
+
+_cf_go_open() {
+  local -a destinations options zone_hints
+  destinations=(
+    'dns:Open DNS records'
+  )
+  options=(
+    '--help:Show open help'
+    '-h:Show open help'
+  )
+  zone_hints=()
+  if [[ -n "${CF_ZONE_ID:-}" ]]; then
+    zone_hints=("${CF_ZONE_ID}:Configured default zone")
+  fi
+
+  if (( CURRENT == 3 )); then
+    (( ${#zone_hints} )) && _describe -t zones 'zone' zone_hints
+    _describe -t options 'option' options
+    return
+  fi
+  if (( CURRENT == 4 )); then
+    _describe -t destinations 'dashboard destination' destinations
+    _describe -t options 'option' options
+  fi
+}
+
+_cf_go() {
+  local -a open_command
+  if [[ "${words[2]:-}" == zone ]]; then
+    _cf_go_zone
+    return
+  fi
+  if [[ "${words[2]:-}" == waf ]]; then
+    _cf_go_waf
+    return
+  fi
+  if [[ "${words[2]:-}" == aig ]]; then
+    _cf_go_aig
+    return
+  fi
+  if [[ "${words[2]:-}" == open ]]; then
+    _cf_go_open
+    return
+  fi
+  _cf_go_before_open
+  if (( CURRENT == 2 )); then
+    open_command=('open:Open a zone in the Cloudflare dashboard' 'aig:Manage AI Gateway and billing' 'waf:Manage WAF rules across an account' 'zone:Manage a zone subscription plan')
+    _describe -t commands 'command' open_command
+  fi
+}
+
+# The final compdef enables the complete cf command set.
+compdef _cf_go cf
+
+# AI Gateway management and account billing.
+_cf_go_aig() {
+  local action_index=3 action previous="${words[CURRENT-1]}" candidate description
+  local -a actions billing_actions flags fields accounts
+  billing_actions=(balance credits topup topup-status topup-limits invoices invoice-preview usage auto-topup)
+  actions=(list ls get show create add update set delete del rm url billing $billing_actions)
+  flags=('--account:Account ID or name' '--account-id:Account ID or name' '--json:Print JSON' '--help:Show help' '-h:Show help')
+  if [[ "${words[3]:-}" == billing ]]; then
+    action_index=4
+    actions=($billing_actions)
+  fi
+  if (( CURRENT == action_index )); then
+    _values 'AI Gateway command' $actions
+    _describe -t options 'option' flags
+    return
+  fi
+  action="${words[action_index]}"
+  case "$previous" in
+    --account|--account-id)
+      while IFS=$'\t' read -r candidate description; do
+        accounts+=("${candidate//:/\:}:${description//:/\:}")
+      done < <(command "${words[1]}" __complete account "${words[CURRENT]}" 2>/dev/null)
+      _describe -t accounts 'Cloudflare account' accounts
+      return;;
+    --type) _values 'invoice type' all auto manual; return;;
+    --group) _values 'usage grouping' day hour; return;;
+    --payment-method|--start|--end|--search|--page|--per-page) return;;
+  esac
+  case "$action" in
+    list|ls) flags+=('--search:Search gateways' '--page:Page number' '--per-page:Gateways per page');;
+    delete|del|rm) flags+=('--yes:Delete without prompting' '--force:Delete without prompting' '-f:Delete without prompting');;
+    topup) flags+=('--payment-method:Payment method ID' '--yes:Top up without prompting' '-y:Top up without prompting');;
+    invoices) flags+=('--type:Invoice type');;
+    usage) flags+=('--group:Usage grouping' '--start:Start time' '--end:End time');;
+    create|add|update|set)
+      if (( CURRENT > action_index+1 )) && [[ "${words[CURRENT]}" != -* ]]; then
+        fields=(authentication= byok_only= collect_logs= cache_ttl= cache_invalidate_on_update= rate_limiting_interval= rate_limiting_limit= rate_limiting_technique= workers_ai_billing_mode=unified workers_ai_billing_mode=postpaid retry_backoff= retry_delay= retry_max_attempts= log_management= log_management_strategy= logpush= logpush_public_key= store_id= zdr=)
+        if [[ "$action" == update || "$action" == set ]]; then
+          fields+=(dlp= guardrails= otel= spend_limits= stripe= log_classification=)
+        fi
+        _values 'gateway setting' $fields
+        return
+      fi
+      ;;
+  esac
+  _describe -t options 'AI Gateway option' flags
+}
+
+# Inspect or deploy managed WAF rules across an account.
+_cf_go_waf() {
+  local previous="${words[CURRENT-1]}" candidate description token
+  local i skip_value=0 has_ruleset=0
+  local -a flags accounts
+  if (( CURRENT == 3 )); then
+    _values 'WAF command' managed
+    return
+  fi
+  [[ "${words[3]:-}" == managed ]] || return
+  if (( CURRENT == 4 )); then
+    _values 'managed WAF command' get add
+    return
+  fi
+  [[ "${words[4]:-}" == add || "${words[4]:-}" == get ]] || return
+  case "$previous" in
+    --account|--account-id)
+      while IFS=$'\t' read -r candidate description; do
+        accounts+=("${candidate//:/\\:}:${description//:/\\:}")
+      done < <(command "${words[1]}" __complete account "${words[CURRENT]}" 2>/dev/null)
+      _describe -t accounts 'Cloudflare account' accounts
+      return;;
+    --rule|--exclude) return;;
+  esac
+  for ((i=5; i<CURRENT; i++)); do
+    token="${words[i]}"
+    if (( skip_value )); then
+      skip_value=0
+      continue
+    fi
+    case "$token" in
+      --account|--account-id|--rule|--exclude) skip_value=1;;
+      -*) ;;
+      *) has_ruleset=1;;
+    esac
+  done
+  if (( ! has_ruleset )); then
+    _values 'managed ruleset' cloudflare owasp
+  fi
+  flags=('--account:Account ID or name' '--account-id:Account ID or name' '--exclude:Zone name or ID to omit (repeatable)' '--json:Print structured results' '--help:Show help' '-h:Show help')
+  if [[ "${words[4]}" == add ]]; then
+    flags+=('--rule:Managed rule ID (repeatable)' '--dry-run:Preview without writes' '-n:Preview without writes' '--yes:Skip confirmation' '-y:Skip confirmation')
+  fi
+  _describe -t options 'WAF option' flags
+}
+
+# Read or change a zone's subscription plan; rate IDs are suggested offline.
+_cf_go_zone() {
+  local token candidate description i skip_value=0 after_separator=0
+  local -a positionals accounts flags
+  positionals=()
+  for ((i=3; i<CURRENT; i++)); do
+    token="${words[i]}"
+    if (( skip_value )); then
+      skip_value=0
+      continue
+    fi
+    if (( after_separator )); then
+      positionals+=("$token")
+      continue
+    fi
+    case "$token" in
+      --) after_separator=1;;
+      --account|--account-id) skip_value=1;;
+      -*) ;;
+      *) positionals+=("$token");;
+    esac
+  done
+  if (( skip_value )); then
+    while IFS=$'\t' read -r candidate description; do
+      accounts+=("${candidate//:/\\:}:${description//:/\\:}")
+    done < <(command "${words[1]}" __complete account "${words[CURRENT]}" 2>/dev/null)
+    _describe -t accounts 'Cloudflare account' accounts
+    return
+  fi
+  if [[ "${words[CURRENT]}" != -* ]]; then
+    case "${#positionals}" in
+      1) _values 'zone action' get set;;
+      2) [[ "${positionals[2]}" == get || "${positionals[2]}" == set ]] && _values 'zone property' rate plan;;
+      3)
+        if [[ "${positionals[2]}" == set && ( "${positionals[3]}" == rate || "${positionals[3]}" == plan ) ]]; then
+          _values 'rate plan' free lite pro pro_plus business enterprise partners_free partners_pro partners_business partners_enterprise
+        fi
+        ;;
+    esac
+  fi
+  if (( ! after_separator )); then
+    flags=('--account:Account ID or name' '--account-id:Account ID or name' '--json:Print structured results' '--help:Show help' '-h:Show help')
+    if [[ "${positionals[2]:-}" != get ]]; then
+      flags+=('--dry-run:Preview without writes' '-n:Preview without writes' '--yes:Skip confirmation' '-y:Skip confirmation')
+    fi
+    _describe -t options 'zone option' flags
+  fi
+}

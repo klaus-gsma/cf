@@ -1,0 +1,44 @@
+Manage a fail-closed Cloudflare cache policy for anonymous WordPress HTML.
+
+Usage:
+  cf cache wordpress plan HOST [HOST ...] [options]
+  cf cache wordpress apply HOST [HOST ...] [options]
+  cf cache wordpress status --zone <zone-name|zone-id> [--json]
+  cf cache wordpress purge [HOST ...] --zone <zone-name|zone-id>
+  cf cache wordpress remove --zone <zone-name|zone-id> [--dry-run|--yes]
+
+Commands:
+  plan       Show the generated request and response rules without changing Cloudflare.
+  apply      Create or update the four managed rules. The host list is authoritative.
+  status     Show managed-rule health, IDs, hosts, and effective edge TTLs.
+  purge      Purge every supplied host, or the currently managed hosts when omitted.
+  remove     Remove only rules managed by this command. Requires --yes to mutate.
+
+Policy options for plan/apply:
+  --zone <id|name>                    Explicit zone; otherwise detect it from HOST.
+  --edge-ttl <seconds>                Fresh edge lifetime (default: 900).
+  --stale-while-revalidate <seconds>  Serve stale while refreshing (default: 30).
+  --stale-if-error <seconds>          Serve stale on origin errors (default: 86400).
+  --bypass-cookie <prefix>            Bypass requests containing this cookie prefix.
+                                      Repeatable; WordPress and WooCommerce defaults apply.
+  --bypass-path <path-prefix>         Bypass this URL path prefix. Repeatable.
+  --purge                             Purge managed hosts after a successful apply.
+  --dry-run                           Alias for plan when used with apply.
+  --json                              Emit machine-readable JSON.
+
+Removal options:
+  --dry-run, -n                       Preview managed rules that would be removed.
+  --yes, -y                           Confirm managed-rule removal.
+
+Environment defaults:
+  CF_WORDPRESS_EDGE_TTL
+  CF_WORDPRESS_STALE_WHILE_REVALIDATE
+  CF_WORDPRESS_STALE_IF_ERROR
+
+Safety model:
+  Only GET, HEAD, and Cloudflare's internal PURGE candidates are considered. Dynamic
+  WordPress and WooCommerce paths, authorization, and session cookies bypass cache.
+  Query-string normalization belongs to the Worker; every parameter remaining on its
+  fetch URL stays in Cloudflare's cache key. Origin responses are cached only when
+  they are 200 HTML (or a 304 revalidation), set no cookie, and are not private or
+  no-store.

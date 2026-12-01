@@ -1,0 +1,10 @@
+Select the default Cloudflare account used by account-scoped commands.
+
+Usage:
+  cf use
+  cf use <account-id|account-name>
+  cf use --clear
+
+The selection is stored as CF_ACCOUNT_ID in the configured .env file. Set
+CF_CONFIG_FILE to use another file. An explicitly exported CF_ACCOUNT_ID still
+takes precedence over the stored selection.

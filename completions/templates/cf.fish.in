@@ -1,0 +1,399 @@
+complete -c cf -f
+
+function __cf_api_target_position
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    if test "$token_count" -eq 2
+        return 0
+    end
+    if test "$token_count" -eq 3; and contains -- (string upper -- "$tokens[3]") @@METHOD_WORDS@@
+        return 0
+    end
+    return 1
+end
+
+function __cf_api_method
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    set -l method GET
+    set -l explicit_method 0
+    set -l has_body 0
+    if test "$token_count" -ge 3; and contains -- (string upper -- "$tokens[3]") @@METHOD_WORDS@@
+        set method (string upper -- "$tokens[3]")
+        set explicit_method 1
+    end
+    if test "$token_count" -ge 3
+        for index in (seq 3 $token_count)
+            switch "$tokens[$index]"
+                case '-X' '--method'
+                    set -l next_index (math $index + 1)
+                    if test "$next_index" -le "$token_count"
+                        set method $tokens[$next_index]
+                        set explicit_method 1
+                    end
+                case '--method=*'
+                    set method (string replace -- '--method=' '' "$tokens[$index]")
+                    set explicit_method 1
+                case '-d' '--data' '--data=*' '--data-binary' '--data-binary=*' '-F' '--form' '--form=*'
+                    set has_body 1
+            end
+        end
+    end
+    if test "$explicit_method" -eq 0; and test "$has_body" -eq 1
+        set method POST
+    end
+    string upper -- "$method"
+end
+
+function __cf_api_endpoint
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    if test "$token_count" -ge 4; and contains -- (string upper -- "$tokens[3]") @@METHOD_WORDS@@
+        printf '%s\n' "$tokens[4]"
+    else if test "$token_count" -ge 3
+        printf '%s\n' "$tokens[3]"
+    end
+end
+
+function __cf_api_targets
+    set -l tokens (commandline -opc)
+    set -l current (commandline -ct)
+    set -l token_count (count $tokens)
+    set -l explicit_method 0
+    if test "$token_count" -ge 3; and contains -- (string upper -- "$tokens[3]") @@METHOD_WORDS@@
+        set explicit_method 1
+    end
+
+@@FISH_API_TARGETS@@
+
+    command "$tokens[1]" __complete api-path (__cf_api_method) "$current" 2>/dev/null \
+        | command cut -f 1,2
+end
+
+function __cf_api_parameters
+    set -l location $argv[1]
+    set -l tokens (commandline -opc)
+    set -l endpoint (__cf_api_endpoint)
+    set -l current (string replace -- "--$location=" '' (commandline -ct))
+    test -n "$endpoint"; or return
+    command "$tokens[1]" __complete api-parameter (__cf_api_method) "$endpoint" "$location" "$current" 2>/dev/null \
+        | command cut -f 1,2
+end
+
+function __cf_api_bodies
+    set -l tokens (commandline -opc)
+    set -l endpoint (__cf_api_endpoint)
+    set -l current (string replace -- '--data=' '' (commandline -ct))
+    test -n "$endpoint"; or return
+    string match -q '@*' -- "$current"; and return
+    command "$tokens[1]" __complete api-body (__cf_api_method) "$endpoint" "$current" 2>/dev/null \
+        | command cut -f 1,2
+end
+
+function __cf_accounts
+    set -l tokens (commandline -opc)
+    command "$tokens[1]" __complete account (commandline -ct) 2>/dev/null
+end
+
+function __cf_command_account_ref
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    if test "$token_count" -ge 3
+        for index in (seq 3 $token_count)
+            switch "$tokens[$index]"
+                case '--account' '--account-id'
+                    set -l next_index (math $index + 1)
+                    if test "$next_index" -le "$token_count"
+                        printf '%s\n' "$tokens[$next_index]"
+                        return
+                    end
+                case '--account=*' '--account-id=*'
+                    string replace -r '^--account(-id)?=' '' -- "$tokens[$index]"
+                    return
+            end
+        end
+    end
+end
+
+function __cf_rules_lists
+    set -l tokens (commandline -opc)
+    set -l account_ref (__cf_command_account_ref)
+    if not set -q account_ref[1]
+        set account_ref ''
+    end
+    command "$tokens[1]" __complete rules-list "$account_ref" (commandline -ct) 2>/dev/null
+end
+
+function __cf_settings_scope_targets
+    set -l current (commandline -ct)
+    string match -q '$*' -- "$current"; or return
+    set -l tokens (commandline -opc)
+    set -l account_ref (__cf_command_account_ref)
+    if not set -q account_ref[1]
+        set account_ref ''
+    end
+    set -l prefix (string sub -s 2 -- "$current")
+    command "$tokens[1]" __complete hostname-list "$account_ref" "$prefix" 2>/dev/null \
+        | while read -l candidate description
+            printf '$%s\t%s\n' "$candidate" "$description"
+        end
+end
+
+function __cf_use_account_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = use
+end
+
+function __cf_list_ref_position
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    test "$token_count" -ge 3; or return 1
+    contains -- "$tokens[2]" list lists; or return 1
+    if test "$token_count" -eq 3; and contains -- "$tokens[3]" get show update set delete del rm
+        return 0
+    end
+    if test "$token_count" -eq 4; and contains -- "$tokens[3]" items item; and contains -- "$tokens[4]" list ls get show add create replace set delete del rm clear
+        return 0
+    end
+    return 1
+end
+
+function __cf_list_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and contains -- "$tokens[2]" list lists
+end
+
+function __cf_list_item_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" items item
+end
+
+function __cf_list_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" $argv
+end
+
+function __cf_list_item_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" items item; and contains -- "$tokens[4]" $argv
+end
+
+function __cf_list_kind_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" create add
+end
+
+function __cf_settings_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and contains -- "$tokens[2]" settings setting
+end
+
+function __cf_settings_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and contains -- "$tokens[2]" settings setting; and contains -- "$tokens[3]" $argv
+end
+
+function __cf_settings_baseline_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline
+end
+
+function __cf_settings_baseline_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and contains -- "$tokens[4]" $argv
+end
+
+function __cf_settings_get_path_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and contains -- "$tokens[3]" get show
+end
+
+function __cf_settings_find_path_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = find
+end
+
+function __cf_settings_operator_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = find
+end
+
+function __cf_settings_audit_file_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = audit
+end
+
+function __cf_settings_baseline_file_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and contains -- "$tokens[4]" create apply validate show
+end
+
+function __cf_settings_baseline_apply_target_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 5; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and test "$tokens[4]" = apply
+end
+
+function __cf_dns_type_position
+    set -l tokens (commandline -opc)
+	test "$tokens[2]" = dns; and contains -- "$tokens[3]" add get set delete del rm remove; or return 1
+    set -l token_count (count $tokens)
+    if test "$token_count" -eq 4
+        return 0
+    end
+    if test "$token_count" -eq 5; and test (string upper -- "$tokens[5]") = IN
+        return 0
+    end
+    test "$token_count" -eq 6; and string match -qr '^[0-9]+$' -- "$tokens[5]"; and test (string upper -- "$tokens[6]") = IN
+end
+
+function __cf_dns_dummy_type_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = add
+end
+
+complete -c cf -n __cf_dns_dummy_type_position -a DUMMY -d 'Shorthand for A 192.0.2.1'
+
+function __cf_dns_options_position
+    set -l tokens (commandline -opc)
+    set -l token_count (count $tokens)
+    test "$token_count" -ge 3; or return 1
+    test "$tokens[2]" = dns; or return 1
+    switch "$tokens[3]"
+        case add set
+            if test "$tokens[3]" = add; and test "$token_count" -ge 5; and test (string upper -- "$tokens[5]") = DUMMY
+                return 0
+            end
+            if test "$token_count" -ge 5; and test (string upper -- "$tokens[5]") = IN
+                test "$token_count" -ge 7
+                return
+            end
+            if test "$token_count" -ge 6; and string match -qr '^[0-9]+$' -- "$tokens[5]"; and test (string upper -- "$tokens[6]") = IN
+                test "$token_count" -ge 8
+                return
+            end
+            test "$token_count" -ge 6
+        case get
+            test "$token_count" -ge 4
+		case delete del rm remove
+            test "$token_count" -ge 4
+        case '*'
+            return 1
+    end
+end
+
+@@FISH_COMPLETIONS@@
+
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add' -l requested-by -r -d 'Requester as Full Name <email>'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add' -l rrset -d 'Add a distinct RRset member without prompting'
+complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add' -l force -d 'Add without prompting; skip duplicates'
+
+function __cf_dns_delete_options_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and contains -- "$tokens[3]" delete del rm remove
+end
+
+function __cf_dns_import_file_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -eq 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = import
+end
+
+function __cf_dns_import_options_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = import
+end
+
+complete -c cf -n '__cf_dns_delete_options_position' -l include-subdomains -d 'Also delete descendant owner names'
+complete -c cf -n '__cf_dns_delete_options_position' -l yes -d 'Delete without confirmation'
+complete -c cf -n '__cf_dns_import_file_position' -F -d 'Zone file'
+complete -c cf -n '__cf_dns_import_file_position' -a '-' -d 'Read zone text from stdin'
+complete -c cf -n '__cf_dns_import_options_position' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_import_options_position' -l proxy -d 'Proxy eligible records'
+complete -c cf -n '__cf_dns_import_options_position' -l no-proxy -d 'Keep records DNS-only'
+complete -c cf -n '__cf_dns_import_options_position' -l proxied -r -a 'true false' -d 'Proxy eligible records'
+complete -c cf -n '__cf_dns_import_options_position' -l comment -r -d 'Comment appended to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l requested-by -r -d 'Requester applied to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l tag -r -d 'Metadata tag appended to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l tags -r -d 'Comma-separated metadata tags appended to every imported record'
+complete -c cf -n '__cf_dns_import_options_position' -l rrset -d 'Add distinct RRset members; fail on conflicts'
+complete -c cf -n '__cf_dns_import_options_position' -l force -d 'Skip conflicts and continue'
+complete -c cf -n '__cf_dns_import_options_position' -l replace-rrset -d 'Replace existing RRsets'
+complete -c cf -n '__cf_dns_import_options_position' -l dry-run -d 'Show the complete plan without writing'
+complete -c cf -n '__cf_dns_import_options_position' -l yes -d 'Skip the final confirmation'
+
+function __cf_dns_backup_options_position
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = backup
+end
+
+function __cf_dns_caa_needs_action
+	set -l tokens (commandline -opc)
+	test (count $tokens) -eq 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa
+end
+
+function __cf_dns_caa_action_is
+	set -l tokens (commandline -opc)
+	test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv
+end
+
+complete -c cf -n '__cf_dns_backup_options_position' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_backup_options_position' -l file -r -F -d 'Output file; defaults to <zone-or-host>.zone'
+complete -c cf -n '__cf_dns_caa_needs_action' -a 'add create' -d 'Add a CAA record'
+complete -c cf -n '__cf_dns_caa_needs_action' -a 'get list ls show' -d 'List CAA records'
+complete -c cf -n '__cf_dns_caa_needs_action' -a 'delete del rm remove' -d 'Delete CAA records'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l ttl -r -a 'auto 60 120 300 600 1800 3600' -d 'Record TTL'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l comment -r -d 'Record comment'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l tag -r -d 'Record metadata tag'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l tags -r -d 'Comma-separated record metadata tags'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l requested-by -r -d 'Requester as Full Name <email>'
+complete -c cf -n '__cf_dns_caa_action_is add create delete del rm remove' -l bundle -r -a 'aws digicert google letsencrypt sectigo' -d 'Built-in CAA issuer bundle'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l rrset -d 'Add a distinct RRset member without prompting'
+complete -c cf -n '__cf_dns_caa_action_is add create' -l force -d 'Skip duplicate records'
+complete -c cf -n '__cf_dns_caa_action_is get list ls show delete del rm remove' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -l all -d 'Delete every CAA record at the owner'
+complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -l yes -d 'Delete without confirmation'
+complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -s f -l force -d 'Delete without confirmation'
+
+function __cf_user_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = user
+end
+function __cf_user_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and test "$tokens[2]" = user; and contains -- "$tokens[3]" $argv
+end
+function __cf_user_permission_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and test "$tokens[2]" = user; and test "$tokens[3]" = permissions
+end
+function __cf_user_permission_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and test "$tokens[2]" = user; and test "$tokens[3]" = permissions; and contains -- "$tokens[4]" $argv
+end
+function __cf_user_command_position
+    __cf_user_action_is list get compare create copy-permissions; or __cf_user_permission_action_is list get add
+end
+function __cf_user_write_position
+    __cf_user_action_is create copy-permissions; or __cf_user_permission_action_is add
+end
+complete -c cf -n __cf_user_action_position -a list -d 'List account members'
+complete -c cf -n __cf_user_action_position -a get -d 'Inspect member policies and groups'
+complete -c cf -n __cf_user_action_position -a compare -d 'Compare assigned policies and groups'
+complete -c cf -n __cf_user_action_position -a create -d 'Create an account member with copied access'
+complete -c cf -n __cf_user_action_position -a copy-permissions -d 'Copy policies and groups to an existing member'
+complete -c cf -n __cf_user_action_position -a permissions -d 'Inspect or assign permissions'
+complete -c cf -n __cf_user_permission_action_position -a list -d 'Search the permission catalog'
+complete -c cf -n __cf_user_permission_action_position -a get -d 'Inspect a permission and its scopes'
+complete -c cf -n __cf_user_permission_action_position -a add -d 'Add scoped permissions to a member'
+complete -c cf -n '__cf_user_action_is create' -l copy-permissions -r -d 'Source member email'
+complete -c cf -n '__cf_user_action_is create' -l skip-email -d 'Add immediately (Enterprise)'
+complete -c cf -n '__cf_user_action_is copy-permissions' -l replace -d 'Match source policies and groups'
+complete -c cf -n '__cf_user_permission_action_is add' -l permission -r -d 'Permission name or ID (repeatable)'
+complete -c cf -n '__cf_user_permission_action_is add' -l scope -r -a account -d 'Account scope'
+complete -c cf -n '__cf_user_permission_action_is add' -l zone -r -d 'Zone name or ID (repeatable)'
+complete -c cf -n '__cf_user_permission_action_is add' -l resource-group -r -d 'Resource group ID (repeatable)'
+complete -c cf -n __cf_user_command_position -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_user_command_position -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_user_command_position -l json -d 'Print structured results'
+complete -c cf -n __cf_user_write_position -s n -l dry-run -d 'Preview permission and group changes'
+complete -c cf -n '__cf_user_action_position; or __cf_user_permission_action_position; or __cf_user_command_position' -s h -l help -d 'Show help'

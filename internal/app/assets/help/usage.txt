@@ -1,0 +1,122 @@
+Usage:
+  cf user create <email> --copy-permissions <src-email> [--account <name|id>] [--dry-run] [--skip-email] [--json]
+  cf user list [--account <name|id>] [--json]
+  cf user get <email> [--account <name|id>] [--json]
+  cf user compare <email> <email> [--account <name|id>] [--json]
+  cf user copy-permissions <src-email> <dst-email> [--replace] [--dry-run] [--account <name|id>] [--json]
+  cf user permissions list [search] [--account <name|id>] [--json]
+  cf user permissions get <name|id> [--account <name|id>] [--json]
+  cf user permissions add <email> --permission <name|id>... (--scope account | --zone <name|id>... | --resource-group <id>...) [--dry-run] [--account <name|id>] [--json]
+  cf aig <list|get|create|update|delete|url> [options]
+  cf aig <balance|topup|topup-status|topup-limits|invoices|invoice-preview|usage|auto-topup> [options]
+  cf waf managed get <ruleset-id|cloudflare|owasp> [--account <name|id>] [--exclude <zone-name|id>]... [--json]
+  cf waf managed add <ruleset-id|cloudflare|owasp> [--account <name|id>] [--rule <rule-id>]... [--exclude <zone-name|id>]... [--dry-run|--yes] [--json]
+  cf zone <zone-name|id> set rate <plan-id> [--account <name|id>] [--dry-run|--yes] [--json]
+  cf zone <zone-name|id> get rate [--account <name|id>] [--json]
+  cf auth verify [--json]
+  cf api <endpoint> [-X <method>] [options]
+  cf api <method> <endpoint> [options]
+  cf use [<account-id|account-name>|--clear]
+  cf list <list|get|create|update|delete|items|status> [options]
+  cf settings <list|get|find|export|audit|baseline> [options]
+  cf completion <bash|zsh|fish>
+  cf completion refresh-accounts
+  cf completion refresh-lists
+  cf dns add <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
+  cf dns add <fqdn> [<ttl>] IN <type> <content> [options]
+  cf dns delete <fqdn> [<type>] [--zone <zone>] [--force|-f]
+  cf dns get <fqdn> [<type>] [--zone <zone>] [--resolve|--no-resolve] [--verbose]
+  cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
+  cf dns set <fqdn> [<ttl>] IN <type> <content> [options]
+  cf cache rules list --zone <zone-name|zone-id> [--json]
+  cf cache rules get <rule-id|ref> --zone <zone-name|zone-id> [--json]
+  cf cache rules add --zone <zone-name|zone-id> --expression <expr> [--description <text>] [--params <json|@file>] [--cache true|false] [--ref <ref>] [--enabled true|false] [--before <rule-id|ref>|--after <rule-id|ref>|--first|--last|--index <n>]
+  cf cache rules update <rule-id|ref> --zone <zone-name|zone-id> [--expression <expr>] [--description <text>] [--params <json|@file>] [--cache true|false] [--ref <ref>] [--enabled true|false] [--before <rule-id|ref>|--after <rule-id|ref>|--first|--last|--index <n>]
+  cf cache rules enable <rule-id|ref> --zone <zone-name|zone-id>
+  cf cache rules disable <rule-id|ref> --zone <zone-name|zone-id>
+  cf cache rules delete <rule-id|ref> --zone <zone-name|zone-id> [--yes]
+  cf cache wordpress plan HOST [HOST ...] [options]
+  cf cache wordpress apply HOST [HOST ...] [options]
+  cf cache wordpress status --zone <zone-name|zone-id> [--json]
+  cf cache wordpress purge [HOST ...] --zone <zone-name|zone-id>
+  cf cache wordpress remove --zone <zone-name|zone-id> [--dry-run|--yes]
+  cf kv namespaces [list] [<glob>] [--account <account-id|account-name>]
+  cf kv list <namespace-name|namespace-id> [<glob>] [--account <account-id|account-name>]
+  cf kv get <namespace-name|namespace-id> <key> [--account <account-id|account-name>]
+  cf kv set <namespace-name|namespace-id> <key> <value> [--ttl <seconds>] [--expiration <unix-seconds>] [--metadata <json>] [--account <account-id|account-name>]
+  cf kv set <namespace-name|namespace-id> <key> (--file <path>|--stdin) [--ttl <seconds>] [--expiration <unix-seconds>] [--metadata <json>] [--account <account-id|account-name>]
+  cf kv delete <namespace-name|namespace-id> <key> [--account <account-id|account-name>]
+  cf kv delete <namespace-name|namespace-id> <glob> [--dry-run] [--yes] [--account <account-id|account-name>]
+  cf kv trunc <namespace-name|namespace-id> [--dry-run] [--yes] [--account <account-id|account-name>]
+  cf kv truncate <namespace-name|namespace-id> [--dry-run] [--yes] [--account <account-id|account-name>]
+
+Environment:
+  CF_API_TOKEN or CLOUDFLARE_API_TOKEN (preferred scoped API token)
+  CLOUDFLARE_API_KEY + CLOUDFLARE_EMAIL (legacy Global API Key)
+  CF_API_KEY + CF_API_EMAIL (short aliases for Global API Key authentication)
+  API token authentication takes precedence when both modes are configured.
+  CF_ACCOUNT_ID (optional default account ID)
+  CF_ACCOUNT_IDS (optional comma-separated account IDs for API completion)
+  CF_CONFIG_FILE (optional .env path; default: .env next to cf)
+  CF_ZONE_ID (optional default zone ID)
+  CF_API_RETRIES (optional retry count for generic API requests)
+  CF_COMPLETION_ACCOUNT_LOOKUP=off (skip account discovery during completion generation)
+  CF_COMPLETION_LIST_LOOKUP=off (skip Rules Lists discovery during completion generation)
+  CF_COMPLETION_LIVE_LOOKUP=off (disable read-only resource discovery during Tab completion)
+  CF_DEBUG=1 (log API request metadata without credentials or response bodies)
+  CF_KV_BULK_RETRIES (optional, retry count for bulk operations with unsuccessful keys; default: 5, maximum: 20)
+
+DNS write defaults:
+  A, AAAA, and CNAME records are proxied unless the owner contains the label
+  _acme-challenge, _dmarc, or _domainkey, or its first label is mail, smtp,
+  imap, pop, pop3, autodiscover, or autoconfig. Those names, and every other
+  record type, are DNS-only. Other underscore labels retain the normal proxy
+  default. An explicit --proxied value overrides name-based defaults.
+  TTL defaults to auto; a BIND-style inline TTL is used unless --ttl is set.
+
+Examples:
+  cf waf managed add cloudflare --exclude staging.example.com --exclude legacy.example.net --dry-run
+  cf auth verify
+  cf api /zones/{zone_id}/dns_records --zone example.com --query type=A --result
+  cf api POST /accounts/{account_id}/storage/kv/namespaces --account <account> --data '{"title":"app"}'
+  cf api POST /accounts/{account_id}/images/v1 --account <account> --form file=@image.png
+  cf api /accounts/{account_id}/workers/scripts/<script>/content --account <account> --output worker.js
+  cf use "My Account"
+  cf list create trusted_networks ip --description "Office CIDRs"
+  cf list items add trusted_networks 192.0.2.0/24 --comment "London office"
+  cf settings find min_tls_version not-in '["1.2","1.3"]'
+  cf settings audit cloudflare-baseline.json --fail-on-findings
+  cf settings baseline create cloudflare-baseline.json --from-consensus
+  cf dns add a.example.com A 1.2.3.4
+  cf dns add a.example.com A 1.2.3.4 --comment "edge ingress" --tags prod,edge
+  cf dns add selector._domainkey.example.com. 300 IN CNAME selector.provider.example.
+  cf dns delete a.example.com A
+  cf dns rm old.example.com --force
+  cf dns get a.example.com A
+  cf dns get a.example.com
+  cf dns get www.example.com --no-resolve
+  cf dns set a.example.com A 1.2.3.4
+  cf dns set app.example.co.uk CNAME target.example.net --proxied false --ttl 300
+  cf dns set selector._domainkey.example.com. IN CNAME selector.provider.example.
+  cf cache rules list --zone example.com
+  cf cache rules add --zone example.com --expression '(http.host eq "example.com")' --description 'cache example.com' --params '{"cache":true}'
+  cf cache rules update <rule-id> --zone example.com --enabled false
+  cf cache rules delete <rule-id> --zone example.com --yes
+  cf cache wordpress plan www.example.com --zone example.com
+  cf cache wordpress apply www.example.com --zone example.com --purge
+  cf cache wordpress status --zone example.com
+  cf kv namespaces
+  cf kv namespaces 'app-*'
+  cf kv list <namespace-name> 'user:*'
+  cf kv get <namespace-name> <key>
+  cf kv set <namespace-name> <key> <value>
+  cf kv set <namespace-name> <key> --file ./value.txt
+  echo -n '<value>' | cf kv set <namespace-name> <key> --stdin
+  cf kv set <namespace-name> <key> <value> --ttl 3600
+  cf kv set <namespace-name> <key> <value> --expiration <unix-seconds>
+  cf kv set <namespace-name> <key> <value> --metadata '{"env":"dev"}'
+  cf kv delete <namespace-name> <key>
+  cf kv delete <namespace-name> 'user:*' --dry-run
+  cf kv delete <namespace-name> 'user:*' --yes
+  cf kv truncate <namespace-name> --dry-run
+  cf kv truncate <namespace-name> --yes

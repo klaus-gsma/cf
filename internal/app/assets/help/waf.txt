@@ -1,0 +1,89 @@
+Usage:
+  cf waf managed get <ruleset-id|cloudflare|owasp> [options]
+  cf waf managed add <ruleset-id|cloudflare|owasp> [options]
+
+Inspect, deploy, or enable a managed ruleset in every accessible zone of the
+selected account. With no subcommand, waf and waf managed show this help.
+
+Options:
+  --account <name|id>       Select an account; defaults to the saved account,
+                            CF_ACCOUNT_ID, or the only visible account.
+                            --account-id is an alias.
+  --rule <rule-id>          Add only: enable a specific rule; repeat for more.
+  --exclude <zone-name|id>  Omit a zone; repeat for multiple exclusions.
+  --dry-run, -n            Add only: preview changes without writing.
+  --yes, -y                Add only: skip confirmation; still check and preview.
+  --json                   Print structured results; prompts go to stderr.
+  --help, -h               Show this help without API calls.
+
+Rulesets:
+  cloudflare = Cloudflare Managed Ruleset
+               efb7b8c949ac4650a09736fc376e9aee
+  owasp      = Cloudflare OWASP Core Ruleset
+               4814384a9e5d4991b9815dcfc25d2f1f
+  A ruleset ID must identify a managed ruleset in the
+  http_request_firewall_managed phase.
+
+Scope and exclusions:
+  All accessible zones in the account are selected; no --all-zones is needed.
+  Exclusions match an exact zone name (case-insensitive; a trailing dot is
+  accepted) or zone ID. They do not accept globs or comma-separated lists.
+  An exclusion that matches no zone stops the command before any WAF requests.
+  Excluded zones receive no WAF requests from this command.
+  Exclusion leaves all existing zone and account configurations untouched.
+  These commands operate on zone-level deployments.
+
+Read deployment status:
+  "managed get" reads each selected zone's managed-rules entry point and reports
+  enabled, disabled, not_deployed, excluded, or error. It never prompts or writes.
+  Enabled means the zone's execute rule is enabled. Scope expressions, rule
+  overrides, and skip rules determine which requests and individual rules it
+  applies to. Scope and overrides are included when a deployment is present.
+  Account-level deployments are not evaluated by this zone-level report.
+  not_deployed means no matching zone deployment was found; it does not assess
+  whether the ruleset is available on the zone's plan.
+  Errors are reported per zone while remaining zones are checked; any error
+  gives a nonzero exit status. Excluded zones receive no WAF reads.
+  --rule, --dry-run, and --yes are not accepted by get.
+
+Add changes and confirmation:
+  Without --rule, new deployments use Cloudflare's default rule configuration.
+  With --rule, a new deployment enables only the selected rules and disables
+  the others. Existing deployments retain their scope, actions, other rule
+  overrides, and skip exceptions while the selected rules are enabled.
+  OWASP uses aggregate scoring: deploy the full owasp ruleset first, then
+  use --rule to adjust that existing deployment. Creating a selected-rules-only
+  OWASP deployment fails preflight.
+  Existing scopes and skip exceptions can limit where the rules take effect.
+  Already enabled deployments are left unchanged when no --rule is supplied.
+  Every selected zone is checked before writing; any preflight error blocks
+  the entire run. Review the preview, then answer "Are you sure? [y/N]".
+  Empty input, no, or unavailable input makes no changes. --yes skips only
+  the prompt. --dry-run never writes, including when combined with --yes.
+  Apply results are reported per zone. An apply failure returns a nonzero
+  status; earlier successful changes are not rolled back.
+
+Permissions and availability:
+  Use Zone Read across all intended zones, plus Zone WAF Read for get or
+  Zone WAF Edit for add.
+  Selecting an account by name also requires Account Read.
+  --rule also reads the managed ruleset definition at account scope; grant
+  Account WAF Read or Account Rulesets Read (corresponding Write also works).
+  Cloudflare Managed Ruleset and OWASP require Pro, Business, or Enterprise
+  zones. Exclude Free zones or choose a ruleset available on their plans.
+
+Examples:
+  cf waf managed get efb7b8c949ac4650a09736fc376e9aee --account GSMA
+  cf waf managed get cloudflare --exclude staging.example.com --exclude legacy.example.net --json
+  cf waf managed add cloudflare --dry-run
+  cf waf managed add cloudflare --account "My Account" --exclude staging.example.com --exclude legacy.example.net
+  cf waf managed add cloudflare --rule <rule-id> --rule <another-rule-id>
+  cf waf managed add owasp --exclude <zone-id> --yes --json
+
+Cloudflare documentation:
+  https://developers.cloudflare.com/waf/managed-rules/
+  https://developers.cloudflare.com/waf/managed-rules/reference/cloudflare-managed-ruleset/
+  https://developers.cloudflare.com/ruleset-engine/managed-rulesets/override-managed-ruleset/
+  https://developers.cloudflare.com/ruleset-engine/rulesets-api/view/#view-a-specific-ruleset
+  https://developers.cloudflare.com/api/resources/rulesets/methods/get/
+  https://developers.cloudflare.com/waf/managed-rules/reference/owasp-core-ruleset/

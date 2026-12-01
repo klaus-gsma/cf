@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "name": "Scoped applicable Cloudflare settings",
+  "scope": {
+    "account": {
+      "id": "abcdef0123456789abcdef0123456789",
+      "name": "Primary Account"
+    },
+    "zones": [
+      "modern*.example"
+    ],
+    "lists": [
+      "events"
+    ]
+  },
+  "rules": [
+    {
+      "path": "min_tls_version",
+      "operator": "eq",
+      "value": "1.2",
+      "remediation": "1.2"
+    },
+    {
+      "path": "security_header.strict_transport_security.enabled",
+      "operator": "eq",
+      "value": true,
+      "remediation": true
+    }
+  ]
+}

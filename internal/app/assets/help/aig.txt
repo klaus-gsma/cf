@@ -1,0 +1,101 @@
+Usage:
+  cf aig list [--search <text>] [--page <n>] [--per-page <1-100>]
+  cf aig get <gateway-id>
+  cf aig create <gateway-id> [field=value]...
+  cf aig update <gateway-id> <field=value>...
+  cf aig delete <gateway-id> [--yes|--force|-f]
+  cf aig url <gateway-id> <provider>
+  cf aig balance
+  cf aig topup <dollars> [--payment-method <id>] [--yes|-y]
+  cf aig topup-status <payment-intent-id>
+  cf aig topup-limits
+  cf aig invoices [--type all|auto|manual]
+  cf aig invoice-preview
+  cf aig usage [--group day|hour] [--start <time>] [--end <time>]
+  cf aig auto-topup
+  cf aig billing [balance|topup|topup-status|topup-limits|invoices|invoice-preview|usage|auto-topup] [options]
+
+All commands accept --account <account-id|account-name> (or --account-id) and
+--json. Account selection falls back to CF_ACCOUNT_ID or the only visible
+account. Billing credits belong to the account, shared across its gateways.
+With no command, aig shows this help; aig billing defaults to balance.
+
+Top-ups:
+  Amounts are USD with at most two decimal places: 10, 10.0, and 10.00 all send
+  exactly 1000 cents. The minimum is $10.00 (1000 cents). topup-limits shows
+  Cloudflare's current account-specific minimum and maximum.
+  Running topup fetches the current balance (USD, to the nearest cent) and
+  shows the card's brand (when available) and last four digits, credit amount,
+  and account before asking "Are you sure? [y/N]". Only y or yes confirms;
+  empty input, a negative answer, or unavailable input sends no payment request.
+  --json still asks, with the preview and prompt on stderr. Use --yes or -y
+  to skip both the preview lookups and confirmation.
+  If the balance or card cannot be retrieved, topup stops before prompting
+  or sending a payment. --payment-method previews the selected card.
+  Cloudflare adds a 5% credit-purchase fee to the requested credit amount.
+  Confirmed top-ups charge the account's default payment method, or the
+  selected --payment-method. Payment requests are never retried.
+  An initiated payment is not proof that credits have arrived: use topup-status
+  with the returned payment_intent_id to check pending/completed status.
+  If payment authentication is needed, complete it in the Cloudflare dashboard.
+  --json returns the original API result, which may include a payment client
+  secret; ordinary top-up output omits that secret.
+
+Gateway settings (field=value, using Cloudflare's field names):
+  authentication, byok_only, cache_invalidate_on_update, collect_logs,
+  logpush, zdr                           true or false
+  cache_ttl, rate_limiting_interval,
+  rate_limiting_limit                    non-negative integers or null
+  rate_limiting_technique                fixed, sliding, or null
+  workers_ai_billing_mode                postpaid or unified
+  retry_backoff                         constant, linear, exponential, or null
+  retry_delay                           0-60000 milliseconds or null
+  retry_max_attempts                    1-5 or null
+  log_management                        10000-10000000 or null
+  log_management_strategy               STOP_INSERTING, DELETE_OLDEST, or null
+  logpush_public_key, store_id           text or null
+  update also supports log_classification (boolean), and dlp, guardrails,
+  otel, spend_limits, stripe (JSON values; validated by Cloudflare).
+
+Create defaults: collect_logs=true, cache_ttl=0, cache_invalidate_on_update=false,
+rate_limiting_interval=0, rate_limiting_limit=0. Other settings use API defaults.
+Update reads the existing configuration and preserves its writable settings.
+Delete permanently removes the gateway and its logs, prompting unless --yes.
+Aliases: ls=list, show=get, add=create, set=update, del/rm=delete, credits=balance.
+
+Output and billing history:
+  Gateway listing returns one page (default page 1, 20 gateways); use --page
+  and --per-page to navigate. API results are JSON, except topup and url text
+  output. --json always emits the result without the API envelope or prose.
+  Billing results retain API units and invoice pagination metadata unchanged.
+  With neither --start nor --end, usage covers the last seven days (168 hours)
+  ending now, grouped by day. Explicit time flags retain their supplied bounds.
+  Times accept RFC3339 or Unix milliseconds.
+  auto-topup reads the current configuration. Changing it requires a dashboard
+  session: Cloudflare rejects API-token writes to that configuration with 403.
+  Configure auto-top-up under AI Gateway > Credits Available > Manage.
+
+Permissions:
+  Reads require AI Gateway Read or Write; changes and billing top-ups require
+  AI Gateway Write (called AI Gateway Edit in the dashboard).
+  Previewing an explicit --payment-method also requires Billing Read or Write.
+
+Examples:
+  cf aig list
+  cf aig create my-gateway workers_ai_billing_mode=unified
+  cf aig update my-gateway collect_logs=false
+  cf aig topup 10.00
+  cf aig topup-status in_123
+  cf aig billing invoices --type manual --json
+  cf aig usage
+  cf aig usage --start 2026-09-01T00:00:00Z --end 2026-10-01T00:00:00Z
+
+Cloudflare documentation:
+  https://developers.cloudflare.com/ai-gateway/configuration/manage-gateway/
+  https://developers.cloudflare.com/ai-gateway/features/unified-billing/
+  https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/
+  https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/methods/credit_balance/
+  https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/methods/usage_history/
+  https://developers.cloudflare.com/api/resources/accounts/subresources/payment_methods/methods/get/
+  https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/subresources/topup/methods/create/
+  https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/subresources/topup/subresources/config/methods/create/

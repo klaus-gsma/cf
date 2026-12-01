@@ -1,0 +1,965 @@
+#!/usr/bin/env python3
+
+"""Generate Bash, Zsh, and Fish completion files from one command specification."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+from typing import Any, Iterable
+
+
+REPO_DIR = Path(__file__).resolve().parent.parent
+SPEC_FILE = REPO_DIR / "completions" / "spec.json"
+TEMPLATE_DIR = REPO_DIR / "completions" / "templates"
+REFERENCE_DIR = REPO_DIR / "completions" / "reference"
+
+
+def load_spec() -> dict[str, Any]:
+    with SPEC_FILE.open(encoding="utf-8") as handle:
+        spec = json.load(handle)
+
+    required = {
+        "commands",
+        "http_methods",
+        "api_roots",
+        "dns_record_types",
+        "command_groups",
+        "option_groups",
+        "value_sets",
+    }
+    missing = sorted(required.difference(spec))
+    if missing:
+        raise ValueError(f"completion spec is missing: {', '.join(missing)}")
+
+    command_names = [item["name"] for item in spec["commands"]]
+    if len(command_names) != len(set(command_names)):
+        raise ValueError("top-level completion commands must be unique")
+
+    safe_word = re.compile(r"^[A-Za-z0-9_./{}=-]+$")
+    safe_descendant_selector = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*\.\*$")
+    for word in iter_spec_words(spec):
+        if not safe_word.fullmatch(word) and not safe_descendant_selector.fullmatch(word):
+            raise ValueError(f"unsupported completion word: {word!r}")
+
+    for group_name, options in spec["option_groups"].items():
+        seen: set[str] = set()
+        for option in options:
+            forms = option.get("forms", [])
+            if not forms:
+                raise ValueError(f"option group {group_name!r} contains an option without forms")
+            for form in forms:
+                if not form.startswith("-"):
+                    raise ValueError(f"invalid option form {form!r} in {group_name!r}")
+                if form in seen:
+                    raise ValueError(f"duplicate option form {form!r} in {group_name!r}")
+                seen.add(form)
+
+    return spec
+
+
+def iter_spec_words(spec: dict[str, Any]) -> Iterable[str]:
+    yield from (item["name"] for item in spec["commands"])
+    yield from spec["http_methods"]
+    yield from (item["value"] for item in spec["api_roots"])
+    yield from spec["dns_record_types"]
+    for items in spec["command_groups"].values():
+        yield from (item["name"] for item in items)
+    for options in spec["option_groups"].values():
+        for option in options:
+            yield from option["forms"]
+    for values in spec["value_sets"].values():
+        yield from values
+
+
+def names(items: list[dict[str, Any]]) -> list[str]:
+    return [item["name"] for item in items]
+
+
+def option_forms(spec: dict[str, Any], group: str) -> list[str]:
+    return [form for item in spec["option_groups"][group] for form in item["forms"]]
+
+
+def words(values: Iterable[str]) -> str:
+    return " ".join(values)
+
+
+def bash_declarations(spec: dict[str, Any]) -> str:
+    groups = spec["command_groups"]
+    values = spec["value_sets"]
+    declarations = {
+        "methods": spec["http_methods"],
+        "api_paths": [item["value"] for item in spec["api_roots"]],
+        "api_flags": option_forms(spec, "api"),
+        "dns_flags": option_forms(spec, "dns_write"),
+        "dns_get_flags": option_forms(spec, "dns_get"),
+        "dns_delete_flags": option_forms(spec, "dns_delete"),
+        "cache_flags": option_forms(spec, "cache"),
+        "cache_read_flags": option_forms(spec, "cache_read"),
+        "cache_delete_flags": option_forms(spec, "cache_delete"),
+        "list_common_flags": option_forms(spec, "list_common"),
+        "list_create_flags": option_forms(spec, "list_create"),
+        "list_delete_flags": option_forms(spec, "list_delete"),
+        "list_items_read_flags": option_forms(spec, "list_items_read"),
+        "list_items_write_flags": option_forms(spec, "list_items_write"),
+        "list_items_replace_flags": option_forms(spec, "list_items_replace"),
+        "list_items_delete_flags": option_forms(spec, "list_items_delete"),
+        "settings_common_flags": option_forms(spec, "settings_common"),
+        "settings_audit_flags": option_forms(spec, "settings_audit"),
+        "settings_baseline_create_flags": option_forms(spec, "settings_baseline_create"),
+        "settings_baseline_apply_flags": option_forms(spec, "settings_baseline_apply"),
+        "settings_baseline_read_flags": option_forms(spec, "settings_baseline_read"),
+        "wordpress_flags": option_forms(spec, "wordpress"),
+        "wordpress_status_flags": option_forms(spec, "wordpress_status"),
+        "wordpress_purge_flags": option_forms(spec, "wordpress_purge"),
+        "wordpress_remove_flags": option_forms(spec, "wordpress_remove"),
+        "wordpress_plan_flags": option_forms(spec, "wordpress_plan"),
+        "kv_flags": option_forms(spec, "kv"),
+        "kv_account_flags": option_forms(spec, "kv_account"),
+        "kv_delete_flags": option_forms(spec, "kv_delete"),
+        "record_types": spec["dns_record_types"],
+        "top_commands": names(spec["commands"]),
+        "auth_commands": names(groups["auth"]),
+        "list_actions": names(groups["list_actions"]),
+        "list_item_actions": names(groups["list_item_actions"]),
+        "settings_actions": names(groups["settings_actions"]),
+        "settings_baseline_actions": names(groups["settings_baseline_actions"]),
+        "auth_verify_flags": option_forms(spec, "auth_verify"),
+        "completion_targets": names(groups["completion_targets"]),
+        "dns_commands": names(groups["dns_suggested"]),
+        "cache_resources": names(groups["cache_resources"]),
+        "cache_rule_actions": names(groups["cache_rule_actions"]),
+        "wordpress_actions": names(groups["wordpress_actions"]),
+        "kv_actions": names(groups["kv_actions"]),
+        "kv_namespace_actions": names(groups["kv_namespace_actions"]),
+        "boolean_values": values["boolean"],
+        "dns_ttl_values": values["dns_ttl"],
+        "ttl_values": values["ttl"],
+        "retry_values": values["retry"],
+        "max_pages_values": values["max_pages"],
+        "wordpress_seconds_values": values["wordpress_seconds"],
+        "list_kind_values": values["list_kind"],
+        "redirect_status_values": values["redirect_status"],
+        "settings_get_path_values": (
+            values["settings_paths"] + values["settings_descendant_selectors"]
+        ),
+        "settings_path_values": values["settings_paths"],
+        "settings_operator_values": values["settings_operators"],
+    }
+    return "\n".join(f'  {name}="{words(items)}"' for name, items in declarations.items())
+
+
+def zsh_quote(value: str) -> str:
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def zsh_array(name: str, entries: Iterable[str]) -> list[str]:
+    rendered = list(entries)
+    if not rendered:
+        return [f"  {name}=()"]
+    lines = [f"  {name}=("]
+    lines.extend(f"    {zsh_quote(entry)}" for entry in rendered)
+    lines.append("  )")
+    return lines
+
+
+def described(items: Iterable[dict[str, Any]], value_key: str = "name") -> list[str]:
+    return [f'{item[value_key]}:{item["description"]}' for item in items]
+
+
+def described_options(options: Iterable[dict[str, Any]]) -> list[str]:
+    entries: list[str] = []
+    for option in options:
+        repeatable = "*" if option.get("repeatable") else ""
+        entries.extend(
+            f'{repeatable}{form}:{option["description"]}' for form in option["forms"]
+        )
+    return entries
+
+
+def zsh_declarations(spec: dict[str, Any]) -> str:
+    groups = spec["command_groups"]
+    option_groups = spec["option_groups"]
+    values = spec["value_sets"]
+    lines: list[str] = []
+
+    lines.extend(zsh_array("commands", described(spec["commands"])))
+    lines.extend(zsh_array("methods", spec["http_methods"]))
+    lines.extend(zsh_array("api_paths", described(spec["api_roots"], "value")))
+    lines.extend(
+        zsh_array(
+            "api_starts",
+            [f"{method}:HTTP method" for method in spec["http_methods"]]
+            + described(spec["api_roots"], "value"),
+        )
+    )
+
+    option_arrays = {
+        "api_options": "api",
+        "dns_options": "dns_write",
+        "dns_get_options": "dns_get",
+        "dns_delete_options": "dns_delete",
+        "cache_options": "cache",
+        "cache_read_options": "cache_read",
+        "cache_delete_options": "cache_delete",
+        "list_common_options": "list_common",
+        "list_create_options": "list_create",
+        "list_delete_options": "list_delete",
+        "list_items_read_options": "list_items_read",
+        "list_items_write_options": "list_items_write",
+        "list_items_replace_options": "list_items_replace",
+        "list_items_delete_options": "list_items_delete",
+        "settings_common_options": "settings_common",
+        "settings_audit_options": "settings_audit",
+        "settings_baseline_create_options": "settings_baseline_create",
+        "settings_baseline_apply_options": "settings_baseline_apply",
+        "settings_baseline_read_options": "settings_baseline_read",
+        "wordpress_options": "wordpress",
+        "wordpress_status_options": "wordpress_status",
+        "wordpress_purge_options": "wordpress_purge",
+        "wordpress_remove_options": "wordpress_remove",
+        "wordpress_plan_options": "wordpress_plan",
+        "kv_options": "kv",
+        "kv_account_options": "kv_account",
+        "kv_delete_options": "kv_delete",
+        "auth_verify_options": "auth_verify",
+    }
+    for array_name, group_name in option_arrays.items():
+        lines.extend(zsh_array(array_name, described_options(option_groups[group_name])))
+
+    plain_command_arrays = {
+        "auth_commands": "auth",
+        "list_actions": "list_actions",
+        "list_item_actions": "list_item_actions",
+        "settings_actions": "settings_actions",
+        "settings_baseline_actions": "settings_baseline_actions",
+        "completion_targets": "completion_targets",
+        "dns_commands": "dns_suggested",
+        "cache_resources": "cache_resources",
+        "cache_rule_actions": "cache_rule_actions",
+        "wordpress_actions": "wordpress_actions",
+        "kv_actions": "kv_actions",
+    }
+    for array_name, group_name in plain_command_arrays.items():
+        lines.extend(zsh_array(array_name, names(groups[group_name])))
+    lines.extend(zsh_array("kv_namespace_actions", described(groups["kv_namespace_actions"])))
+    lines.extend(zsh_array("record_types", spec["dns_record_types"]))
+
+    value_arrays = {
+        "boolean_values": "boolean",
+        "dns_ttl_values": "dns_ttl",
+        "ttl_values": "ttl",
+        "retry_values": "retry",
+        "max_pages_values": "max_pages",
+        "wordpress_seconds_values": "wordpress_seconds",
+        "list_kind_values": "list_kind",
+        "redirect_status_values": "redirect_status",
+        "settings_path_values": "settings_paths",
+        "settings_operator_values": "settings_operators",
+    }
+    for array_name, set_name in value_arrays.items():
+        lines.extend(zsh_array(array_name, values[set_name]))
+    lines.extend(
+        zsh_array(
+            "settings_get_path_values",
+            values["settings_paths"] + values["settings_descendant_selectors"],
+        )
+    )
+
+    return "\n".join(lines)
+
+
+def fish_quote(value: str) -> str:
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def fish_api_targets(spec: dict[str, Any]) -> str:
+    roots = spec["api_roots"]
+    lines = [
+        "    if not string match -q '/*' -- \"$current\"",
+        "        if test \"$explicit_method\" -eq 0",
+        f"            printf '%s\\tHTTP method\\n' {words(spec['http_methods'])}",
+        "        end",
+        "        printf '%s\\t%s\\n' \\",
+    ]
+    for index, root in enumerate(roots):
+        suffix = " \\" if index < len(roots) - 1 else ""
+        lines.append(
+            f"            {fish_quote(root['value'])} {fish_quote(root['description'])}{suffix}"
+        )
+    lines.extend(["        return", "    end"])
+    return "\n".join(lines)
+
+
+def fish_form_flags(forms: list[str]) -> list[list[str]]:
+    shorts = [form for form in forms if form.startswith("-") and not form.startswith("--")]
+    longs = [form for form in forms if form.startswith("--")]
+    if len(shorts) == 1 and len(longs) == 1:
+        return [[shorts[0], longs[0]]]
+    return [[form] for form in forms]
+
+
+def fish_complete_line(
+    condition: str,
+    *,
+    forms: list[str] | None = None,
+    candidates: str | None = None,
+    description: str | None = None,
+    requires_argument: bool = False,
+    force_files: bool = False,
+) -> str:
+    parts = ["-n", fish_quote(condition)]
+    for form in forms or []:
+        if form.startswith("--"):
+            parts.extend(["-l", form[2:]])
+        else:
+            parts.extend(["-s", form[1:]])
+    if requires_argument:
+        parts.append("-r")
+    if force_files:
+        parts.append("-F")
+    if candidates is not None:
+        parts.extend(["-a", fish_quote(candidates)])
+    if description:
+        parts.extend(["-d", fish_quote(description)])
+    return " ".join(["complete", "-c", "cf", *parts])
+
+
+def option_by_form(spec: dict[str, Any], group: str, form: str) -> dict[str, Any]:
+    for option in spec["option_groups"][group]:
+        if form in option["forms"]:
+            return option
+    raise ValueError(f"option {form!r} is missing from group {group!r}")
+
+
+def fish_options(
+    spec: dict[str, Any],
+    group: str,
+    condition: str,
+    *,
+    argument_forms: set[str] | None = None,
+    value_forms: dict[str, str] | None = None,
+    candidate_forms: dict[str, str] | None = None,
+    file_forms: set[str] | None = None,
+    include_forms: set[str] | None = None,
+) -> list[str]:
+    arguments = argument_forms or set()
+    values = value_forms or {}
+    candidates = candidate_forms or {}
+    files = file_forms or set()
+    lines: list[str] = []
+    for option in spec["option_groups"][group]:
+        selected = [form for form in option["forms"] if include_forms is None or form in include_forms]
+        if not selected:
+            continue
+        for forms in fish_form_flags(selected):
+            representative = forms[0]
+            candidate = candidates.get(representative)
+            if candidate is None:
+                candidate = next((values[form] for form in forms if form in values), None)
+            lines.append(
+                fish_complete_line(
+                    condition,
+                    forms=forms,
+                    candidates=candidate,
+                    description=option["description"],
+                    requires_argument=any(form in arguments for form in forms),
+                    force_files=any(form in files for form in forms),
+                )
+            )
+    return lines
+
+
+def fish_completions(spec: dict[str, Any]) -> str:
+    groups = spec["command_groups"]
+    values = spec["value_sets"]
+    top_names = names(spec["commands"])
+    lines: list[str] = []
+
+    top_condition = "not __fish_seen_subcommand_from " + words(top_names)
+    for command in spec["commands"]:
+        lines.append(
+            fish_complete_line(
+                top_condition,
+                candidates=command["name"],
+                description=command["description"],
+            )
+        )
+
+    lines.append("")
+    auth_names = names(groups["auth"])
+    auth_condition = "__fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from " + words(auth_names)
+    for action in groups["auth"]:
+        lines.append(
+            fish_complete_line(auth_condition, candidates=action["name"], description=action["description"])
+        )
+    lines.extend(fish_options(spec, "auth_verify", "__fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify"))
+
+    lines.append("")
+    lines.append(
+        fish_complete_line(
+            "__cf_use_account_position",
+            candidates="(__cf_accounts) --clear",
+            description="Cloudflare account",
+        )
+    )
+
+    list_action_condition = "__cf_list_action_position"
+    for action in groups["list_actions"]:
+        lines.append(
+            fish_complete_line(
+                list_action_condition,
+                candidates=action["name"],
+                description=action["description"],
+            )
+        )
+    item_action_condition = "__cf_list_item_action_position"
+    for action in groups["list_item_actions"]:
+        lines.append(
+            fish_complete_line(
+                item_action_condition,
+                candidates=action["name"],
+                description=action["description"],
+            )
+        )
+    lines.append(fish_complete_line("__cf_list_ref_position", candidates="(__cf_rules_lists)"))
+    lines.append(
+        fish_complete_line(
+            "__cf_list_kind_position",
+            candidates=words(values["list_kind"]),
+            description="Rules List kind",
+        )
+    )
+    account_argument_forms = {"--account", "--account-id"}
+    account_candidate_forms = {
+        "--account": "(__cf_accounts)",
+        "--account-id": "(__cf_accounts)",
+    }
+    lines.extend(
+        fish_options(
+            spec,
+            "list_common",
+            "__cf_list_action_position",
+            argument_forms=account_argument_forms,
+            candidate_forms=account_candidate_forms,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "list_common",
+            "__cf_list_action_is list ls get show status",
+            argument_forms=account_argument_forms,
+            candidate_forms=account_candidate_forms,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "list_create",
+            "__cf_list_action_is create add update set",
+            argument_forms=account_argument_forms | {"--description", "--desc"},
+            candidate_forms=account_candidate_forms,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "list_delete",
+            "__cf_list_action_is delete del rm",
+            argument_forms=account_argument_forms,
+            candidate_forms=account_candidate_forms,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "list_items_read",
+            "__cf_list_item_action_is list ls",
+            argument_forms=account_argument_forms | {"--search"},
+            candidate_forms=account_candidate_forms,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "list_common",
+            "__cf_list_item_action_is get show",
+            argument_forms=account_argument_forms,
+            candidate_forms=account_candidate_forms,
+        )
+    )
+    item_write_arguments = account_argument_forms | {"--comment", "--file", "--status-code"}
+    item_write_values = {"--status-code": words(values["redirect_status"])}
+    lines.extend(
+        fish_options(
+            spec,
+            "list_items_write",
+            "__cf_list_item_action_is add create",
+            argument_forms=item_write_arguments,
+            value_forms=item_write_values,
+            candidate_forms=account_candidate_forms,
+            file_forms={"--file"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "list_items_replace",
+            "__cf_list_item_action_is replace set",
+            argument_forms=item_write_arguments,
+            value_forms=item_write_values,
+            candidate_forms=account_candidate_forms,
+            file_forms={"--file"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "list_items_delete",
+            "__cf_list_item_action_is delete del rm clear",
+            argument_forms=account_argument_forms,
+            candidate_forms=account_candidate_forms,
+        )
+    )
+
+    lines.append("")
+    for action in groups["settings_actions"]:
+        lines.append(
+            fish_complete_line(
+                "__cf_settings_action_position",
+                candidates=action["name"],
+                description=action["description"],
+            )
+        )
+    for action in groups["settings_baseline_actions"]:
+        lines.append(
+            fish_complete_line(
+                "__cf_settings_baseline_action_position",
+                candidates=action["name"],
+                description=action["description"],
+            )
+        )
+    lines.append(
+        fish_complete_line(
+            "__cf_settings_get_path_position",
+            candidates=words(
+                values["settings_paths"] + values["settings_descendant_selectors"]
+            ),
+            description="Cloudflare setting path or descendant selector",
+        )
+    )
+    lines.append(
+        fish_complete_line(
+            "__cf_settings_find_path_position",
+            candidates=words(values["settings_paths"]),
+            description="Cloudflare setting path",
+        )
+    )
+    lines.append(
+        fish_complete_line(
+            "__cf_settings_operator_position",
+            candidates=words(values["settings_operators"]),
+            description="Settings comparison operator",
+        )
+    )
+    lines.append(fish_complete_line("__cf_settings_audit_file_position", force_files=True))
+    lines.append(fish_complete_line("__cf_settings_baseline_file_position", force_files=True))
+    lines.append(
+        fish_complete_line(
+            "__cf_settings_baseline_apply_target_position",
+            candidates="(__cf_settings_scope_targets)",
+            description="Zone, wildcard, or exact $list scope",
+        )
+    )
+    settings_account_arguments = {"--account", "--account-id", "--zone", "--zone-id"}
+    settings_account_candidates = {
+        "--account": "(__cf_accounts)",
+        "--account-id": "(__cf_accounts)",
+    }
+    lines.extend(
+        fish_options(
+            spec,
+            "settings_common",
+            "__cf_settings_action_is list ls get show find export",
+            argument_forms=settings_account_arguments,
+            candidate_forms=settings_account_candidates,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "settings_audit",
+            "__cf_settings_action_is audit",
+            argument_forms=settings_account_arguments,
+            candidate_forms=settings_account_candidates,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "settings_baseline_create",
+            "__cf_settings_baseline_action_is create",
+            argument_forms=settings_account_arguments
+            | {"--from-zone", "--name", "--scope", "--target"},
+            candidate_forms=settings_account_candidates
+            | {
+                "--scope": "(__cf_settings_scope_targets)",
+                "--target": "(__cf_settings_scope_targets)",
+            },
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "settings_baseline_apply",
+            "__cf_settings_baseline_action_is apply",
+            argument_forms=settings_account_arguments,
+            candidate_forms=settings_account_candidates,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "settings_baseline_read",
+            "__cf_settings_baseline_action_is validate show",
+        )
+    )
+
+    lines.append("")
+    completion_names = names(groups["completion_targets"])
+    completion_condition = (
+        "__fish_seen_subcommand_from completion; and not __fish_seen_subcommand_from "
+        + words(completion_names)
+    )
+    for target in groups["completion_targets"]:
+        lines.append(
+            fish_complete_line(
+                completion_condition,
+                candidates=target["name"],
+                description=target["description"],
+            )
+        )
+
+    lines.append("")
+    api_condition = "__fish_seen_subcommand_from api request"
+    lines.append(fish_complete_line(api_condition + "; and __cf_api_target_position", candidates="(__cf_api_targets)"))
+    api_arguments = {
+        "-X", "--method", "-q", "--query", "-d", "--data", "--data-binary", "-F", "--form",
+        "-H", "--header", "--account", "--account-id", "--zone", "--zone-id", "--retry", "--jq",
+        "--max-pages", "-o", "--output",
+    }
+    api_values = {
+        "-X": words(spec["http_methods"]),
+        "--method": words(spec["http_methods"]),
+        "--retry": words(values["retry"]),
+        "--max-pages": words(values["max_pages"]),
+    }
+    api_candidates = {
+        "-q": "(__cf_api_parameters query)",
+        "--query": "(__cf_api_parameters query)",
+        "-d": "(__cf_api_bodies)",
+        "--data": "(__cf_api_bodies)",
+        "-H": "(__cf_api_parameters header)",
+        "--header": "(__cf_api_parameters header)",
+    }
+    lines.extend(
+        fish_options(
+            spec,
+            "api",
+            api_condition,
+            argument_forms=api_arguments,
+            value_forms=api_values,
+            candidate_forms=api_candidates,
+            file_forms={"--data-binary", "-o", "--output"},
+        )
+    )
+
+    lines.append("")
+    dns_accepted = names(groups["dns_accepted"])
+    dns_condition = "__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from " + words(dns_accepted)
+    for action in groups["dns_suggested"]:
+        lines.append(
+            fish_complete_line(dns_condition, candidates=action["name"], description=action["description"])
+        )
+    lines.append(fish_complete_line("__cf_dns_type_position", candidates=words(spec["dns_record_types"]), description="DNS record type"))
+    dns_write_condition = "__cf_dns_options_position; and __fish_seen_subcommand_from add set"
+    lines.extend(
+        fish_options(
+            spec,
+            "dns_write",
+            dns_write_condition,
+            argument_forms={"--proxied", "--ttl", "--comment", "--tag", "--tags", "--zone"},
+            value_forms={"--proxied": words(values["boolean"]), "--ttl": words(values["dns_ttl"])},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "dns_get",
+            "__cf_dns_options_position; and __fish_seen_subcommand_from get",
+            argument_forms={"--zone"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "dns_delete",
+            "__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm",
+            argument_forms={"--zone"},
+        )
+    )
+
+    lines.append("")
+    cache_resources = names(groups["cache_resources"])
+    cache_resource_condition = (
+        "__fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from " + words(cache_resources)
+    )
+    for resource in groups["cache_resources"]:
+        lines.append(
+            fish_complete_line(
+                cache_resource_condition,
+                candidates=resource["name"],
+                description=resource["description"],
+            )
+        )
+    cache_actions = names(groups["cache_rule_actions"])
+    cache_action_condition = (
+        "__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; "
+        "and not __fish_seen_subcommand_from " + words(cache_actions)
+    )
+    for action in groups["cache_rule_actions"]:
+        lines.append(
+            fish_complete_line(cache_action_condition, candidates=action["name"], description=action["description"])
+        )
+    cache_condition = "__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule"
+    cache_arguments = {
+        "--zone", "--expression", "--expr", "--description", "--desc", "--params", "--parameters",
+        "--action-parameters", "--cache", "--ref", "--enabled", "--before", "--after", "--index",
+    }
+    lines.extend(
+        fish_options(
+            spec,
+            "cache",
+            cache_condition,
+            argument_forms=cache_arguments,
+            value_forms={"--cache": words(values["boolean"]), "--enabled": words(values["boolean"])},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "cache_delete",
+            cache_condition + "; and __fish_seen_subcommand_from delete del rm",
+            include_forms={"--yes", "-y"},
+        )
+    )
+
+    lines.append("")
+    wordpress_actions = names(groups["wordpress_actions"])
+    wordpress_action_condition = (
+        "__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp; "
+        "and not __fish_seen_subcommand_from " + words(wordpress_actions)
+    )
+    for action in groups["wordpress_actions"]:
+        lines.append(
+            fish_complete_line(
+                wordpress_action_condition,
+                candidates=action["name"],
+                description=action["description"],
+            )
+        )
+    wordpress_base = "__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from wordpress wp"
+    lines.extend(
+        fish_options(
+            spec,
+            "wordpress",
+            wordpress_base,
+            argument_forms={"--zone", "--zone-id"},
+            include_forms={"--zone", "--zone-id", "--json"},
+        )
+    )
+    configure_actions = "plan preview apply install update set"
+    configure_condition = wordpress_base + "; and __fish_seen_subcommand_from " + configure_actions
+    configure_forms = {
+        "--edge-ttl", "--stale-while-revalidate", "--stale-if-error", "--bypass-cookie", "--bypass-path"
+    }
+    lines.extend(
+        fish_options(
+            spec,
+            "wordpress",
+            configure_condition,
+            argument_forms=configure_forms,
+            value_forms={
+                "--edge-ttl": words(values["edge_ttl"]),
+                "--stale-while-revalidate": words(values["stale_while_revalidate"]),
+                "--stale-if-error": words(values["stale_if_error"]),
+            },
+            include_forms=configure_forms,
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "wordpress",
+            wordpress_base + "; and __fish_seen_subcommand_from apply install update set",
+            include_forms={"--purge"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "wordpress",
+            wordpress_base + "; and __fish_seen_subcommand_from " + words(wordpress_actions),
+            include_forms={"--dry-run", "-n"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "wordpress_remove",
+            wordpress_base + "; and __fish_seen_subcommand_from remove uninstall delete del rm",
+            include_forms={"--yes", "-y"},
+        )
+    )
+
+    lines.append("")
+    kv_actions = names(groups["kv_actions"])
+    kv_action_condition = "__fish_seen_subcommand_from kv; and not __fish_seen_subcommand_from " + words(kv_actions)
+    for action in groups["kv_actions"]:
+        lines.append(
+            fish_complete_line(kv_action_condition, candidates=action["name"], description=action["description"])
+        )
+    namespace_condition = "__fish_seen_subcommand_from kv; and __fish_seen_subcommand_from namespaces namespace ns"
+    for action in groups["kv_namespace_actions"]:
+        lines.append(
+            fish_complete_line(namespace_condition, candidates=action["name"], description=action["description"])
+        )
+    kv_condition = "__fish_seen_subcommand_from kv"
+    lines.extend(
+        fish_options(
+            spec,
+            "kv",
+            kv_condition,
+            argument_forms={"--account", "--account-id"},
+            include_forms={"--account", "--account-id"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "kv",
+            kv_condition + "; and __fish_seen_subcommand_from set delete del rm trunc truncate",
+            include_forms={"--dry-run", "-n"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "kv_delete",
+            kv_condition + "; and __fish_seen_subcommand_from delete del rm trunc truncate",
+            include_forms={"--yes", "-y"},
+        )
+    )
+    set_condition = kv_condition + "; and __fish_seen_subcommand_from set"
+    set_forms = {"--ttl", "--expiration", "--metadata", "--file", "--path", "--stdin"}
+    lines.extend(
+        fish_options(
+            spec,
+            "kv",
+            set_condition,
+            argument_forms={"--ttl", "--expiration", "--metadata", "--file", "--path"},
+            value_forms={"--ttl": words(values["ttl"])},
+            file_forms={"--file", "--path"},
+            include_forms=set_forms,
+        )
+    )
+
+    return "\n".join(lines)
+
+
+def render(template_name: str, replacements: dict[str, str]) -> str:
+    template = (TEMPLATE_DIR / template_name).read_text(encoding="utf-8")
+    for name, replacement in replacements.items():
+        template = template.replace(f"@@{name}@@", replacement)
+    unresolved = sorted(set(re.findall(r"@@[A-Z0-9_]+@@", template)))
+    if unresolved:
+        raise ValueError(f"{template_name} contains unresolved markers: {', '.join(unresolved)}")
+    return template
+
+
+def generated_files(spec: dict[str, Any]) -> dict[Path, str]:
+    method_words = words(spec["http_methods"])
+    dns_accepted_words = words(names(spec["command_groups"]["dns_accepted"]))
+    return {
+        REFERENCE_DIR / "cf.bash": render(
+            "cf.bash.in", {"BASH_DECLARATIONS": bash_declarations(spec)}
+        ),
+        REFERENCE_DIR / "_cf": render(
+            "_cf.in", {"ZSH_DECLARATIONS": zsh_declarations(spec)}
+        ),
+        REFERENCE_DIR / "cf.fish": render(
+            "cf.fish.in",
+            {
+                "METHOD_WORDS": method_words,
+                "DNS_ACCEPTED_WORDS": dns_accepted_words,
+                "FISH_API_TARGETS": fish_api_targets(spec),
+                "FISH_COMPLETIONS": fish_completions(spec),
+            },
+        ),
+    }
+
+
+def write_if_changed(path: Path, content: str) -> bool:
+    if path.exists() and path.read_text(encoding="utf-8") == content:
+        return False
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False
+    ) as handle:
+        handle.write(content)
+        temp_name = handle.name
+    os.chmod(temp_name, 0o644)
+    os.replace(temp_name, path)
+    return True
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="fail when generated files are stale")
+    args = parser.parse_args()
+
+    try:
+        spec = load_spec()
+        outputs = generated_files(spec)
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+        print(f"completion generation failed: {error}", file=sys.stderr)
+        return 1
+
+    if args.check:
+        stale = [
+            path
+            for path, content in outputs.items()
+            if not path.exists() or path.read_text(encoding="utf-8") != content
+        ]
+        if stale:
+            for path in stale:
+                print(f"stale generated completion: {path.relative_to(REPO_DIR)}", file=sys.stderr)
+            return 1
+        print("Generated completion files are up to date.")
+        return 0
+
+    changed = [path for path, content in outputs.items() if write_if_changed(path, content)]
+    if changed:
+        print("Generated " + ", ".join(str(path.relative_to(REPO_DIR)) for path in changed) + ".")
+    else:
+        print("Generated completion files are already up to date.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

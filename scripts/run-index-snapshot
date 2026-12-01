@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_dir="$(cd "$script_dir/.." && pwd -P)"
+command_path="${1:-}"
+
+while IFS='=' read -r name _; do
+  case "$name" in
+    GIT_*) unset "$name" ;;
+  esac
+done < <(env)
+export GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=/dev/null
+
+git_safe=(git --no-replace-objects \
+  -c core.attributesFile=/dev/null \
+  -c core.autocrlf=false \
+  -c core.fsmonitor=false \
+  -c core.excludesFile=/dev/null)
+
+case "$command_path" in
+  scripts/build|scripts/check)
+    ;;
+  *)
+    echo "Usage: scripts/run-index-snapshot <scripts/build|scripts/check>" >&2
+    exit 2
+    ;;
+esac
+
+if ! git_top="$("${git_safe[@]}" -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null)"; then
+  echo "Unable to identify the repository while capturing its index." >&2
+  exit 1
+fi
+if [[ "$git_top" != "$repo_dir" ]]; then
+  echo "Repository index snapshot requested outside the repository root." >&2
+  exit 1
+fi
+
+git_dir="$("${git_safe[@]}" -C "$repo_dir" rev-parse --absolute-git-dir)"
+snapshot_index="$(mktemp)"
+index_dir="$(mktemp -d)"
+temporary_output=""
+installed_output=false
+# shellcheck disable=SC2329 # Invoked by the traps below.
+cleanup() {
+  rm -f "$snapshot_index"
+  rm -rf "$index_dir"
+  if [[ -n "$temporary_output" && "$installed_output" != true ]]; then
+    rm -f "$temporary_output"
+  fi
+}
+trap cleanup EXIT HUP INT TERM
+
+# Git replaces its index atomically, so copying the current index captures one
+# complete state even if another process stages changes concurrently.
+cp "$git_dir/index" "$snapshot_index"
+GIT_INDEX_FILE="$snapshot_index" "$script_dir/verify-index"
+
+staged_status=0
+GIT_INDEX_FILE="$snapshot_index" "${git_safe[@]}" -C "$repo_dir" diff --no-ext-diff --cached --quiet -- \
+  || staged_status=$?
+if [[ "$staged_status" -gt 1 ]]; then
+  echo "Unable to compare the captured index with HEAD." >&2
+  exit "$staged_status"
+fi
+if [[ "$staged_status" -eq 0 ]]; then
+  if ! GIT_INDEX_FILE="$snapshot_index" "${git_safe[@]}" -C "$repo_dir" diff --no-ext-diff --quiet --; then
+    echo "Refusing unstaged changes without a staged snapshot; stage the intended source first." >&2
+    exit 1
+  fi
+  untracked=false
+  while IFS= read -r -d '' path; do
+    if [[ "$path" == "AGENTS.md" ]]; then
+      continue
+    fi
+    printf 'Refusing untracked source during a HEAD operation: %q\n' "$path" >&2
+    untracked=true
+  done < <(GIT_INDEX_FILE="$snapshot_index" "${git_safe[@]}" -C "$repo_dir" \
+    ls-files --others --exclude-standard -z)
+  if [[ "$untracked" == true ]]; then
+    exit 1
+  fi
+fi
+
+source_tree="$(GIT_INDEX_FILE="$snapshot_index" "${git_safe[@]}" -C "$repo_dir" write-tree)"
+python3 "$script_dir/materialize-git-tree.py" "$repo_dir" "$source_tree" "$index_dir"
+printf 'Using staged Git index tree %s in %s\n' "$source_tree" "$index_dir"
+
+command_status=0
+if [[ "$command_path" == "scripts/build" ]]; then
+  verified_output="${CF_OUTPUT:-$repo_dir/cf}"
+  if [[ "$verified_output" != /* ]]; then
+    verified_output="$repo_dir/$verified_output"
+  fi
+  output_directory="$(dirname "$verified_output")"
+  if [[ ! -d "$output_directory" ]]; then
+    echo "Build output directory does not exist: $output_directory" >&2
+    exit 1
+  fi
+  if [[ -L "$verified_output" || ( -e "$verified_output" && ! -f "$verified_output" ) ]]; then
+    echo "Refusing non-regular or symlinked build output: $verified_output" >&2
+    exit 1
+  fi
+  temporary_output="$(mktemp "$verified_output.tmp.XXXXXX")"
+  CF_OUTPUT="$temporary_output" "$index_dir/$command_path" --cf-index-source-tree "$source_tree" || command_status=$?
+else
+  "$index_dir/$command_path" --cf-index-source-tree "$source_tree" || command_status=$?
+fi
+
+current_tree=""
+if ! current_tree="$("${git_safe[@]}" -C "$repo_dir" write-tree)"; then
+  echo "Git index changed or became invalid while the snapshot operation was running." >&2
+  command_status=1
+elif [[ "$current_tree" != "$source_tree" ]]; then
+  printf 'Git index changed during the snapshot operation (%s -> %s); refusing success.\n' \
+    "$source_tree" "$current_tree" >&2
+  command_status=1
+fi
+
+if [[ "$command_path" == "scripts/build" && "$command_status" -eq 0 ]]; then
+  if python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$temporary_output" "$verified_output"; then
+    installed_output=true
+    printf 'Installed verified cf: %s\n' "$verified_output"
+  else
+    command_status=1
+  fi
+fi
+
+exit "$command_status"
