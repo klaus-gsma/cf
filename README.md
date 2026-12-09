@@ -823,6 +823,10 @@ Issuer identifiers follow the certificate authorities' current documentation:
 
 ## DNS deletion scope
 
+`dns delete NAME [NAME ...]` accepts multiple owner names. It checks every
+name before deleting any records, then prompts once for the combined set.
+If any name has no matching records, the command exits without deleting.
+
 `dns delete NAME --include-subdomains` selects records at `NAME` and at every
 descendant owner name in the same zone. For example, deleting
 `a.example.com` this way includes `a.example.com` and

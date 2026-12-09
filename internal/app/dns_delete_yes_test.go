@@ -56,6 +56,29 @@ func assertDNSDeleteFetchedBeforeMutation(t *testing.T, requests []dnsDeleteSubd
 	}
 }
 
+func TestDNSDeleteMultipleNamesPlansBeforeDeleting(t *testing.T) {
+	pages := [][]map[string]any{{
+		dnsDeleteSubdomainsRecord("first", "A", "a.example.com", "192.0.2.1"),
+		dnsDeleteSubdomainsRecord("second", "TXT", "b.example.com", "value"),
+	}}
+	got := runDNSDeleteNonInteractiveTest(t, pages, []string{"delete", "a.example.com", "b.example.com", "--zone", dnsAddTestZoneID, "--yes"})
+	assertDNSDeleteFetchedBeforeMutation(t, got.requests, 2)
+	if !reflect.DeepEqual(got.deletes, []string{"first", "second"}) {
+		t.Fatalf("deleted IDs = %v", got.deletes)
+	}
+}
+
+func TestDNSDeleteMultipleNamesMissingMatchDoesNotDelete(t *testing.T) {
+	pages := [][]map[string]any{{dnsDeleteSubdomainsRecord("first", "A", "a.example.com", "192.0.2.1")}}
+	application, transport, _, _ := newDNSDeleteSubdomainsTestApp(t, pages, dnsPanicReader{})
+	if err := application.runDNSDelete([]string{"a.example.com", "missing.example.com", "--zone", dnsAddTestZoneID, "--yes"}); err == nil {
+		t.Fatal("missing name should fail")
+	}
+	if len(transport.deletes) != 0 {
+		t.Fatalf("deleted IDs = %v, want none", transport.deletes)
+	}
+}
+
 func TestDNSDeleteYesIsNonInteractiveAliasForForceAcrossCommandAliases(t *testing.T) {
 	pages := [][]map[string]any{{
 		dnsDeleteSubdomainsRecord("base-a", "A", "a.example.com", "192.0.2.10"),

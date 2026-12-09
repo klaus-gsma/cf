@@ -98,10 +98,10 @@ func dnsCommandHelp() map[string]commandHelp {
 			},
 		},
 		"dns delete": {
-			Summary: "Delete DNS records at an owner, with optional type and descendant filters.",
+			Summary: "Delete DNS records at one or more owners, with optional type and descendant filters.",
 			Aliases: []string{"del", "rm", "remove"},
 			Usage: []string{
-				"cf dns delete <fqdn> [<type>] [options]",
+				"cf dns delete <fqdn> [<fqdn> ...] [<type>] [options]",
 				"cf dns delete <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f]",
 			},
 			Options: []helpOption{
@@ -110,18 +110,20 @@ func dnsCommandHelp() map[string]commandHelp {
 				confirmDelete,
 			},
 			Details: "Arguments:\n" +
-				"  fqdn  Exact owner hostname to delete.\n" +
-				"  type  Optional record type; omit it to select every type at that owner.\n\n" +
+				"  fqdn  One or more exact owner hostnames to delete.\n" +
+				"  type  Optional record type; omit it to select every type at those owners.\n\n" +
 				"The complete matching record set is shown for confirmation before deletion.\n" +
 				"--include-subdomains matches the owner and its descendants, never siblings\n" +
 				"or another zone. Using the zone apex with this flag selects the whole zone.\n" +
-				"A missing match is an error. --yes, --force, and -f are equivalent.\n\n" +
+				"All names are checked before deletion; a missing match is an error.\n" +
+				"--yes, --force, and -f are equivalent.\n\n" +
 				"The BIND-style CAA form deletes only the exact flags/tag/value tuple. It\n" +
 				"accepts an optional IN, or a TTL followed by IN. An inline TTL is ignored\n" +
 				"for matching; --include-subdomains is not supported for tuple deletion.\n\n" +
 				dnsRecordsDocsHelp,
 			Examples: []string{
 				"cf dns delete old.example.com A",
+				"cf dns delete a.example.com b.example.com --yes",
 				"cf dns delete staging.example.com --include-subdomains --yes",
 				"cf dns remove example.com IN CAA 0 issue letsencrypt.org --yes",
 			},

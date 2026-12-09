@@ -1357,17 +1357,20 @@ func (a *App) deleteDNSRecord(zoneID, recordID string) error {
 
 func (a *App) runDNSDelete(args []string) error {
 	if len(args) == 0 {
-		return failf("Usage: cf dns delete <fqdn> [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]")
+		return failf("Usage: cf dns delete <fqdn> [<fqdn> ...] [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]")
 	}
 	if caaArgs, ok := normalizeDNSCAABindDeleteArguments(args); ok {
 		return a.runDNSCAADelete(caaArgs)
 	}
-	name := args[0]
-	args = args[1:]
-	recordType := ""
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		recordType = strings.ToUpper(args[0])
+	var names []string
+	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		names = append(names, args[0])
 		args = args[1:]
+	}
+	recordType := ""
+	if len(names) > 1 && !strings.Contains(names[len(names)-1], ".") {
+		recordType = strings.ToUpper(names[len(names)-1])
+		names = names[:len(names)-1]
 	}
 	zoneHint := a.env.Get("CF_ZONE_ID")
 	force := false
@@ -1395,53 +1398,65 @@ func (a *App) runDNSDelete(args []string) error {
 	if len(unknown) > 0 {
 		return failf("Unknown argument: %s", strings.Join(unknown, " "))
 	}
-	normalized := normalizeDNSName(name)
-	if normalized == "" {
-		return failf("DNS record name cannot be empty.")
+	if len(names) == 0 {
+		return failf("At least one DNS record name is required.")
 	}
-	zone, err := a.resolveZone(a.ctx, normalized, zoneHint)
-	if err != nil {
-		return err
+	type deletion struct {
+		zoneID string
+		record map[string]any
 	}
-	if includeSubdomains {
-		zone, err = a.hydrateZoneRef(a.ctx, zone)
+	var planned []deletion
+	seenIDs := make(map[string]bool)
+	for _, name := range names {
+		normalized := normalizeDNSName(name)
+		if normalized == "" {
+			return failf("DNS record name cannot be empty.")
+		}
+		zone, err := a.resolveZone(a.ctx, normalized, zoneHint)
 		if err != nil {
 			return err
 		}
-		if !dnsNameInZone(normalized, zone.Name) {
-			return failf("DNS name %s is not within zone %s; no records were deleted.", normalized, zone.Name)
+		if includeSubdomains {
+			zone, err = a.hydrateZoneRef(a.ctx, zone)
+			if err != nil {
+				return err
+			}
+			if !dnsNameInZone(normalized, zone.Name) {
+				return failf("DNS name %s is not within zone %s; no records were deleted.", normalized, zone.Name)
+			}
 		}
-	}
-	var records []map[string]any
-	if includeSubdomains {
-		records, err = a.fetchDNSRecordsByNameSuffix(a.ctx, zone.ID, normalized, recordType)
+		var records []map[string]any
+		if includeSubdomains {
+			records, err = a.fetchDNSRecordsByNameSuffix(a.ctx, zone.ID, normalized, recordType)
+		} else {
+			records, err = a.fetchDNSRecords(a.ctx, zone.ID, normalized, recordType)
+		}
 		if err != nil {
 			return err
 		}
-	} else {
-		records, err = a.fetchDNSRecords(a.ctx, zone.ID, normalized, recordType)
-		if err != nil {
-			return err
+		matched := 0
+		for _, record := range records {
+			id := stringValue(record["id"])
+			if id == "" || stringValue(record["name"]) == "" {
+				continue
+			}
+			recordName := normalizeDNSName(stringValue(record["name"]))
+			if recordName != normalized && (!includeSubdomains || !strings.HasSuffix(recordName, "."+normalized)) {
+				continue
+			}
+			if recordType != "" && !strings.EqualFold(stringValue(record["type"]), recordType) {
+				continue
+			}
+			matched++
+			key := zone.ID + "/" + id
+			if !seenIDs[key] {
+				seenIDs[key] = true
+				planned = append(planned, deletion{zoneID: zone.ID, record: record})
+			}
 		}
-	}
-	filtered := make([]map[string]any, 0, len(records))
-	seenIDs := make(map[string]bool, len(records))
-	for _, record := range records {
-		id := stringValue(record["id"])
-		if id == "" || seenIDs[id] || stringValue(record["name"]) == "" {
+		if matched > 0 {
 			continue
 		}
-		recordName := normalizeDNSName(stringValue(record["name"]))
-		if recordName != normalized && (!includeSubdomains || !strings.HasSuffix(recordName, "."+normalized)) {
-			continue
-		}
-		if recordType != "" && !strings.EqualFold(stringValue(record["type"]), recordType) {
-			continue
-		}
-		seenIDs[id] = true
-		filtered = append(filtered, record)
-	}
-	if len(filtered) == 0 {
 		scope := normalized
 		if includeSubdomains {
 			scope += " or its subdomains"
@@ -1450,6 +1465,10 @@ func (a *App) runDNSDelete(args []string) error {
 			return failf("No %s record(s) found for %s in zone %s.", recordType, scope, zone.Name)
 		}
 		return failf("No records found for %s in zone %s.", scope, zone.Name)
+	}
+	filtered := make([]map[string]any, 0, len(planned))
+	for _, item := range planned {
+		filtered = append(filtered, item.record)
 	}
 	if !force {
 		noun := "records"
@@ -1472,9 +1491,10 @@ func (a *App) runDNSDelete(args []string) error {
 			return plainExitf(1, "Cancelled.")
 		}
 	}
-	for _, record := range filtered {
+	for _, item := range planned {
+		record := item.record
 		id := stringValue(record["id"])
-		if err := a.deleteDNSRecord(zone.ID, id); err != nil {
+		if err := a.deleteDNSRecord(item.zoneID, id); err != nil {
 			return err
 		}
 		a.println("deleted %s %s -> %s  id=%s", stringValue(record["type"]), stringValue(record["name"]), stringValue(record["content"]), id)

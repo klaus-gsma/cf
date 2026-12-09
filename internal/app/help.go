@@ -163,7 +163,7 @@ func addGoDNSUsage(text, command string) string {
 		text = strings.Replace(text, goLine, goLine+caaLines, 1)
 	}
 	sharedDeleteLine := "  " + command + " dns delete <fqdn> [<type>] [--zone <zone>] [--force|-f]\n"
-	goDeleteLine := "  " + command + " dns delete <fqdn> [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]\n"
+	goDeleteLine := "  " + command + " dns delete <fqdn> [<fqdn> ...] [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]\n"
 	if strings.Contains(text, sharedDeleteLine) {
 		text = strings.Replace(text, sharedDeleteLine, goDeleteLine, 1)
 	}

@@ -32,7 +32,7 @@ func TestHelpMatchesMaintainedDetailedContent(t *testing.T) {
 				"hard-truncated to 100 characters, even within an",
 				"paid comments retain full names and are limited to 500",
 				"incomplete compact segment is not treated as an identity",
-				"cf dns delete <fqdn> [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]",
+				"cf dns delete <fqdn> [<fqdn> ...] [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]",
 				"descendant owners in the same zone, but never sibling owners",
 				"dns del,\n  dns rm, and dns remove are aliases; --yes, --force, and -f all skip confirmation",
 				"CNAME records targeting view.ceros.com default to DNS-only for dns add, dns",
