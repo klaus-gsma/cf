@@ -461,8 +461,13 @@ sends the visitor to `https://www.example.net/coverage-maps?ref=email`.
 `cf` uses `--zone <name|id>`, then `CF_ZONE_ID`, then the most specific zone
 containing the source hostname in the selected account. The token needs
 `Zone Read` for lookup and `Dynamic URL Redirects Write` for the rule. The
-source hostname must be proxied by Cloudflare. New rules are appended, so an
-earlier matching redirect takes precedence.
+source hostname must be proxied by Cloudflare. New rules are appended, and
+[the first matching redirect wins](https://developers.cloudflare.com/rules/url-forwarding/#execution-order).
+Preview and apply warn on stderr when an earlier enabled rule with a
+recognized expression covers every URL in the requested redirect. The warning
+identifies the earlier rule. The CLI preserves the existing order and still
+adds the new rule on apply. For example, a prefix rule for `/coverage`
+already handles an exact redirect for `/coverage/maps` on the same origin.
 [Cloudflare Single Redirects API](https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-api/)
 
 Preview and apply both check for loops through enabled static redirects in

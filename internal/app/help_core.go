@@ -136,9 +136,10 @@ Choose 301 or 308 for a permanent redirect, or 302 or 307 for a temporary
 redirect. Codes 307 and 308 preserve the original request method.
 
 The rule is appended to the zone's Single Redirects. Cloudflare uses the first
-matching redirect, so an earlier rule can take precedence. The source hostname
-must be proxied by Cloudflare. The token needs Zone Read for zone lookup and
-Dynamic URL Redirects Write to add the rule.
+matching redirect. Preview and apply warn on stderr if an earlier recognized
+rule covers every requested URL. Existing rules keep their order.
+The source hostname must be proxied by Cloudflare. The token needs Zone Read
+for zone lookup and Dynamic URL Redirects Write to add the rule.
 
 https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-api/`,
 			Examples: []string{

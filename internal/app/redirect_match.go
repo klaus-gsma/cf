@@ -81,12 +81,32 @@ func (m redirectSourceMatch) matches(uri string) bool {
 			return true
 		}
 	}
+	return m.matchesPrefix(uri)
+}
+
+func (m redirectSourceMatch) matchesPrefix(uri string) bool {
 	for _, prefix := range m.prefixes {
 		if strings.HasPrefix(uri, prefix) {
 			return true
 		}
 	}
 	return false
+}
+
+// An earlier rule shadows a later one only if it covers every source term.
+// Matching a prefix's literal URL by equality would still leave its descendants.
+func (m redirectSourceMatch) covers(other redirectSourceMatch) bool {
+	for _, exact := range other.exact {
+		if !m.matches(exact) {
+			return false
+		}
+	}
+	for _, prefix := range other.prefixes {
+		if !m.matchesPrefix(prefix) {
+			return false
+		}
+	}
+	return len(other.exact)+len(other.prefixes) > 0
 }
 
 func (m redirectSourceMatch) expression() string {
