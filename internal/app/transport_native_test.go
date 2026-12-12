@@ -445,14 +445,11 @@ func TestRequestJSONRetriesUsesRequestedCount(t *testing.T) {
 }
 
 func TestPaginationInfoPrefersResultInfoCursor(t *testing.T) {
-	cursor, _ := paginationInfo(map[string]any{
-		"cursor": "root",
-		"result_info": map[string]any{
-			"cursor":  "direct",
-			"cursors": map[string]any{"after": "nested"},
-		},
-	})
-	if cursor != "direct" {
+	var page apiPage
+	page.Cursor = "root"
+	page.Info.Cursor = "direct"
+	page.Info.Cursors.After = "nested"
+	if cursor := page.nextCursor(); cursor != "direct" {
 		t.Fatalf("cursor = %q, want result_info.cursor", cursor)
 	}
 }

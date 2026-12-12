@@ -25,8 +25,9 @@ Output:
   and --output preserve response bytes. Non-JSON responses are emitted unchanged.
   --jq requires jq and cannot be combined with --result. --output cannot be
   combined with --result, --jq, or --paginate.
-  --paginate combines result arrays from page-based responses. It requires GET
-  without a body or --include; do not supply page or cursor in the endpoint.
+  --paginate combines result arrays using cursors, total_pages or total_count.
+  It requires GET without a body or --include. Omit page and cursor from the
+  endpoint. A repeated cursor or inconsistent totals fail without partial output.
 
 Cloudflare API reference and OpenAPI schema:
   https://developers.cloudflare.com/api/

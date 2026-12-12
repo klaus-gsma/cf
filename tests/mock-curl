@@ -72,6 +72,16 @@ case "${MOCK_CURL_SCENARIO:-json}" in
       body='{"success":true,"errors":[],"messages":[],"result":[{"id":1}],"result_info":{"page":1,"total_pages":2}}'
     fi
     ;;
+  count-only)
+    if [[ "$url" == *'page=2'* ]]; then
+      body='{"success":true,"result":["second"],"result_info":{"page":2,"per_page":1,"total_count":2}}'
+    else
+      body='{"success":true,"result":["first"],"result_info":{"page":1,"per_page":1,"total_count":2}}'
+    fi
+    ;;
+  repeated-cursor)
+    body='{"success":true,"result":["partial"],"result_info":{"cursors":{"after":"again"}}}'
+    ;;
   cursor)
     if [[ "$url" == *'cursor=next'* ]]; then
       body='{"success":true,"errors":[],"messages":[],"result":["b"],"result_info":{}}'

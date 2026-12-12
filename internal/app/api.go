@@ -962,11 +962,9 @@ func atomicWriteOutput(path string, data []byte) error {
 }
 
 func (a *App) runAPIPagination(options apiOptions) error {
-	baseURL := options.endpoint
-	requestURL := baseURL
-	previousCursor := ""
-	currentPage := 1
-	var combined []any
+	requestURL := options.endpoint
+	combined := []any{}
+	var pagination apiPagination
 	for requests := 1; ; requests++ {
 		result, err := a.client.request(a.ctx, options.method, requestURL, nil, options.headers, nil, options.retries)
 		if err != nil {
@@ -975,63 +973,31 @@ func (a *App) runAPIPagination(options apiOptions) error {
 		if result.Status < 200 || result.Status >= 300 {
 			return cloudflareResponseError(result.Status, options.method, requestURL, result.Body, false, options.headers, a.auth.headers)
 		}
-		value, err := decodeAny(result.Body)
-		if err != nil {
-			return failf("--paginate requires a standard JSON response whose result is an array.")
-		}
-		object, ok := value.(map[string]any)
-		if !ok {
-			return failf("--paginate requires a standard JSON response whose result is an array.")
-		}
-		if success, exists := object["success"].(bool); exists && !success {
+		var page apiPage
+		err = decodeJSON(result.Body, &page)
+		if page.Success != nil && !*page.Success {
 			return cloudflareResponseError(result.Status, options.method, requestURL, result.Body, true, options.headers, a.auth.headers)
 		}
-		items, ok := object["result"].([]any)
-		if !ok {
-			return failf("--paginate requires a standard JSON response whose result is an array.")
+		if err != nil || page.Result == nil {
+			return failf("--paginate requires a result array and valid pagination metadata.")
 		}
-		combined = append(combined, items...)
-		cursor, totalPages := paginationInfo(object)
-		hasNext := false
-		if cursor != "" && cursor != previousCursor {
-			previousCursor = cursor
-			requestURL = appendQuery(baseURL, "cursor", cursor)
-			hasNext = true
-		} else if totalPages > currentPage {
-			currentPage++
-			requestURL = appendQuery(baseURL, "page", strconv.Itoa(currentPage))
-			hasNext = true
+		combined = append(combined, page.Result...)
+		next, err := pagination.next(options.endpoint, &page, requests, len(combined))
+		if err != nil {
+			return err
 		}
-		if !hasNext {
+		if next == "" {
 			break
 		}
 		if requests >= options.maxPages {
 			return failf("Pagination exceeded --max-pages %d before reaching the final page.", options.maxPages)
 		}
+		requestURL = next
 	}
-	data := compactJSON(combined)
 	if options.jqFilter != "" {
-		return a.runJQ(options.jqFilter, data)
+		return a.runJQ(options.jqFilter, compactJSON(combined))
 	}
 	return writeJSON(a.out, combined, true)
-}
-
-func paginationInfo(object map[string]any) (string, int) {
-	cursor := stringValue(object["cursor"])
-	totalPages := 0
-	if info, ok := object["result_info"].(map[string]any); ok {
-		if value := stringValue(info["cursor"]); value != "" {
-			cursor = value
-		} else if cursors, ok := info["cursors"].(map[string]any); ok {
-			if value := stringValue(cursors["after"]); value != "" {
-				cursor = value
-			}
-		}
-		if number, ok := parseJSONNumber(info["total_pages"]); ok {
-			totalPages = int(number)
-		}
-	}
-	return cursor, totalPages
 }
 
 func contextOrBackground(ctx context.Context) context.Context {

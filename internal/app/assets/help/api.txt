@@ -22,7 +22,7 @@ Request options:
 Response options:
       --result               Print only the standard envelope's result
       --jq <filter>          Filter a JSON response with jq
-      --paginate             Fetch every page and print one combined result array
+      --paginate             Combine arrays using cursors, total_pages or total_count
       --max-pages <count>    Limit --paginate requests (default: 1000)
   -i, --include              Print response headers before the body
   -o, --output <path>        Write the unmodified response body to a file

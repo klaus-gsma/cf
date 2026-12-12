@@ -115,6 +115,11 @@ cancellable and capped at Cloudflare's five-minute global rate-limit window;
 response headers must arrive within 30 seconds, while response bodies remain
 streamable under the command context.
 
+For a GET that returns a result array, `--paginate` follows cursors or page
+numbers, including responses that supply `total_count` without `total_pages`.
+An empty listing prints `[]`. Repeated cursors, inconsistent totals and the
+`--max-pages` limit cause an error without publishing a partial array.
+
 Focused command families include:
 
 ```bash

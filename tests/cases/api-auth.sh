@@ -195,6 +195,21 @@ printf '%s' "$output" | jq -e '. == ["a", "b"]' >/dev/null || fail "cursor pagin
 grep -Fq 'cursor=next' "$MOCK_CURL_LOG" || fail "cursor query"
 pass "cursor pagination"
 
+reset_mock count-only
+output="$("$cf" api /items --paginate --jq 'length')"
+[[ "$output" == 2 && "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 2 ]] \
+  || fail "count-only pagination should combine both pages before jq"
+pass "total_count pagination without total_pages"
+
+reset_mock repeated-cursor
+if "$cf" api /items --paginate --max-pages 3 >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "repeated cursor accepted"
+fi
+[[ ! -s "$test_dir/stdout" && "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 2 ]] \
+  || fail "repeated cursor produced partial output or extra requests"
+grep -Fq 'repeated a pagination cursor' "$test_dir/stderr" || fail "missing cursor error"
+pass "repeated cursors fail before publishing results"
+
 reset_mock retry
 output="$("$cf" api /retry --result)"
 [[ "$(printf '%s' "$output" | jq -r '.ok')" == "true" ]] || fail "retry result"
