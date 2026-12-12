@@ -58,6 +58,8 @@ Use -- before positional values beginning with a dash. Quote shell globs.
 `
 	kvRetries := `CF_KV_BULK_RETRIES controls key-listing and bulk-delete retries (default 5,
 range 0..20). Bulk deletion uses batches of at most 10,000 keys.
+After a partial response, only identified failed keys are retried. Incomplete
+or contradictory counts stop the operation with a nonzero exit status.
 `
 	namespaces := commandHelp{
 		Summary: "List Workers KV namespaces, optionally filtered by a shell glob.",

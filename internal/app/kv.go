@@ -10,7 +10,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const kvBulkChunkSize = 10000
@@ -81,7 +80,7 @@ func (a *App) parseKVOptions(args []string) (kvOptions, error) {
 		arg := args[0]
 		args = args[1:]
 		readValue := func() (string, error) {
-			if len(args) == 0 {
+			if len(args) == 0 || isDryRunFlag(args[0]) {
 				return "", failf("%s requires a value.", arg)
 			}
 			value := args[0]
@@ -99,7 +98,7 @@ func (a *App) parseKVOptions(args []string) (kvOptions, error) {
 			options.account = strings.SplitN(arg, "=", 2)[1]
 		case arg == "--yes" || arg == "-y":
 			options.yes = true
-		case arg == "--dry-run" || arg == "-n":
+		case isDryRunFlag(arg):
 			options.dryRun = true
 		case arg == "--ttl":
 			value, err := readValue()
@@ -790,42 +789,52 @@ func kvAddHint(err error, hint string) error {
 	return &exitError{code: 3, message: message, prefix: false}
 }
 
-func (a *App) kvBulkOperation(method, accountID, namespaceID string, payload any, hint string, retries int) ([]any, int, error) {
-	endpoint := fmt.Sprintf("%s/accounts/%s/storage/kv/namespaces/%s/bulk", a.client.base, accountID, namespaceID)
-	envelope, err := a.kvJSONRequest(method, endpoint, payload, hint, retries)
-	if err != nil {
-		return nil, 0, err
+// Cloudflare can omit either result field. A failed-key list alone identifies
+// the complement, but a short count alone cannot identify keys to retry.
+func kvBulkDeleteResult(keys []string, result map[string]any) ([]string, int, error) {
+	rawCount, hasCount := result["successful_key_count"]
+	rawFailed, hasFailed := result["unsuccessful_keys"]
+	if !hasCount && !hasFailed {
+		return nil, 0, failf("Cloudflare omitted both successful_key_count and unsuccessful_keys.")
 	}
-	result, err := envelopeResultMap(envelope)
-	if err != nil {
-		return nil, 0, err
-	}
-	unsuccessful, _ := result["unsuccessful_keys"].([]any)
-	successful := -1
-	if number, ok := parseJSONNumber(result["successful_key_count"]); ok {
-		successful = int(number)
-	}
-	if successful < 0 {
-		attempted := 0
-		switch value := payload.(type) {
-		case []any:
-			attempted = len(value)
-		case []string:
-			attempted = len(value)
+	var failed []string
+	if hasFailed {
+		values, ok := rawFailed.([]any)
+		if !ok || len(values) > len(keys) {
+			return nil, 0, failf("Cloudflare returned invalid unsuccessful_keys.")
 		}
-		successful = attempted - len(unsuccessful)
-	}
-	return unsuccessful, successful, nil
-}
-
-func printKVValues(writer io.Writer, values []any) {
-	for _, value := range values {
-		if text, ok := value.(string); ok {
-			fmt.Fprintln(writer, text)
-		} else {
-			fmt.Fprintln(writer, jsonString(value))
+		if len(values) > 0 {
+			// Validate against this attempt, so even a later retry cannot
+			// replay a key already confirmed deleted by an earlier response.
+			pending := make(map[string]bool, len(keys))
+			for _, key := range keys {
+				pending[key] = true
+			}
+			for _, value := range values {
+				key, ok := value.(string)
+				if !ok || !pending[key] {
+					return nil, 0, failf("Cloudflare returned a repeated, invalid or unrequested key in unsuccessful_keys.")
+				}
+				delete(pending, key)
+				failed = append(failed, key)
+			}
 		}
 	}
+	successful := len(keys) - len(failed)
+	if hasCount {
+		count, ok := parseJSONNumber(rawCount)
+		if !ok || count < 0 || count > float64(len(keys)) || count != float64(int(count)) {
+			return nil, 0, failf("Cloudflare returned an invalid successful_key_count.")
+		}
+		if int(count) != successful {
+			err := failf("Cloudflare reported %d successful deletion(s) and listed %d unsuccessful key(s) for a batch of %d.", int(count), len(failed), len(keys))
+			if int(count) < successful {
+				return nil, int(count), err
+			}
+			return nil, 0, err
+		}
+	}
+	return failed, successful, nil
 }
 
 func (a *App) runKVDelete(args []string) error {
@@ -973,36 +982,42 @@ func (a *App) bulkDeleteKVChunk(accountID, namespaceID string, keys []string, re
 	} else if retries > maxAPIRetries {
 		retries = maxAPIRetries
 	}
-	unsuccessful, successful, err := a.kvBulkOperation(http.MethodDelete, accountID, namespaceID, keys,
-		"Bulk delete requires Workers KV edit access on the account.", retries)
-	if err != nil {
-		return deletedTotal, err
+	operation := "Delete"
+	if truncate {
+		operation = "Truncate"
 	}
-	deletedTotal += successful
-	for attempt, delay := 1, time.Second; len(unsuccessful) > 0 && attempt <= retries; attempt++ {
-		fmt.Fprintf(a.err, "retry %d/%d: %d unsuccessful key(s) (sleep %s)\n", attempt, retries, len(unsuccessful), durationSeconds(delay))
-		if err := a.client.waitForRetry(a.ctx, delay); err != nil {
-			return deletedTotal, err
-		}
-		retryKeys := make([]string, 0, len(unsuccessful))
-		for _, raw := range unsuccessful {
-			retryKeys = append(retryKeys, stringValue(raw))
-		}
-		unsuccessful, successful, err = a.kvBulkOperation(http.MethodDelete, accountID, namespaceID, retryKeys,
-			"Bulk delete requires Workers KV edit access on the account.", retries)
+	endpoint := fmt.Sprintf("%s/accounts/%s/storage/kv/namespaces/%s/bulk/delete", a.client.base, accountID, namespaceID)
+	for attempt, delay := 0, initialAPIRetryWait; len(keys) > 0; attempt++ {
+		envelope, err := a.kvJSONRequest(http.MethodPost, endpoint, keys, "Bulk delete requires Workers KV edit access on the account.", retries)
 		if err != nil {
+			fmt.Fprintf(a.err, "%s incomplete. Confirmed %d deletion(s). Check the namespace before retrying.\n", operation, deletedTotal)
 			return deletedTotal, err
 		}
+		result, _ := envelope["result"].(map[string]any)
+		failed, successful, err := kvBulkDeleteResult(keys, result)
 		deletedTotal += successful
-		delay = nextAPIRetryWait(delay)
-	}
-	if len(unsuccessful) > 0 {
-		printKVValues(a.err, unsuccessful)
-		operation := "Delete"
-		if truncate {
-			operation = "Truncate"
+		if err != nil {
+			return deletedTotal, failf("%v %s incomplete. Confirmed %d deletion(s). The remaining outcome is uncertain. Check the namespace before retrying.", err, operation, deletedTotal)
 		}
-		return deletedTotal, failf("Bulk delete returned %d unsuccessful key(s) even after retries. %s incomplete after deleting %d key(s).", len(unsuccessful), operation, deletedTotal)
+		if len(failed) == 0 {
+			break
+		}
+		if attempt >= retries {
+			suffix := ""
+			if attempt > 0 {
+				suffix = " even after retries"
+			}
+			for _, key := range failed {
+				fmt.Fprintln(a.err, key)
+			}
+			return deletedTotal, failf("Bulk delete returned %d unsuccessful key(s)%s. %s incomplete after deleting %d key(s).", len(failed), suffix, operation, deletedTotal)
+		}
+		fmt.Fprintf(a.err, "retry %d/%d: %d unsuccessful key(s) (sleep %s)\n", attempt+1, retries, len(failed), durationSeconds(delay))
+		if err := a.client.waitForRetry(a.ctx, delay); err != nil {
+			return deletedTotal, fmt.Errorf("%s incomplete after deleting %d key(s): %w", operation, deletedTotal, err)
+		}
+		keys = failed
+		delay = nextAPIRetryWait(delay)
 	}
 	return deletedTotal, nil
 }

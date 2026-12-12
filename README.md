@@ -467,8 +467,13 @@ cf kv delete app-cache 'session:*' --dry-run
 cf kv delete app-cache 'session:*' --yes
 ```
 
-Preview multi-key deletion with `--dry-run`; it requires confirmation before
-writing. See Cloudflare's [Workers KV REST API](https://developers.cloudflare.com/api/resources/kv/).
+Preview multi-key deletion with `--dry-run` and supply `--yes` to apply.
+For wildcard deletion and truncation, the CLI checks each
+[bulk delete response](https://developers.cloudflare.com/api/kv/keys/methods/bulk-delete/).
+On partial success, only identified failed keys are eligible for retry.
+If counts are inconsistent or failures cannot be identified, the CLI
+reports confirmed progress and exits unsuccessfully. Inspect the namespace
+before retrying an uncertain operation.
 
 ## User profile
 

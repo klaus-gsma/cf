@@ -477,6 +477,16 @@ case "${MOCK_CURL_SCENARIO:-json}" in
       exit 89
     fi
     ;;
+  kv-bulk-partial)
+    if [[ "$method" == "GET" && "$url" == *'/keys?limit=1000'* ]]; then
+      body='{"success":true,"result":[{"name":"a"},{"name":"b"}]}'
+    elif [[ "$method" == "POST" && "$url" == *'/bulk/delete' && "$request_body" == '["a","b"]' ]]; then
+      body='{"success":true,"result":{"successful_key_count":1}}'
+    else
+      echo "Unexpected KV bulk request: $method $url" >&2
+      exit 91
+    fi
+    ;;
   kv)
     if [[ "$method" == "GET" && "$url" == *'/values/'* ]]; then
       body='raw-kv-value'
