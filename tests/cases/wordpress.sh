@@ -222,3 +222,15 @@ jq -e '(.request.rules | length)==0 and (.response.rules | length)==0' "$MOCK_CU
   || fail "WordPress managed rules remain after removal"
 [[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 4 ]] || fail "WordPress removal delete count"
 pass "WordPress removal previews by default and deletes only managed rules with confirmation"
+
+reset_mock wordpress
+wp_hosts=()
+for ((wp_i = 0; wp_i < 101; wp_i++)); do
+  wp_hosts+=("host$wp_i.example.com")
+done
+output="$("$cf" cache wordpress purge --zone "$zone_id" --json "${wp_hosts[@]}" host0.example.com)"
+printf '%s' "$output" | jq -e '.purged and (.purged_hosts | length == 101) and (.purged_hosts == .hosts)' >/dev/null \
+  || fail "WordPress batched purge report"
+sed -n 's/^BODY=//p' "$MOCK_CURL_LOG" | jq -se 'map(.hosts | length) == [100,1] and ([.[].hosts[]] | unique | length == 101)' >/dev/null \
+  || fail "WordPress purge request sizes or repeated hosts"
+pass "WordPress purge splits large host lists and visits each host once"

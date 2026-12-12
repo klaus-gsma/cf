@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -136,7 +137,7 @@ func (a *App) parseWordPressOptions(args []string) (wordpressOptions, error) {
 		arg := args[0]
 		args = args[1:]
 		next := func(option string) (string, error) {
-			if len(args) == 0 || args[0] == "" {
+			if len(args) == 0 || args[0] == "" || isDryRunFlag(args[0]) {
 				return "", failf("%s requires a non-empty value.", option)
 			}
 			value := args[0]
@@ -215,7 +216,7 @@ func (a *App) parseWordPressOptions(args []string) (wordpressOptions, error) {
 			options.policyOptionSeen = true
 		case arg == "--purge":
 			options.purge = true
-		case arg == "--dry-run" || arg == "-n":
+		case isDryRunFlag(arg):
 			options.dryRun = true
 		case arg == "--json":
 			options.json = true
@@ -231,16 +232,13 @@ func (a *App) parseWordPressOptions(args []string) (wordpressOptions, error) {
 		}
 	}
 	for i, host := range options.hosts {
-		normalized, err := normalizeWordPressHost(host)
+		normalized, err := normalizeCacheHost(host)
 		if err != nil {
 			return options, err
 		}
 		options.hosts[i] = normalized
 	}
 	options.hosts = sortedUniqueStrings(options.hosts)
-	if len(options.hosts) > 100 {
-		return options, failf("A maximum of 100 WordPress cache hosts can be managed in one policy.")
-	}
 	for _, prefix := range options.extraBypassCookies {
 		if ok, _ := regexp.MatchString(`^[A-Za-z0-9_.-]+$`, prefix); !ok {
 			return options, failf("Invalid --bypass-cookie '%s': use a cookie-name prefix containing letters, numbers, dot, underscore, or hyphen.", prefix)
@@ -290,30 +288,6 @@ func wpParseInteger(raw, label string, minimum int) (int, error) {
 	return int(value), nil
 }
 
-var wpLabelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
-
-func normalizeWordPressHost(value string) (string, error) {
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
-	if host == "" {
-		return "", failf("WordPress cache host cannot be empty.")
-	}
-	if len(host) > 253 {
-		return "", failf("Invalid WordPress cache host '%s': hostname is too long.", host)
-	}
-	if !strings.Contains(host, ".") {
-		return "", failf("Invalid WordPress cache host '%s': pass a fully-qualified hostname.", host)
-	}
-	if strings.ContainsAny(host, "/:* \t\r\n") {
-		return "", failf("Invalid WordPress cache host '%s': paths, ports, wildcards, and whitespace are not allowed.", host)
-	}
-	for _, label := range strings.Split(host, ".") {
-		if len(label) < 1 || len(label) > 63 || !wpLabelPattern.MatchString(label) {
-			return "", failf("Invalid WordPress cache host '%s'. Use ASCII/punycode DNS labels.", host)
-		}
-	}
-	return host, nil
-}
-
 func normalizeWordPressPath(value string) (string, error) {
 	if !strings.HasPrefix(value, "/") {
 		return "", failf("Invalid --bypass-path '%s': path prefixes must start with /.", value)
@@ -353,21 +327,9 @@ func (a *App) resolveWordPressZone(options wordpressOptions, requireHosts bool) 
 		}
 		zone, err = a.resolveZone(a.ctx, options.hosts[0], "")
 	} else if isHexID(options.zone) {
-		zone.ID = strings.ToLower(options.zone)
-		envelope, requestErr := a.client.requestJSON(a.ctx, http.MethodGet, a.client.base+"/zones/"+zone.ID, nil)
-		if requestErr != nil {
-			return zoneRef{}, requestErr
-		}
-		result, resultErr := envelopeResultMap(envelope)
-		if resultErr != nil {
-			return zoneRef{}, resultErr
-		}
-		zone.Name = stringValue(result["name"])
-		if zone.Name == "" {
-			return zoneRef{}, failf("Cloudflare did not return a name for zone ID '%s'.", zone.ID)
-		}
+		zone, err = a.resolveZone(a.ctx, "", options.zone)
 	} else {
-		normalized, normalizeErr := normalizeWordPressHost(options.zone)
+		normalized, normalizeErr := normalizeCacheHost(options.zone)
 		if normalizeErr != nil {
 			return zoneRef{}, normalizeErr
 		}
@@ -376,8 +338,12 @@ func (a *App) resolveWordPressZone(options wordpressOptions, requireHosts bool) 
 	if err != nil {
 		return zoneRef{}, err
 	}
+	zone, err = a.hydrateZoneRef(a.ctx, zone)
+	if err != nil {
+		return zoneRef{}, err
+	}
 	for _, host := range options.hosts {
-		if host != zone.Name && !strings.HasSuffix(host, "."+zone.Name) {
+		if !dnsNameInZone(host, zone.Name) {
 			return zoneRef{}, failf("WordPress cache host '%s' is not within Cloudflare zone '%s'.", host, zone.Name)
 		}
 	}
@@ -626,7 +592,7 @@ func wpHostsFromRole(ruleset map[string]any, role string) []string {
 	return wpHostsFromExpression(stringValue(matches[0]["expression"]))
 }
 
-func wpManagedHosts(ruleset map[string]any) ([]string, error) {
+func wpManagedHosts(ruleset map[string]any, zoneName string) ([]string, error) {
 	matches := wpRoleMatches(ruleset, "candidate")
 	if len(matches) > 1 {
 		return nil, failf("Cannot determine managed hosts while duplicate candidate rules exist.")
@@ -638,12 +604,17 @@ func wpManagedHosts(ruleset map[string]any) ([]string, error) {
 	if len(hosts) == 0 {
 		return nil, failf("Could not recover hosts from the existing managed candidate rule. Remove it or repair its expression before applying.")
 	}
-	for _, host := range hosts {
-		if _, err := normalizeWordPressHost(host); err != nil {
+	for i, host := range hosts {
+		normalized, err := normalizeCacheHost(host)
+		if err != nil {
 			return nil, err
 		}
+		if !dnsNameInZone(normalized, zoneName) {
+			return nil, failf("Managed WordPress cache host '%s' is outside zone '%s'.", normalized, zoneName)
+		}
+		hosts[i] = normalized
 	}
-	return hosts, nil
+	return sortedUniqueStrings(hosts), nil
 }
 
 func wpDesiredRule(policy wordpressPolicy, role string) map[string]any {
@@ -807,6 +778,9 @@ func (a *App) runWordPressPlanOrApply(action string, args []string) error {
 	if len(options.hosts) == 0 {
 		return failf("Pass at least one WordPress hostname.")
 	}
+	if len(options.hosts) > 100 {
+		return failf("A maximum of 100 WordPress cache hosts can be managed in one policy.")
+	}
 	zone, err := a.resolveWordPressZone(options, true)
 	if err != nil {
 		return err
@@ -826,7 +800,7 @@ func (a *App) runWordPressPlanOrApply(action string, args []string) error {
 	if err := wpAssertRulesets(requestRuleset, responseRuleset); err != nil {
 		return err
 	}
-	oldHosts, err := wpManagedHosts(requestRuleset)
+	oldHosts, err := wpManagedHosts(requestRuleset, zone.Name)
 	if err != nil {
 		return err
 	}
@@ -891,23 +865,21 @@ func (a *App) runWordPressPlanOrApply(action string, args []string) error {
 	if err != nil {
 		return err
 	}
-	purgedHosts := []string{}
+	status := wpStatus(zone, requestRuleset, responseRuleset)
+	status["applied"] = true
+	status["purged"] = false
+	status["purged_hosts"] = []string{}
 	if options.purge {
-		purgedHosts = stagingHosts
-		if err := a.wpPurgeHosts(zone.ID, purgedHosts); err != nil {
+		if err := a.wpPurgeHosts(zone.ID, stagingHosts, status, options.json); err != nil {
 			return err
 		}
 	}
-	status := wpStatus(zone, requestRuleset, responseRuleset)
-	status["applied"] = true
-	status["purged"] = options.purge
-	status["purged_hosts"] = stringsToAny(purgedHosts)
 	if options.json {
 		return writeJSON(a.out, status, a.terminal)
 	}
 	a.printWordPressStatus(status)
 	if options.purge {
-		a.println("Purged: %s", strings.Join(purgedHosts, ", "))
+		a.println("Purged: %s", strings.Join(stagingHosts, ", "))
 	}
 	return nil
 }
@@ -991,7 +963,7 @@ func nestedMapValue(root map[string]any, first, second string) any {
 
 func wpManagedRulesHealthy(hosts []string, settings map[string]any, candidate, bypass, safe, unsafe map[string]any) bool {
 	for _, host := range hosts {
-		normalized, err := normalizeWordPressHost(host)
+		normalized, err := normalizeCacheHost(host)
 		if err != nil || normalized != host {
 			return false
 		}
@@ -1129,12 +1101,34 @@ func wpFallbackValue(value any, fallback string) string {
 	return fallback
 }
 
-func (a *App) wpPurgeHosts(zoneID string, hosts []string) error {
+// After apply, the managed rules no longer contain removed hosts. Preserve
+// those names for an explicit retry if a purge fails or its outcome is unknown.
+func (a *App) wpPurgeHosts(zoneID string, hosts []string, report map[string]any, asJSON bool) error {
 	if len(hosts) == 0 {
 		return failf("No WordPress cache hosts are available to purge.")
 	}
-	_, err := a.client.requestJSON(a.ctx, http.MethodPost, fmt.Sprintf("%s/zones/%s/purge_cache", a.client.base, zoneID), map[string]any{"hosts": stringsToAny(hosts)})
-	return err
+	accepted := 0
+	for batch := range slices.Chunk(hosts, cachePurgeBatchSize) {
+		if _, err := a.submitCachePurge(zoneID, map[string]any{"hosts": batch}); err != nil {
+			if report["applied"] == true {
+				fmt.Fprintln(a.err, "WordPress cache rules were applied.")
+			}
+			fmt.Fprintf(a.err, "Cloudflare accepted purge requests for %d of %d hosts. Retry the unconfirmed hosts with\n  cf cache wordpress purge --zone %s %s\n",
+				accepted, len(hosts), zoneID, strings.Join(hosts[accepted:], " "))
+			if asJSON {
+				report["purged_hosts"] = hosts[:accepted]
+				report["unconfirmed_hosts"] = hosts[accepted:]
+				if writeErr := writeJSON(a.out, report, a.terminal); writeErr != nil {
+					fmt.Fprintf(a.err, "Could not write the purge report (%v).\n", writeErr)
+				}
+			}
+			return err
+		}
+		accepted += len(batch)
+	}
+	report["purged"] = true
+	report["purged_hosts"] = hosts
+	return nil
 }
 
 func (a *App) runWordPressPurge(args []string) error {
@@ -1158,7 +1152,7 @@ func (a *App) runWordPressPurge(args []string) error {
 		if err != nil {
 			return err
 		}
-		hosts, err = wpManagedHosts(ruleset)
+		hosts, err = wpManagedHosts(ruleset, zone.Name)
 		if err != nil {
 			return err
 		}
@@ -1166,17 +1160,16 @@ func (a *App) runWordPressPurge(args []string) error {
 	if len(hosts) == 0 {
 		return failf("No managed WordPress cache hosts were found; pass one or more hosts explicitly.")
 	}
-	purged := false
+	report := map[string]any{"zone": map[string]any{"id": zone.ID, "name": zone.Name}, "hosts": hosts, "purged": false}
 	if !options.dryRun {
-		if err := a.wpPurgeHosts(zone.ID, hosts); err != nil {
+		if err := a.wpPurgeHosts(zone.ID, hosts, report, options.json); err != nil {
 			return err
 		}
-		purged = true
 	}
 	if options.json {
-		return writeJSON(a.out, map[string]any{"zone": map[string]any{"id": zone.ID, "name": zone.Name}, "hosts": stringsToAny(hosts), "purged": purged}, a.terminal)
+		return writeJSON(a.out, report, a.terminal)
 	}
-	if purged {
+	if !options.dryRun {
 		a.println("Purged: %s", strings.Join(hosts, ", "))
 	} else {
 		a.println("Would purge: %s", strings.Join(hosts, ", "))

@@ -4,14 +4,14 @@ Usage:
   cf cache wordpress plan HOST [HOST ...] [options]
   cf cache wordpress apply HOST [HOST ...] [options]
   cf cache wordpress status --zone <zone-name|zone-id> [--json]
-  cf cache wordpress purge [HOST ...] --zone <zone-name|zone-id>
+  cf cache wordpress purge [HOST ...] --zone <zone-name|zone-id> [--dry-run] [--json]
   cf cache wordpress remove --zone <zone-name|zone-id> [--dry-run|--yes]
 
 Commands:
   plan       Show the generated request and response rules without changing Cloudflare.
   apply      Create or update the four managed rules. The host list is authoritative.
   status     Show managed-rule health, IDs, hosts, and effective edge TTLs.
-  purge      Purge every supplied host, or the currently managed hosts when omitted.
+  purge      Purge supplied or currently managed hosts in batches of up to 100.
   remove     Remove only rules managed by this command. Requires --yes to mutate.
 
 Policy options for plan/apply:
@@ -22,7 +22,7 @@ Policy options for plan/apply:
   --bypass-cookie <prefix>            Bypass requests containing this cookie prefix.
                                       Repeatable; WordPress and WooCommerce defaults apply.
   --bypass-path <path-prefix>         Bypass this URL path prefix. Repeatable.
-  --purge                             Purge managed hosts after a successful apply.
+  --purge                             Purge previous and new hosts after applying.
   --dry-run                           Alias for plan when used with apply.
   --json                              Emit machine-readable JSON.
 

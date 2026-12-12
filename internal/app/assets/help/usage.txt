@@ -28,6 +28,9 @@ Usage:
   cf dns get <fqdn> [<type>] [--zone <zone>] [--resolve|--no-resolve] [--verbose]
   cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
   cf dns set <fqdn> [<ttl>] IN <type> <content> [options]
+  cf cache purge (<zone-name|zone-id> | --zone <name|id>) [--dry-run|-n] [--json]
+  cf cache purge [<zone> | --zone <name|id>] (--url <url> | --host <hostname> | --tag <tag> | --prefix <host/path>) [--dry-run|-n] [--json]
+  cf cache purge --dry-run [--json]
   cf cache rules list --zone <zone-name|zone-id> [--json]
   cf cache rules get <rule-id|ref> --zone <zone-name|zone-id> [--json]
   cf cache rules add --zone <zone-name|zone-id> --expression <expr> [--description <text>] [--params <json|@file>] [--cache true|false] [--ref <ref>] [--enabled true|false] [--before <rule-id|ref>|--after <rule-id|ref>|--first|--last|--index <n>]
@@ -98,6 +101,8 @@ Examples:
   cf dns set a.example.com A 1.2.3.4
   cf dns set app.example.co.uk CNAME target.example.net --proxied false --ttl 300
   cf dns set selector._domainkey.example.com. IN CNAME selector.provider.example.
+  cf cache purge example.com --dry-run
+  cf cache purge example.com --prefix www.example.com/images
   cf cache rules list --zone example.com
   cf cache rules add --zone example.com --expression '(http.host eq "example.com")' --description 'cache example.com' --params '{"cache":true}'
   cf cache rules update <rule-id> --zone example.com --enabled false

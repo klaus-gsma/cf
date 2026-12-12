@@ -75,7 +75,35 @@ or contradictory counts stop the operation with a nonzero exit status.
 	namespaceList.Aliases = []string{"ls"}
 	namespaceList.Examples = []string{"cf kv namespaces list 'prod-*'"}
 	topics := map[string]commandHelp{
-		"cache": {Summary: "Manage Cache Rules and the managed WordPress HTML cache policy.", Usage: []string{"cf cache <rules|wordpress> <command> [options]"}},
+		"cache": {Summary: "Purge cached content and manage Cache Rules and WordPress caching.", Usage: []string{"cf cache purge [<zone>] [options]", "cf cache <rules|wordpress> <command> [options]"}},
+		"cache purge": {
+			Summary: "Purge a zone's entire cache or select content by URL, hostname, tag, or prefix.",
+			Usage: []string{
+				"cf cache purge (<zone-name|zone-id> | --zone <name|id>) [--dry-run|-n] [--json]",
+				"cf cache purge [<zone>] (--url <url> | --host <hostname> | --tag <tag> | --prefix <host/path>) [options]",
+				"cf cache purge --dry-run [--json]",
+			},
+			Options: []helpOption{
+				{Forms: []string{"--zone"}, Value: "<name|id>", Description: "Select a zone in place of the positional argument. Targeted purges and previews can use CF_ZONE_ID."},
+				{Forms: []string{"--url"}, Value: "<url>", Description: "Purge an exact HTTP or HTTPS URL, including its query string if present. Repeat for additional URLs."},
+				{Forms: []string{"--host"}, Value: "<hostname>", Description: "Purge cached content for this hostname. Repeat for additional hosts."},
+				{Forms: []string{"--tag"}, Value: "<tag>", Description: "Purge cached responses carrying this Cache-Tag. Repeat for additional tags."},
+				{Forms: []string{"--prefix"}, Value: "<host/path>", Description: "Purge content under a hostname and path prefix. Omit the scheme, query string, and fragment. Repeat for additional prefixes."},
+				{Forms: []string{"--dry-run", "-n"}, Description: "Resolve the zone and preview the purge request without sending it."},
+				{Forms: []string{"--json"}, Description: "Print the preview or result as JSON."},
+			},
+			Details: "A full cache purge requires an explicit zone name or ID. With no selector,\n" +
+				"the command immediately purges all cached content in that zone.\n" +
+				"Use one selector type per invocation. Cloudflare accepts up to 100 values per\n" +
+				"request, or up to 500 URLs on Enterprise. Prefixes allow up to 31 path separators.\n" +
+				"The API token needs Cache Purge. Looking up a zone by name also requires Zone Read.\n\n" +
+				"https://developers.cloudflare.com/api/resources/cache/methods/purge/",
+			Examples: []string{
+				"cf cache purge example.com --dry-run",
+				"cf cache purge example.com --prefix www.example.com/images",
+				"cf cache purge --zone example.com --tag product-42 --tag product-43",
+			},
+		},
 		"cache rules": {
 			Summary: "Manage zone Cache Rules by rule ID or stable reference.",
 			Usage:   []string{"cf cache rules <command> [options]"}, Aliases: []string{"rule"},
@@ -136,10 +164,12 @@ or contradictory counts stop the operation with a nonzero exit status.
 			Summary: "Create or update the four managed WordPress cache rules.",
 			Usage:   []string{"cf cache wordpress apply <host> [<host> ...] [options]"},
 			Aliases: []string{"install", "update", "set"},
-			Options: combine(wpRead, wpPolicy, dryRun, []helpOption{{Forms: []string{"--purge"}, Description: "Purge managed hosts after a successful apply; cannot be combined with --dry-run."}}),
+			Options: combine(wpRead, wpPolicy, dryRun, []helpOption{{Forms: []string{"--purge"}, Description: "Purge previous and new hosts after a successful apply. Cannot be combined with --dry-run."}}),
 			Details: "The host list replaces the previous managed host list. Rules deploy in a\n" +
 				"guarded sequence: response guards, request eligibility, then response\n" +
-				"finalization. --dry-run performs the same preview as plan.\n\n" + wpPolicyDetails,
+				"finalization. --dry-run performs the same preview as plan. If a purge fails,\n" +
+				"the policy stays applied. Use the printed purge command to retry the\n" +
+				"unconfirmed hosts, including any removed from the policy.\n\n" + wpPolicyDetails,
 			Examples: []string{"cf cache wordpress apply www.example.com --zone example.com --dry-run", "cf cache wordpress apply www.example.com --zone example.com --purge"},
 		},
 		"cache wordpress status": {
@@ -154,7 +184,9 @@ or contradictory counts stop the operation with a nonzero exit status.
 			Details: "With no host arguments, read the managed hosts from the selected zone.\n" +
 				"Supply --zone or CF_ZONE_ID in that case; with explicit hosts, the zone may\n" +
 				"be inferred. All supplied hosts must be in one zone. Purging runs immediately\n" +
-				"unless --dry-run is present. It does not change the cache policy.\n",
+				"unless --dry-run is present. It does not change the cache policy.\n" +
+				"Hosts are deduplicated and sent in batches of up to 100. On failure,\n" +
+				"--json reports purged_hosts and unconfirmed_hosts.\n",
 			Examples: []string{"cf cache wordpress purge --zone example.com --dry-run", "cf cache wordpress purge www.example.com --zone example.com"},
 		},
 		"cache wordpress remove": {

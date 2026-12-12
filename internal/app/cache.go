@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -38,12 +39,38 @@ func (a *App) runCache(args []string) error {
 	switch args[0] {
 	case "rules", "rule":
 		return a.runCacheRules(args[1:])
+	case "purge":
+		return a.runCachePurge(args[1:])
 	case "wordpress", "wp":
 		return a.runWordPress(args[1:])
 	default:
 		io.WriteString(a.out, cacheUsageText)
 		return silentExit(1)
 	}
+}
+
+var cacheHostLabelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
+
+func normalizeCacheHost(value string) (string, error) {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+	if host == "" {
+		return "", failf("cache host cannot be empty.")
+	}
+	if len(host) > 253 {
+		return "", failf("Invalid cache host '%s': hostname is too long.", host)
+	}
+	if !strings.Contains(host, ".") {
+		return "", failf("Invalid cache host '%s': pass a fully-qualified hostname.", host)
+	}
+	if strings.ContainsAny(host, "/:* \t\r\n") {
+		return "", failf("Invalid cache host '%s': paths, ports, wildcards, and whitespace are not allowed.", host)
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) < 1 || len(label) > 63 || !cacheHostLabelPattern.MatchString(label) {
+			return "", failf("Invalid cache host '%s'. Use ASCII/punycode DNS labels.", host)
+		}
+	}
+	return host, nil
 }
 
 func (a *App) runCacheRules(args []string) error {

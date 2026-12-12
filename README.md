@@ -440,7 +440,35 @@ replacement, clearing, and deletion prompt unless a documented confirmation
 flag is supplied. Item mutations are asynchronous and return an operation ID. See the official
 [Rules Lists API](https://developers.cloudflare.com/api/resources/rules/subresources/lists/).
 
-Cache commands manage individual Cache Rules or a versioned, fail-closed
+Running `cf cache purge example.com` immediately purges the zone's entire cache.
+**A full purge requires an explicit zone name or ID**, either as an argument
+or with `--zone`. A bare `cf cache purge` fails even when `CF_ZONE_ID` is set.
+Previews and targeted purges can still use the saved zone.
+
+Use `--dry-run` to preview a request. Cloudflare recommends
+[purging individual URLs when possible](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-everything/).
+Choose one selector type and repeat its flag for additional values.
+
+```bash
+cf cache purge example.com --dry-run
+cf cache purge example.com --url 'https://www.example.com/app.css?v=2'
+cf cache purge example.com --host static.example.com
+cf cache purge example.com --tag product-42 --tag product-43
+cf cache purge --zone example.com --prefix www.example.com/images
+```
+
+Use an absolute URL for `--url`. If a custom cache key includes request headers,
+use `cf api` to supply the matching header values in the purge request.
+For `--prefix`, supply the hostname and optional path, omitting the scheme,
+query string, and fragment. Purging requires `Cache Purge` for the zone. Use a
+zone ID if your token lacks `Zone Read` for name lookups.
+[Purge Cached Content API](https://developers.cloudflare.com/api/resources/cache/methods/purge/)
+
+An applied purge sends one purge request. Cloudflare accepts up to 100 hosts,
+tags, or prefixes, or 100 URLs (500 URLs on Enterprise). Each prefix can have up
+to 31 path separators. [Purge limits](https://developers.cloudflare.com/cache/how-to/purge-cache/#availability-and-limits)
+
+Other cache commands manage individual Cache Rules or a versioned, fail-closed
 WordPress HTML policy:
 
 ```bash
@@ -453,6 +481,14 @@ cf cache wordpress status --zone example.com
 The WordPress workflow preserves unrelated rules, stages safe updates, and
 requires explicit confirmation for removal. Its behavior follows Cloudflare's
 [Cache Rules documentation](https://developers.cloudflare.com/cache/how-to/cache-rules/).
+
+`cache wordpress apply --purge` purges both previous and new hosts after the
+rules are applied. The final policy accepts up to 100 hosts. Purges use
+[batches of up to 100 hosts](https://developers.cloudflare.com/cache/how-to/purge-cache/#availability-and-limits).
+If a request fails, the new policy stays in place. The CLI exits unsuccessfully
+and prints a `cache wordpress purge` command for the unconfirmed hosts.
+This includes removed hosts that a fresh policy lookup would miss. With
+`--json`, use `purged_hosts` and `unconfirmed_hosts` to track progress.
 
 Workers KV commands resolve namespaces by ID or exact name and support streamed
 file/stdin values plus safe wildcard deletion. Values are limited to

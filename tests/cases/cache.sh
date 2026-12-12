@@ -23,3 +23,14 @@ pass "cache add never creates after a failed ruleset lookup"
 reset_mock cache-missing
 [[ "$("$cf" cache rules list --zone "$zone_id")" == "no cache rules found" ]] || fail "missing cache ruleset"
 pass "a genuine missing cache ruleset remains an empty list"
+
+reset_mock json
+if CF_ZONE_ID="$zone_id" "$cf" cache purge --json >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "full cache purge accepted a saved zone"
+fi
+grep -Fq 'explicit zone' "$test_dir/stderr" || fail "implicit full purge needs a helpful error"
+CF_ZONE_ID="$zone_id" "$cf" cache purge --dry-run --json >"$test_dir/stdout"
+jq -e --arg id "$zone_id" '.dry_run and .zone.id == $id and .request.purge_everything' "$test_dir/stdout" >/dev/null \
+  || fail "saved zone purge preview"
+[[ ! -s "$MOCK_CURL_LOG" ]] || fail "implicit full purge or preview reached the API"
+pass "a full cache purge requires an explicit zone while previews can use the saved zone"
