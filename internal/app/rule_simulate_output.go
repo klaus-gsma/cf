@@ -6,13 +6,20 @@ import (
 	"strings"
 )
 
+// These options only affect the displayed trace. The simulation is always
+// performed for the complete request across applicable products.
+type ruleTraceView struct {
+	only         string
+	all, explain bool
+}
+
 type ruleTraceRow struct {
 	step  map[string]any
 	depth int
 }
 
-func (a *App) printRuleTrace(result map[string]any, all bool) error {
-	rows, err := appendRuleTraceRows(nil, result["trace"], 0, all)
+func (a *App) printRuleTrace(result map[string]any, view ruleTraceView) error {
+	rows, err := view.appendRows(nil, result["trace"], 0, "")
 	if err != nil {
 		return err
 	}
@@ -20,22 +27,31 @@ func (a *App) printRuleTrace(result map[string]any, all bool) error {
 	if code, ok := parseJSONNumber(result["status_code"]); ok && code >= 100 && code <= 599 && code == float64(int(code)) {
 		a.println("  Simulated status  %s", strings.TrimSpace(fmt.Sprintf("%d %s", int(code), http.StatusText(int(code)))))
 	}
+	if view.only != "" {
+		a.println("  Showing %s only. The simulation covers all applicable products.", view.only)
+	}
 	steps, _ := arrayValue(result["trace"])
 	switch {
 	case len(steps) == 0:
 		a.println("Cloudflare returned no simulation steps.")
+	case len(rows) == 0 && view.only != "" && view.all:
+		a.println("No steps for --only %s. Remove --only to see other products.", view.only)
+	case len(rows) == 0 && view.only != "":
+		a.println("No matching steps for --only %s. Use --all to include misses or remove --only to see other products.", view.only)
 	case len(rows) == 0:
 		a.println("Cloudflare reported no matching steps. Use --all to see every evaluated step.")
+	case view.explain:
+		a.println("  Steps appear in evaluation order. Indented rules belong to the group above them.")
 	}
 	for _, row := range rows {
-		a.printRuleTraceRow(row, all)
+		a.printRuleTraceRow(row, view)
 	}
 	return nil
 }
 
 // Record parents before their children, then drop any branch with no match.
 // Cloudflare can omit matched on a container even when a nested rule matched.
-func appendRuleTraceRows(rows []ruleTraceRow, trace any, depth int, all bool) ([]ruleTraceRow, error) {
+func (view ruleTraceView) appendRows(rows []ruleTraceRow, trace any, depth int, parentProduct string) ([]ruleTraceRow, error) {
 	if trace == nil {
 		return rows, nil
 	}
@@ -50,19 +66,45 @@ func appendRuleTraceRows(rows []ruleTraceRow, trace any, depth int, all bool) ([
 		}
 		start := len(rows)
 		rows = append(rows, ruleTraceRow{step, depth})
+		product := ruleTraceProduct(step, parentProduct)
 		var err error
-		rows, err = appendRuleTraceRows(rows, step["trace"], depth+1, all)
+		rows, err = view.appendRows(rows, step["trace"], depth+1, product)
 		if err != nil {
 			return nil, err
 		}
-		if !all && step["matched"] != true && len(rows) == start+1 {
+		visible := (view.all || step["matched"] == true) && (view.only == "" || product == view.only)
+		if !visible && len(rows) == start+1 {
 			rows = rows[:start]
 		}
 	}
 	return rows, nil
 }
 
-func (a *App) printRuleTraceRow(row ruleTraceRow, all bool) {
+// A phase can supply the product for an entire subtree. Standalone rules
+// may expose only their action. Never guess from a user-controlled label.
+func ruleTraceProduct(step map[string]any, parent string) string {
+	switch step["action"] {
+	case "redirect":
+		return "redirects"
+	case "set_cache_settings":
+		return "cache"
+	}
+	phase := stringValue(step["phase"])
+	if step["type"] == "phase" {
+		phase = defaultString(phase, stringValue(step["step_name"]))
+	} else if phase == "" {
+		return parent
+	}
+	switch phase {
+	case redirectPhase, "http_request_redirect":
+		return "redirects"
+	case cacheRulesPhase:
+		return "cache"
+	}
+	return ""
+}
+
+func (a *App) printRuleTraceRow(row ruleTraceRow, view ruleTraceView) {
 	step := row.step
 	indent := strings.Repeat("  ", row.depth+1)
 	state := ""
@@ -73,7 +115,7 @@ func (a *App) printRuleTraceRow(row ruleTraceRow, all bool) {
 		state = "MISS   "
 	default:
 		// A phase or ruleset often just groups its child steps.
-		if children, _ := arrayValue(step["trace"]); all && len(children) == 0 {
+		if children, _ := arrayValue(step["trace"]); view.all && len(children) == 0 {
 			state = "—      "
 		}
 	}
@@ -85,7 +127,7 @@ func (a *App) printRuleTraceRow(row ruleTraceRow, all bool) {
 	label := defaultString(stringValue(step["description"]), stringValue(step["name"]))
 	if label == "" {
 		label = defaultString(id, "(unnamed)")
-	} else if all && id != "" && id != label {
+	} else if view.all && id != "" && id != label {
 		label += "  ·  " + id
 	}
 	action := stringValue(step["action"])
@@ -99,6 +141,47 @@ func (a *App) printRuleTraceRow(row ruleTraceRow, all bool) {
 	if action == "redirect" {
 		a.printRuleTraceRedirect(indent, step)
 	}
+	if view.explain && (action != "" || step["type"] == "rule") {
+		a.println("%s  %s", indent, explainRuleTraceStep(step))
+	}
+}
+
+// Explain the configured action without claiming that Cloudflare fetched a
+// destination, served a cached response or evaluated individual subexpressions.
+func explainRuleTraceStep(step map[string]any) string {
+	switch step["matched"] {
+	case false:
+		return "This request did not match the rule, so its action was skipped."
+	case true:
+	default:
+		return "Cloudflare did not report whether this rule matched."
+	}
+	params, _ := mapValue(step["action_parameters"])
+	switch step["action"] {
+	case "redirect":
+		return "This rule would redirect the visitor. The simulator stops before following the destination."
+	case "set_cache_settings":
+		switch params["cache"] {
+		case true:
+			return "This rule makes the request eligible for caching. A cache hit is not guaranteed."
+		case false:
+			return "This rule bypasses the cache. A later matching Cache Rule can override it."
+		}
+		return "This rule adjusts cache settings. Later matching Cache Rules can override individual settings."
+	case "block":
+		return "This rule would block the request."
+	case "challenge", "js_challenge", "managed_challenge":
+		return "This rule would challenge the visitor before allowing the request to proceed."
+	case "log":
+		return "This rule logs a match and lets evaluation continue."
+	case "execute":
+		return "This rule invokes another ruleset."
+	case "skip":
+		return "This rule skips the checks selected in its configuration."
+	case "rewrite":
+		return "This rule modifies the URL or headers without redirecting the visitor."
+	}
+	return "Cloudflare reported a match for this request."
 }
 
 // The API supplies rule configuration, which may be a template or list.

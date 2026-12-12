@@ -17,11 +17,13 @@ func ruleCommandHelp() map[string]commandHelp {
 			},
 			Examples: []string{
 				"cf rule simulate 'https://example.com/foo?bar=two'",
-				"cf rule simulate https://example.com/ --country GB --all",
+				"cf rule simulate https://example.com/ --only cache --explain",
 				"cf rule simulate https://example.com/ --header 'Accept-Language: fr' --json",
 			},
 			Options: []helpOption{
-				{Forms: []string{"--all"}, Brief: "Include unmatched steps and step IDs.", Description: "Show every step returned by Cloudflare, including rules that did not match and steps with no match status."},
+				{Forms: []string{"--only"}, Value: "redirects|cache", Brief: "Filter displayed steps locally.", Description: "Show Single and Bulk Redirects or Cache Rules, including the enclosing steps. Cloudflare still evaluates all applicable products."},
+				{Forms: []string{"--explain"}, Brief: "Explain rule matches and actions.", Description: "Explain each displayed rule's reported match and configured action in plain language."},
+				{Forms: []string{"--all"}, Brief: "Include unmatched steps and step IDs.", Description: "Include rules that did not match and steps with no match status. Preserves the --only filter."},
 				{Forms: []string{"--json"}, Brief: "Print the complete Cloudflare result.", Description: "Print the full result object, including nested steps, unmatched rules and any reported status code."},
 				{Forms: []string{"--method"}, Value: "method", Description: "Simulate an HTTP method. Defaults to GET."},
 				{Forms: []string{"--country"}, Value: "code", Description: "Set a two-letter country code such as GB."},
@@ -38,9 +40,10 @@ account's configuration. The CLI sets skip_response to true. No origin
 request is needed and redirects are not followed. Use synthetic inputs.
 The URL, headers, cookies and body are sent to Cloudflare for evaluation.
 
-The API evaluates applicable rules across products in order. It has no
-rule type or phase selector. The --all flag only changes which steps appear.
-Indented steps belong to the phase, ruleset or rule above them.
+The API evaluates applicable rules across products in order. The flags
+--only, --all and --explain change the display locally. The status code
+always covers the whole request. Indented steps belong to the phase,
+ruleset or rule above them. Use --json without --only or --explain.
 A configured redirect target may be an expression.
 For a local Single Redirect chain, use cf redirect test <url>. To check
 the first HTTP response from the website, run that command with --live.
@@ -59,7 +62,7 @@ Cloudflare documentation:
 	alias.Usage = []string{"cf redirect simulate <url> [options]"}
 	alias.Examples = []string{
 		"cf redirect simulate 'https://example.com/foo?bar=two'",
-		"cf redirect simulate https://example.com/ --country GB --all",
+		"cf redirect simulate https://example.com/ --only redirects --explain",
 		"cf redirect simulate https://example.com/ --json",
 	}
 	topics["redirect simulate"] = alias

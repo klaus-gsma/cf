@@ -532,16 +532,23 @@ redirects, cache rules and WAF rules.
 
 ```bash
 cf rule simulate 'https://example.com/foo?bar=two'
+cf redirect simulate https://example.com/ --only redirects --explain
+cf rule simulate https://example.com/ --only cache --all
 cf rule simulate https://example.com/ --country GB --city London --all
 cf rule simulate https://example.com/ -H 'Accept-Language: fr' --cookie locale=fr
 cf rule simulate https://example.com/form --method POST --body 'plan=demo' --json
 ```
 
-The API has no selector for a single rule type or phase. By default, `cf`
-shows matching steps under their phases and rulesets. `--all` displays
-unmatched steps and IDs too. `--json` prints Cloudflare's full
-result object. A configured redirect expression may appear in place of a
-resolved destination. Each simulation covers one URL and stops there.
+By default, `cf` shows matching steps under their phases and rulesets.
+`--only redirects` focuses on Single and Bulk Redirects and `--only cache`
+focuses on Cache Rules. These filters apply locally after Cloudflare has
+evaluated all applicable products. The status covers the whole request.
+
+Use `--explain` for a plain-language explanation of each displayed rule's
+match and action. Add `--all` to include misses and IDs. A redirect may
+show its configured expression in place of a resolved destination. Each
+simulation covers one URL and stops there. For Cloudflare's full result
+object, use `--json` without `--only` or `--explain`.
 
 The [Request Trace API](https://developers.cloudflare.com/api/request-tracers/traces/methods/create/)
 requires **Allow Request Tracer Read**. The CLI sends the URL and any test

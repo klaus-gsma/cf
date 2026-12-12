@@ -18,7 +18,8 @@ type ruleSimulationOptions struct {
 	country, city    string
 	headers, cookies map[string]string
 	body             string
-	all, json        bool
+	json             bool
+	ruleTraceView
 }
 
 func parseRuleSimulation(args []string) (ruleSimulationOptions, error) {
@@ -29,6 +30,9 @@ func parseRuleSimulation(args []string) (ruleSimulationOptions, error) {
 		switch arg {
 		case "--all":
 			o.all = true
+			continue
+		case "--explain":
+			o.explain = true
 			continue
 		case "--json":
 			o.json = true
@@ -54,7 +58,7 @@ func parseRuleSimulation(args []string) (ruleSimulationOptions, error) {
 			flag = "--account"
 		case "-H":
 			flag = "--header"
-		case "--account", "--zone", "--method", "--protocol", "--country", "--city", "--header", "--cookie", "--body":
+		case "--account", "--zone", "--method", "--protocol", "--country", "--city", "--header", "--cookie", "--body", "--only":
 		default:
 			return o, failf("Unknown rule simulate option %q. Try cf rule simulate --help.", flag)
 		}
@@ -70,6 +74,11 @@ func parseRuleSimulation(args []string) (ruleSimulationOptions, error) {
 			return o, failf("Invalid value for %s.", flag)
 		}
 		switch flag {
+		case "--only":
+			o.only = strings.ToLower(value)
+			if o.only != "redirects" && o.only != "cache" {
+				return o, failf("Use --only redirects or --only cache.")
+			}
 		case "--account":
 			o.account = strings.TrimSpace(value)
 		case "--zone":
@@ -119,6 +128,9 @@ func parseRuleSimulation(args []string) (ruleSimulationOptions, error) {
 	}
 	if o.url == nil {
 		return o, failf("Supply one absolute HTTP or HTTPS URL. Try cf rule simulate --help.")
+	}
+	if o.json && (o.only != "" || o.explain) {
+		return o, failf("--json prints the full Cloudflare result. Omit --json to use --only or --explain.")
 	}
 	if o.body != "" && o.method != http.MethodPost && o.method != http.MethodPut && o.method != http.MethodPatch {
 		return o, failf("Use --body with --method POST, PUT or PATCH.")
@@ -244,5 +256,5 @@ func (a *App) runRuleSimulation(command string, args []string) error {
 	if location := strings.Trim(strings.Join([]string{o.city, o.country}, ", "), ", "); location != "" {
 		a.println("  Visitor location  %s", safeProfileText(location))
 	}
-	return a.printRuleTrace(result, o.all)
+	return a.printRuleTrace(result, o.ruleTraceView)
 }

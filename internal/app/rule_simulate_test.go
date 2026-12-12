@@ -82,6 +82,40 @@ func TestRedirectSimulateAlias(t *testing.T) {
 	}
 }
 
+func TestRuleSimulateFiltersOnlyAffectOutput(t *testing.T) {
+	a, out, api := newRuleTraceFixture(t)
+	const src = "https://example.com/"
+	if err := a.dispatch([]string{"rule", "simulate", src}); err != nil {
+		t.Fatal(err)
+	}
+	for _, group := range []string{"rule", "redirect"} {
+		out.Reset()
+		if err := a.dispatch([]string{group, "simulate", src, "--only=redirects", "--all", "--explain"}); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"Showing redirects only", redirectPhase, "Apex to www", "would redirect", "Missed rule", "action was skipped"} {
+			if !strings.Contains(out.String(), want) || strings.Contains(out.String(), "Other product") {
+				t.Fatalf("%s: expected %q and no unrelated product in %s", group, want, out)
+			}
+		}
+	}
+	out.Reset()
+	if err := a.dispatch([]string{"rule", "simulate", "--only", "cache", src}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "No matching steps for --only cache") || strings.Contains(out.String(), redirectPhase) {
+		t.Fatalf("unexpected empty filter output: %s", out)
+	}
+	if len(api.requests) != 4 {
+		t.Fatalf("expected one request per simulation, got %d", len(api.requests))
+	}
+	for _, req := range api.requests[1:] {
+		if !reflect.DeepEqual(req, api.requests[0]) {
+			t.Fatalf("display options changed request: %v", req)
+		}
+	}
+}
+
 func TestRuleSimulateRejectsUnsupportedCommands(t *testing.T) {
 	a, _, api := newRuleTraceFixture(t)
 	const src = "https://example.com/"
@@ -197,6 +231,8 @@ func TestRuleTraceRejectsInvalidInputLocally(t *testing.T) {
 		{src, "--header", "broken"}, {src, "-H", "Foo: private", "--header", "foo: public"}, {src, "-H", "X-Test: x\r\nInjected: yes"},
 		{src, "--cookie", "missing-value"}, {src, "--cookie", "lang=en", "--cookie", "lang=fr"},
 		{src, "--body", "private"}, {src, "--method", "invalid"}, {src, "--protocol", "ftp"}, {src, "--live"}, {src, "--trace"},
+		{src, "--only"}, {src, "--only", "--explain"}, {src, "--only=other"}, {src, "--only", "cache", "--only", "redirects"},
+		{src, "--explain", "--json"}, {src, "--json", "--only=redirects"},
 	} {
 		err := a.dispatch(append([]string{"rule", "simulate"}, args...))
 		if err == nil || strings.Contains(err.Error(), "private") {
@@ -252,7 +288,7 @@ func TestRuleSimulateOfflineHelp(t *testing.T) {
 	t.Setenv("CF_CONFIG_FILE", t.TempDir())
 	for _, args := range [][]string{{"rule", "simulate", "--help"}, {"help", "rule", "simulate"}} {
 		got := runOfflineHelp(t, args...)
-		for _, word := range []string{"Rules", "--country", "--all", "Allow Request Tracer Read"} {
+		for _, word := range []string{"Rules", "--country", "--all", "--only", "--explain", "Allow Request Tracer Read"} {
 			if !strings.Contains(got, word) {
 				t.Errorf("%v: expected %s in %s", args, word, got)
 			}
@@ -281,7 +317,7 @@ func TestRedirectSimulateOfflineHelp(t *testing.T) {
 		t.Fatalf("missing simulator in redirect help: %s", got)
 	}
 	guide := runOfflineHelp(t, "redirect", "simulate", "--help")
-	for _, want := range []string{"cf redirect simulate <url>", "Alias for cf rule simulate", "across products", "--country", "--all", "--json"} {
+	for _, want := range []string{"cf redirect simulate <url>", "Alias for cf rule simulate", "across products", "--country", "--all", "--json", "--only", "--explain"} {
 		if !strings.Contains(guide, want) {
 			t.Errorf("missing %q in %s", want, guide)
 		}
