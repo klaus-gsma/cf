@@ -1,0 +1,20 @@
+{
+  "name": "Portal staging",
+  "type": "self_hosted",
+  "domain": "portal.staging.example.com",
+  "destinations": [
+    {"type": "public", "uri": "portal.staging.example.com"},
+    {"type": "public", "uri": "api.staging.example.com"},
+    {"type": "public", "uri": "admin.staging.example.com"},
+    {"type": "public", "uri": "reports.staging.example.com"},
+    {"type": "public", "uri": "portal.staging.example.net"},
+    {"type": "public", "uri": "api.staging.example.net"}
+  ],
+  "policies": [
+    {
+      "name": "Allow Jamie",
+      "decision": "allow",
+      "include": [{"email": {"email": "jamie@example.com"}}]
+    }
+  ]
+}

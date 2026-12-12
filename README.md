@@ -623,6 +623,116 @@ Adding scoped policies to a legacy membership, or merging legacy roles with
 policies, requires migrating those assignments first. Cloudflare's member-update
 API accepts one of these request formats at a time. [Member update API](https://developers.cloudflare.com/api/resources/accounts/subresources/members/methods/update/)
 
+## Cloudflare Access applications
+
+`access` manages account-scoped self-hosted applications with public hostnames.
+Save a complete application definition as JSON, including one or more policy
+definitions or references to existing reusable policies:
+
+```json
+{
+  "name": "Portal staging",
+  "type": "self_hosted",
+  "domain": "portal.staging.example.com",
+  "destinations": [
+    {"type": "public", "uri": "portal.staging.example.com"},
+    {"type": "public", "uri": "api.staging.example.com"},
+    {"type": "public", "uri": "admin.staging.example.com"},
+    {"type": "public", "uri": "reports.staging.example.com"},
+    {"type": "public", "uri": "portal.staging.example.net"},
+    {"type": "public", "uri": "api.staging.example.net"}
+  ],
+  "policies": [{
+    "name": "Allow Jamie",
+    "decision": "allow",
+    "include": [{"email": {"email": "jamie@example.com"}}]
+  }]
+}
+```
+
+Adapt [the included application definition](examples/access/portal-staging.json)
+to your hostnames and allowed email address. Preview the requests before
+creating the application.
+
+```bash
+cf access add --file examples/access/portal-staging.json --account Example --dry-run
+cf access add --file examples/access/portal-staging.json --account Example
+cf access list --account Example
+cf access get "Portal staging" --account Example --json
+```
+
+`--file -` reads the definition from stdin. Account selection uses `--account`,
+the saved default, or the only visible account. `domain` is optional when
+destinations are supplied; the first public hostname is used as the primary.
+An application with the same exact name is rejected before creation.
+
+For common email-based policies, use flags instead of a JSON file:
+
+```bash
+cf access add "Portal staging" \
+  --hostname portal.staging.example.com \
+  --hostname api.staging.example.com \
+  --hostname admin.staging.example.com \
+  --hostname reports.staging.example.com \
+  --hostname portal.staging.example.net \
+  --hostname api.staging.example.net \
+  --allow-email jamie@example.com \
+  --policy-name "Allow Jamie" \
+  --session-duration 24h \
+  --account Example --dry-run
+```
+
+Repeat `--hostname` (or `--host`) for destinations and `--allow-email` for
+allowed addresses. Supply the application name positionally or with `--name`.
+The default policy name is `Allow approved emails`; session duration is optional.
+Use `24h` for one day or a compound duration such as `2h45m`. The CLI
+checks [application and policy durations](https://developers.cloudflare.com/api/zero-trust/access/applications/methods/create/)
+before creating any reusable policy. A day suffix such as `1d` is invalid.
+Use either `--file` or configuration flags in one invocation.
+
+For guided setup, run:
+
+```bash
+cf access wizard --account Example
+# Collect answers and preview the plan:
+cf access wizard --account Example --dry-run
+```
+
+The wizard asks for an application name, comma-separated hostnames and allowed
+email addresses, a policy name, and an optional session duration. It shows the
+application scope and requires confirmation before creating resources.
+`--dry-run` prints the plan without applying changes or asking for a write
+confirmation.
+
+Inline policy definitions create new reusable policies through
+`/accounts/{account_id}/access/policies`; the application receives their IDs
+and precedence. To attach an existing policy unchanged, use
+`{"id":"<policy-id>","precedence":1}` instead. Applications require at least
+one policy. Public hostnames must belong to domains in the selected account,
+and changes require `Access: Apps and Policies Write`.
+[Cloudflare self-hosted application guidance](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
+
+Update and delete by exact application name or ID. Both operations require
+a self-hosted application with public destinations. Unnamed applications
+appear as `(unnamed)` in text listings and can be selected by ID. When
+updating one with flags, supply `--name`.
+
+```bash
+cf access set "Portal staging" --file examples/access/portal-staging.json --account Example --dry-run
+cf access delete "Portal staging" --account Example --dry-run
+```
+
+`set` replaces the whole application: include every setting and policy
+attachment that you want to keep. It does not edit referenced reusable policies.
+It also accepts the configuration flags above. With flags, `set` retains the
+application name unless `--name` supplies a replacement.
+Deletion prompts unless `--yes` or `-y` is supplied and leaves reusable policies
+available to other applications. `--dry-run` performs read-only discovery and
+prints a request plan with symbolic IDs for new policies. Writes are not retried
+automatically; failures report policy IDs already created so they can be
+inspected and reused.
+[Cloudflare policy management](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/policy-management/)
+
 ## Account API tokens
 
 `token` creates and manages account-owned API tokens. The configured credential

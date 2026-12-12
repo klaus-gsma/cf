@@ -31,7 +31,7 @@ func buildCommandHelp() map[string]commandHelp {
 	topics := make(map[string]commandHelp)
 	for _, family := range []map[string]commandHelp{
 		coreCommandHelp(), dnsCommandHelp(), cacheKVCommandHelp(),
-		listsSettingsCommandHelp(), aigR2CommandHelp(), wafZoneCommandHelp(), userCommandHelp(), tokenCommandHelp(),
+		listsSettingsCommandHelp(), aigR2CommandHelp(), wafZoneCommandHelp(), userCommandHelp(), tokenCommandHelp(), accessCommandHelp(),
 	} {
 		for path, topic := range family {
 			if _, exists := topics[path]; exists {

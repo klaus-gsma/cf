@@ -15,7 +15,7 @@ var (
 	wafUsageText        = mustHelpText("waf", helpCommandName)
 	zoneUsageText       = mustHelpText("zone", helpCommandName)
 	userUsageText       = mustHelpText("user", helpCommandName)
-	usageText           = addGoOpenUsage(addGoProfileUsage(addGoDNSUsage(addR2Usage(baseUsageText, helpCommandName), helpCommandName), helpCommandName), helpCommandName)
+	usageText           = addAccessUsage(addGoOpenUsage(addGoProfileUsage(addGoDNSUsage(addR2Usage(baseUsageText, helpCommandName), helpCommandName), helpCommandName), helpCommandName), helpCommandName)
 	apiUsageText        = mustHelpText("api", helpCommandName)
 	authUsageText       = mustHelpText("auth", helpCommandName)
 	profileUsageText    = renderHelpCommand(profileHelpTemplate, helpCommandName)
