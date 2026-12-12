@@ -32,6 +32,8 @@ func (a *App) runRedirect(args []string) error {
 		return a.runRedirectTest(args[1:])
 	case "audit":
 		return a.runRedirectAudit(args[1:])
+	case "export", "import", "copy":
+		return a.runRedirectPortability(args)
 	case "add":
 	default:
 		return a.manageRedirect(args)

@@ -477,6 +477,20 @@ cf redirect update example.com Aliases --status-code 302 --preserve-query-string
 cf redirect update example.com 'Old pricing' --destination https://example.com/plans --dry-run
 ```
 
+Export a backup, import it into a zone or copy a rule directly.
+
+```bash
+cf redirect export example.com --output redirects.json
+cf redirect import example.com redirects.json --dry-run
+cf redirect copy example.com example.net --rule 'Apex to www' --dry-run
+```
+
+Import and copy keep existing rules, skip identical definitions and append
+missing ones in source order. Across zones they translate recognized in-zone
+hosts. Custom expressions are portable only within the same zone. Each rule
+is a separate [append operation](https://developers.cloudflare.com/ruleset-engine/rulesets-api/add-rule/).
+If a later write fails, check `cf redirect list` before retrying.
+
 ### Start from a template
 
 Run `cf redirect templates` to browse offline or inspect one example by name.
