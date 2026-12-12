@@ -308,7 +308,7 @@ grep -Fq 'compdef _cf_go cf' "$test_dir/cf.zsh" \
   || fail "Zsh completion registers the complete cf command"
 grep -Fq 'complete -c cf -f' "$test_dir/cf.fish" \
   || fail "Fish completion disables file fallback for cf"
-grep -Fq "complete -c cf -n 'not __fish_seen_subcommand_from" "$test_dir/cf.fish" \
+grep -Fq "complete -c cf -n '__cf_needs_command'" "$test_dir/cf.fish" \
   || fail "Fish completion natively registers cf"
 bash -n "$test_dir/cf.bash"
 zsh -n "$test_dir/cf.zsh"
@@ -389,8 +389,19 @@ output="$(zsh -fc '
   _cf
 ' -- "$test_dir/cf.zsh")"
 [[ "$output" == *'apex-to-www'* && "$output" == *'301 302 307 308' ]] || fail "Zsh redirect template and status completion"
+output="$(zsh -fc '
+  source "$1"
+  _values() { shift; print -r -- "$*"; }
+  words=(cf -v rule simulate https://example.com --only "")
+  CURRENT=$#words
+  _cf_go
+  [[ "$words[2]" == -v && "$CURRENT" == 7 ]]
+' -- "$test_dir/cf.zsh")" || fail "Zsh completion mutated the command"
+[[ "$output" == 'redirects cache' ]] || fail "Zsh rule simulator filters with -v"
 if command -v fish >/dev/null 2>&1; then
   fish -n "$test_dir/cf.fish"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf -v redirect simulate https://example.com --only "')"
+  [[ "$output" == *'redirects'* && "$output" == *'cache'* ]] || fail "Fish rule simulator filters"
   output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf redirect add example.com --template "')"
   [[ "$output" == *'apex-to-www'* && "$output" == *'subdomains-to-apex'* ]] || fail "Fish redirect template completion"
   output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf redirect add example.com --template=subdomains-to-apex --subdomains docs,blog --subdomain shop --subdomain=www 30"')"
@@ -450,10 +461,27 @@ _cf_go
   && " ${COMPREPLY[*]} " == *' r2 '* \
   && " ${COMPREPLY[*]} " == *' profile '* \
   && " ${COMPREPLY[*]} " == *' open '* ]] || fail "top-level completion"
-for added_command in mail tls doctor zone account rule; do
+for added_command in mail tls doctor zone account rule snapshot version; do
   [[ " ${COMPREPLY[*]} " == *" $added_command "* ]] || fail "missing top-level command $added_command"
 done
 [[ " ${COMPREPLY[*]} " != *' trace '* && " ${COMPREPLY[*]} " != *' simulate '* ]] || fail "unexpected top-level simulator alias"
+COMP_WORDS=(cf -)
+COMP_CWORD=1
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --version '* && " ${COMPREPLY[*]} " == *' -v '* && " ${COMPREPLY[*]} " == *' --verbose '* ]] \
+  || fail "global option completion"
+COMP_WORDS=(cf --verbose snapshot '')
+COMP_CWORD=3
+_cf_go
+[[ "${COMPREPLY[*]}" == 'create diff compare' ]] || fail "snapshot subcommands after --verbose"
+COMP_WORDS=(cf -v redirect simulate https://example.com --only ca)
+COMP_CWORD=6
+_cf_go
+[[ "${COMPREPLY[*]}" == cache ]] || fail "redirect simulator filter with -v"
+COMP_WORDS=(cf rule simulate https://example.com --only=re)
+COMP_CWORD=4
+_cf_go
+[[ "${COMPREPLY[*]}" == '--only=redirects' ]] || fail "rule simulator filter completion"
 COMP_WORDS=(cf rule '')
 COMP_CWORD=2
 _cf_go
@@ -692,7 +720,7 @@ for mx_action in add set; do
 done
 COMP_WORDS=(cf dns get www.example.com --)
 COMP_CWORD=4
-_cf
+_cf_go
 [[ " ${COMPREPLY[*]} " == *' --resolve '* \
   && " ${COMPREPLY[*]} " == *' --no-resolve '* \
   && " ${COMPREPLY[*]} " == *' --verbose '* ]] \
@@ -750,7 +778,7 @@ _cf_go
 for redirect_action in add templates template list ls get show enable disable rename update move test simulate audit export import copy delete del rm remove; do
   [[ " ${COMPREPLY[*]} " == *" $redirect_action "* ]] || fail "missing redirect action: $redirect_action"
 done
-for selector in --add-subdomain --add-subdomains --remove-subdomain --remove-subdomains; do
+for selector in --add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --test-url; do
   COMP_WORDS=(cf redirect update example.com rule "$selector" '')
   COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
   _cf_go
@@ -939,6 +967,12 @@ body_completion_file="body completion.json"
 printf '{}\n' >"$test_dir/$body_completion_file"
 printf -v quoted_at_body_file '%q' "@$body_completion_file"
 pushd "$test_dir" >/dev/null
+COMP_WORDS=(cf --verbose snapshot diff example.com --file body)
+COMP_CWORD=6
+_cf_go
+printf -v quoted_snapshot_file '%q' "$body_completion_file"
+[[ " ${COMPREPLY[*]} " == *" $quoted_snapshot_file "* && "${COMP_WORDS[1]}" == --verbose && "$COMP_CWORD" == 6 ]] \
+  || fail "snapshot file completion and original command after --verbose"
 completion_compopt_modes=""
 COMP_WORDS=(cf api POST /zones --data @ body)
 COMP_CWORD=6

@@ -239,7 +239,7 @@ _cf() {
   local boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
   local list_kind_values redirect_status_values redirect_template_values redirect_actions
   local redirect_flags redirect_zone_flags redirect_write_flags redirect_add_flags redirect_match_flags redirect_delete_flags
-  local redirect_subdomain_flags redirect_update_flags
+  local redirect_subdomain_flags redirect_update_flags redirect_preview_flags
 
   COMPREPLY=()
   current="${COMP_WORDS[COMP_CWORD]:-}"
@@ -327,7 +327,7 @@ _cf() {
   api_flags="-X --method -q --query -d --data --data-binary -F --form -H --header --account --account-id --zone --zone-id --retry --result --jq --paginate --max-pages -i --include -o --output --dry-run --help"
   dns_flags="--proxied --ttl --comment --tag --tags --zone --dry-run"
   dns_import_flags="--zone --proxy --no-proxy --proxied --comment --requested-by --tag --tags --rrset --force --replace-rrset --dry-run --yes"
-  dns_get_flags="--zone --resolve --no-resolve --verbose"
+  dns_get_flags="--zone --resolve --no-resolve"
   dns_update_flags="--id --content --priority --set-content --set-priority --ttl --proxied --comment --clear-comment --requested-by --clear-requested-by --tag --add-tag --tags --add-tags --remove-tag --remove-tags --clear-tags --zone --dry-run -n --json --help -h"
   dns_delete_flags="--zone --yes --force -f --include-subdomains --dry-run"
   dns_delete_exact_flags="--content"
@@ -339,6 +339,7 @@ _cf() {
   redirect_subdomain_flags="--subdomain --subdomains"
   redirect_match_flags="--template --wildcard --preserve-path --prefix --ignore-trailing-slash --ignore-query"
   redirect_write_flags="--dry-run -n"
+  redirect_preview_flags="--test-url"
   redirect_add_flags="--name --disabled --preserve-query-string --no-preserve-query-string"
   redirect_update_flags="--destination --status-code --preserve-query-string --no-preserve-query-string --add-subdomain --add-subdomains --remove-subdomain --remove-subdomains"
   redirect_delete_flags="--yes --force -f"
@@ -365,7 +366,7 @@ _cf() {
   kv_account_flags="--account --account-id"
   kv_delete_flags="--account --account-id --yes -y --dry-run -n"
   record_types="A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI"
-  top_commands="access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help"
+  top_commands="access token user auth api request use list lists settings setting dns mail tls zone account doctor snapshot rule redirect cache kv completion version help"
   auth_commands="verify help"
   list_actions="list ls get show create add update set delete del rm items item status"
   list_item_actions="list ls get show add create replace set delete del rm clear"
@@ -447,7 +448,7 @@ _cf() {
     --file)
       _cf_complete_files "$current"
       [[ "$command" == access && '-' == "$current"* ]] && COMPREPLY+=('-')
-      return
+      return 0
       ;;
     -o|--output|--path) _cf_complete_files "$current"; return;;
     -d|--data)
@@ -503,10 +504,11 @@ _cf() {
       tls) _cf_complete_words "status certificates check" "$current"; return;;
       zone) _cf_complete_words "list info status nameservers add" "$current"; return;;
       account) _cf_complete_words "list info usage" "$current"; return;;
+      snapshot) _cf_complete_words "create diff compare" "$current"; return;;
       rule) _cf_complete_words "simulate" "$current"; return;;
     esac
   fi
-  [[ "$command" != doctor ]] || action_start=2
+  case "$command" in doctor|version) action_start=2;; esac
   if (( COMP_CWORD >= action_start )); then action_key="${command}:${COMP_WORDS[2]:-}"; fi
   # Shared positional and option handling for commands with an action table.
   local action_mode="" action_arguments=""
@@ -533,16 +535,16 @@ _cf() {
       action_arguments=' --zone --id --content --priority --target-zone '
       ;;
     rule:simulate|redirect:simulate)
-      action_options=(--zone --account --account-id --all --method --country --city --header -H --cookie --body --protocol --json --help -h)
-      action_arguments=' --zone --account --account-id --method --country --city --header -H --cookie --body --protocol '
+      action_options=(--zone --account --account-id --all --only --explain --method --country --city --header -H --cookie --body --protocol --json --help -h)
+      action_arguments=' --zone --account --account-id --only --method --country --city --header -H --cookie --body --protocol '
       ;;
     redirect:test)
       action_options=(--zone --live --json --help -h)
       action_arguments=' --zone '
       ;;
     redirect:move)
-      action_options=(--zone --first --last --before --after --dry-run -n --json --help -h)
-      action_arguments=' --zone --before --after '
+      action_options=(--zone --first --last --before --after --dry-run -n --test-url --json --help -h)
+      action_arguments=' --zone --before --after --test-url '
       ;;
     redirect:export)
       action_options=(--rule --output --dry-run -n --json --help -h)
@@ -564,7 +566,7 @@ _cf() {
       action_options=(--zone --zone-id --account --account-id --dry-run -n --json --help -h)
       action_arguments=' --zone --zone-id --account --account-id '
       ;;
-    tls:status|tls:certificates|account:list)
+    tls:status|tls:certificates|account:list|snapshot:compare|version:*)
       action_options=(--json --help -h)
       ;;
     zone:list)
@@ -590,6 +592,14 @@ _cf() {
     doctor:*)
       action_options=(--account --account-id --all-zones --dns --tls --mail --redirects --warnings-only --selector --json --help -h)
       action_arguments=' --account --account-id --selector '
+      ;;
+    snapshot:create)
+      action_options=(--output --json --help -h)
+      action_arguments=' --output '
+      ;;
+    snapshot:diff)
+      action_options=(--file --json --help -h)
+      action_arguments=' --file '
       ;;
   esac
   if (( ${#action_options[@]} )); then
@@ -630,6 +640,8 @@ _cf() {
       case "${action_key}:$value_flag" in
         *:--method) action_values=(GET POST PUT PATCH DELETE HEAD OPTIONS);;
         *:--protocol) action_values=(HTTP/1.0 HTTP/1.1 HTTP/2 HTTP/3);;
+        *:--only) action_values=(redirects cache);;
+        snapshot:*:--output|snapshot:*:--file) action_mode=path;;
         zone:list:--status) action_values=(initializing pending active moved);;
         dns:*:--type) action_values=(A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI);;
         dns:*:--proxied) action_values=(true false);;
@@ -681,6 +693,9 @@ _cf() {
             *" --before "*|*" --after "*|*" --first "*|*" --last "*) action_skip+="--before --after --first --last ";;
           esac;;
         redirect:audit) (( action_pos == 0 )) || action_skip+="--zone ";;
+        rule:simulate|redirect:simulate)
+          [[ "$action_seen" != *" --json "* ]] || action_skip+="--only --explain "
+          [[ "$action_seen" != *" --only "* && "$action_seen" != *" --explain "* ]] || action_skip+="--json ";;
         doctor:*) (( action_pos == 0 )) || action_skip+="--all-zones ";;
         account:usage)
           [[ "$action_seen" != *" --zones "* ]] || action_skip+="--from --to "
@@ -693,7 +708,7 @@ _cf() {
         action_flag="${action_word%%:*}"
         [[ "$action_skip" != *" $action_flag "* ]] || continue
         case "$action_flag" in
-          --rule|--header|-H|--cookie) ;;
+          --rule|--header|-H|--cookie|--test-url) ;;
           *) [[ "$action_seen" != *" $action_flag "* ]] || continue;;
         esac
         action_result+=("$action_word")
@@ -706,6 +721,12 @@ _cf() {
         _cf_prepare_shell_quoted_replies
         printf -v candidate '%q' "$value_prefix$CF_ZONE_ID"
         COMPREPLY+=("$candidate")
+      fi
+      return 0;;
+    path)
+      _cf_complete_files "$current"
+      if [[ -n "$value_prefix" ]]; then
+        COMPREPLY=("${COMPREPLY[@]/#/$value_prefix}")
       fi
       return 0;;
     file)
@@ -1240,11 +1261,14 @@ _cf() {
         *) return 0;;
       esac
       redirect_flags+=" $redirect_zone_flags"
+      case "$action" in
+        add|update|enable|disable) redirect_flags+=" $redirect_preview_flags";;
+      esac
       case "$previous" in
-        --destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+        --test-url|--destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
       esac
       case "$current" in
-        --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
+        --test-url=*|--name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
       esac
       if [[ "$previous" == --zone || "$current" == --zone=* ]]; then
         local zone_candidate="${CF_ZONE_ID:-}"
@@ -1269,7 +1293,7 @@ _cf() {
         for ((i=3; i<COMP_CWORD; i++)); do
           case "${COMP_WORDS[i]}" in
             --template=*) redirect_template="${COMP_WORDS[i]#--template=}";;
-            --zone|--name|--template|--subdomain|--subdomains)
+            --zone|--name|--template|--subdomain|--subdomains|--test-url)
               local redirect_option="${COMP_WORDS[i]}"
               [[ "${COMP_WORDS[i+1]:-}" != '=' ]] || i=$((i + 1))
               i=$((i + 1))
@@ -1415,7 +1439,43 @@ _cf() {
   esac
 }
 
-complete -F _cf cf
+_cf_go() {
+  local -a cf_args=("${COMP_WORDS[0]}")
+  local cf_current="${COMP_WORDS[COMP_CWORD]:-}" cf_flag
+  COMPREPLY=()
+  # Only adjust the completion function's view of the command line. Leave
+  # option values, including literal -v and --verbose, in their original slots.
+  local cf_word cf_value=0 cf_verbose=0
+  for cf_word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+    if (( cf_value )); then
+      [[ "$cf_word" == "=" ]] || cf_value=0
+    else
+      case "$cf_word" in
+        --) return 0;;
+        -v|--verbose) cf_verbose=1; continue;;
+        --version) (( ${#cf_args[@]} != 1 )) || cf_word=version;;
+        --prefix) [[ " ${cf_args[*]} " != *" cache purge "* ]] || cf_value=1;;
+        -*) [[ " --account --account-id --action-parameters --add-subdomain --add-subdomains --add-tag --add-tags --after --allow-email --before --body --bundle --bypass-cookie --bypass-path --cache --cache-control --city --comment --content --content-disposition --content-encoding --content-language --content-type --cookie --copy-permissions --country --data --data-binary --delimiter --desc --description --destination --edge-ttl --enabled --end --exclude --expiration --expires --expr --expression --file --form --from --from-zone --group --header --host --hostname --id --if-match --if-none-match --index --ip --jq --jurisdiction --limit --max-pages --metadata --method --mx --name --not-before --only --output --parameters --params --path --permission --policy-name --priority --protocol --proxied --query --range --ref --remove-subdomain --remove-subdomains --remove-tag --remove-tags --requested-by --resource-group --resources-file --retry --rule --scope --search --secret-file --selector --session-duration --set-content --set-priority --stale-if-error --stale-while-revalidate --start --start-after --status --status-code --storage-class --subdomain --subdomains --tag --tags --target --target-zone --template --test-url --to --token-file --ttl --type --url --verification --zone --zone-id -F -H -X -d -o -q " != *" $cf_word "* ]] || cf_value=1;;
+      esac
+    fi
+    cf_args+=("$cf_word")
+  done
+  local COMP_CWORD=${#cf_args[@]}
+  local -a COMP_WORDS=("${cf_args[@]}" "$cf_current")
+  _cf_go_dispatch
+  if [[ "$cf_current" == -* ]] && (( !cf_value )); then
+    if (( !cf_verbose )); then
+      for cf_flag in -v --verbose; do
+        [[ "$cf_flag" != "$cf_current"* ]] || COMPREPLY+=("$cf_flag")
+      done
+    fi
+    if (( COMP_CWORD == 1 )) && [[ --version == "$cf_current"* ]]; then
+      COMPREPLY+=(--version)
+    fi
+  fi
+}
+
+complete -F _cf_go cf
 # Go R2 completion. The shared generated definition above remains the
 # source of truth for commands in cf.
 
@@ -1666,7 +1726,7 @@ _cf_go_open() {
   fi
 }
 
-_cf_go() {
+_cf_go_dispatch() {
   local current="${COMP_WORDS[COMP_CWORD]:-}"
   if [[ "${COMP_WORDS[1]:-}" == zone && "$COMP_CWORD" -gt 2 && ! "${COMP_WORDS[2]:-}" =~ ^(list|info|status|nameservers|add)$ ]]; then
     _cf_go_zone

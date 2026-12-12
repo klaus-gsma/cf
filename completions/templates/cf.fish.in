@@ -1,17 +1,61 @@
 complete -c cf -f
 
-function __cf_needs_action
+# Keep command positions stable even when a global option precedes an action.
+function __cf_tokens
     set -l tokens (commandline -opc)
+    if not string match -qr -- '^(-v|--verbose|--version)$' $tokens
+        printf '%s\n' $tokens
+        return
+    end
+    set -l args
+    set -l value 0
+    set -l literal 0
+    for word in $tokens
+        if test $value -eq 1
+            set value 0
+        else if test $literal -eq 0
+            switch "$word"
+                case --
+                    set literal 1
+                case -v --verbose
+                    continue
+                case --version
+                    test (count $args) -ne 1; or set word version
+                case --prefix
+                    test "$args[2]" != cache; or set value 1
+                case @@VALUE_FLAGS@@
+                    set value 1
+            end
+        end
+        set -a args "$word"
+    end
+    printf '%s\n' $args
+end
+
+function __cf_needs_command
+    test (count (__cf_tokens)) -eq 1
+end
+
+function __cf_verbose_available
+    set -l tokens (commandline -opc)
+    not contains -- -- $tokens; and test (count $tokens) -eq (count (__cf_tokens))
+end
+
+complete -c cf -n __cf_verbose_available -s v -l verbose -d 'Show verbose diagnostics'
+complete -c cf -n __cf_needs_command -l version -d 'Show build information'
+
+function __cf_needs_action
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 2; and test "$tokens[2]" = "$argv[1]"
 end
 
 # Compare command paths positionally. A host, redirect name or tag can also
 # happen to be a command name such as "list".
 function __cf_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test "$tokens[2]" = "$argv[1]"; or return 1
     set -l option "$argv[-1]"
-    if test "$argv[1]" != doctor
+    if not contains -- "$argv[1]" doctor version
         contains -- "$tokens[3]" $argv[2..-2]; or return 1
     end
     set -l count (count $tokens)
@@ -65,6 +109,10 @@ function __cf_action_is
             not __fish_seen_argument -l from -l to
         case redirect:move:--before redirect:move:--after redirect:move:--first redirect:move:--last
             not __fish_seen_argument -l before -l after -l first -l last
+        case rule:simulate:--only redirect:simulate:--only rule:simulate:--explain redirect:simulate:--explain
+            not __fish_seen_argument -l json
+        case rule:simulate:--json redirect:simulate:--json
+            not __fish_seen_argument -l only -l explain
         case mail:setup:--mx mail:setup:--priority
             not contains -- "$tokens[5]" google-workspace cloudflare
         case mail:setup:--verification
@@ -75,7 +123,7 @@ function __cf_action_is
 end
 
 function __cf_action_values
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     switch "$tokens[2]:$tokens[3]"
         case dns:proxy
             test (count $tokens) -ne 4; or printf '%s\n' @@PROXY_TYPES@@
@@ -96,7 +144,7 @@ function __cf_action_values
 end
 
 function __cf_redirect_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test "$tokens[2]" = redirect; or return 1
     if test "$argv[1]" = action
         test (count $tokens) -eq 2
@@ -123,7 +171,7 @@ function __cf_redirect_position
             set value ''
         else if string match -q -- '--template=*' "$word"
             set template (string split -m1 -- = "$word")[2]
-        else if contains -- "$word" --zone --name --template --subdomain --subdomains
+        else if contains -- "$word" --zone --name --template --subdomain --subdomains --test-url
             set value "$word"
         else if not string match -q -- '-*' "$word"
             set -a positional "$word"
@@ -149,7 +197,7 @@ function __cf_redirect_position
 end
 
 function __cf_cache_purge
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test "$tokens[2]" = cache; and test "$tokens[3]" = purge; or return 1
     test (count $argv) -gt 0; or return 0
     set -l value 0
@@ -178,7 +226,7 @@ function __cf_cache_purge
 end
 
 function __cf_api_target_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l token_count (count $tokens)
     if test "$token_count" -eq 2
         return 0
@@ -190,7 +238,7 @@ function __cf_api_target_position
 end
 
 function __cf_api_method
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l token_count (count $tokens)
     set -l method GET
     set -l explicit_method 0
@@ -223,7 +271,7 @@ function __cf_api_method
 end
 
 function __cf_api_endpoint
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l token_count (count $tokens)
     if test "$token_count" -ge 4; and contains -- (string upper -- "$tokens[3]") @@METHOD_WORDS@@
         printf '%s\n' "$tokens[4]"
@@ -233,7 +281,7 @@ function __cf_api_endpoint
 end
 
 function __cf_api_targets
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l current (commandline -ct)
     set -l token_count (count $tokens)
     set -l explicit_method 0
@@ -249,7 +297,7 @@ end
 
 function __cf_api_parameters
     set -l location $argv[1]
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l endpoint (__cf_api_endpoint)
     set -l current (string replace -- "--$location=" '' (commandline -ct))
     test -n "$endpoint"; or return
@@ -258,7 +306,7 @@ function __cf_api_parameters
 end
 
 function __cf_api_bodies
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l endpoint (__cf_api_endpoint)
     set -l current (string replace -- '--data=' '' (commandline -ct))
     test -n "$endpoint"; or return
@@ -268,12 +316,12 @@ function __cf_api_bodies
 end
 
 function __cf_accounts
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     command "$tokens[1]" __complete account (commandline -ct) 2>/dev/null
 end
 
 function __cf_command_account_ref
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l token_count (count $tokens)
     if test "$token_count" -ge 3
         for index in (seq 3 $token_count)
@@ -293,7 +341,7 @@ function __cf_command_account_ref
 end
 
 function __cf_rules_lists
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l account_ref (__cf_command_account_ref)
     if not set -q account_ref[1]
         set account_ref ''
@@ -304,7 +352,7 @@ end
 function __cf_settings_scope_targets
     set -l current (commandline -ct)
     string match -q '$*' -- "$current"; or return
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l account_ref (__cf_command_account_ref)
     if not set -q account_ref[1]
         set account_ref ''
@@ -317,12 +365,12 @@ function __cf_settings_scope_targets
 end
 
 function __cf_use_account_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 2; and test "$tokens[2]" = use
 end
 
 function __cf_list_ref_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l token_count (count $tokens)
     test "$token_count" -ge 3; or return 1
     contains -- "$tokens[2]" list lists; or return 1
@@ -336,82 +384,82 @@ function __cf_list_ref_position
 end
 
 function __cf_list_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 2; and contains -- "$tokens[2]" list lists
 end
 
 function __cf_list_item_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 3; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" items item
 end
 
 function __cf_list_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 3; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" $argv
 end
 
 function __cf_list_item_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 4; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" items item; and contains -- "$tokens[4]" $argv
 end
 
 function __cf_list_kind_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 4; and contains -- "$tokens[2]" list lists; and contains -- "$tokens[3]" create add
 end
 
 function __cf_settings_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 2; and contains -- "$tokens[2]" settings setting
 end
 
 function __cf_settings_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 3; and contains -- "$tokens[2]" settings setting; and contains -- "$tokens[3]" $argv
 end
 
 function __cf_settings_baseline_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline
 end
 
 function __cf_settings_baseline_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and contains -- "$tokens[4]" $argv
 end
 
 function __cf_settings_get_path_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and contains -- "$tokens[3]" get show
 end
 
 function __cf_settings_find_path_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = find
 end
 
 function __cf_settings_operator_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = find
 end
 
 function __cf_settings_audit_file_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 3; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = audit
 end
 
 function __cf_settings_baseline_file_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 4; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and contains -- "$tokens[4]" create apply validate show
 end
 
 function __cf_settings_baseline_apply_target_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 5; and contains -- "$tokens[2]" settings setting; and test "$tokens[3]" = baseline; and test "$tokens[4]" = apply
 end
 
 function __cf_dns_type_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test "$tokens[2]" = dns; and contains -- "$tokens[3]" add get set update delete del rm remove; or return 1
     set -l token_count (count $tokens)
     if test "$token_count" -eq 4
@@ -425,7 +473,7 @@ function __cf_dns_type_position
 end
 
 function __cf_dns_update_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = update; or return 1
     switch "$argv[1]"
         case --id
@@ -457,7 +505,7 @@ function __cf_dns_update_position
 end
 
 function __cf_dns_dummy_type_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 4; and test "$tokens[2]" = dns; and contains -- "$tokens[3]" add set
 end
 
@@ -474,7 +522,7 @@ function __cf_dns_write_type_position
 end
 
 function __cf_dns_proxy_values
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l type_position (__cf_dns_write_type_position $tokens)
     if contains -- (string upper -- "$tokens[$type_position]") A AAAA CNAME DUMMY
         echo true
@@ -483,7 +531,7 @@ function __cf_dns_proxy_values
 end
 
 function __cf_dns_options_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     set -l token_count (count $tokens)
     test "$token_count" -ge 3; or return 1
     test "$tokens[2]" = dns; or return 1
@@ -525,18 +573,18 @@ complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from ad
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add' -l force -d 'Add without prompting; skip duplicates'
 
 function __cf_dns_delete_options_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     contains -- "$tokens[3]" delete del rm remove; and __cf_dns_options_position $argv
 end
 
 function __cf_dns_delete_subdomains_position
     __cf_dns_delete_options_position subdomains; or return 1
-    not string match -qr '^--(content|priority)(=|$)' -- (commandline -opc)
+    not string match -qr '^--(content|priority)(=|$)' -- (__cf_tokens)
 end
 
 function __cf_dns_typed_delete_position
     __cf_dns_delete_options_position; or return 1
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 5; or return 1
     contains -- --include-subdomains $tokens; and return 1
     contains -- (string upper -- "$tokens[5]") $argv; or return 1
@@ -544,12 +592,12 @@ function __cf_dns_typed_delete_position
 end
 
 function __cf_dns_import_file_position
-	set -l tokens (commandline -opc)
+	set -l tokens (__cf_tokens)
 	test (count $tokens) -eq 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = import
 end
 
 function __cf_dns_import_options_position
-	set -l tokens (commandline -opc)
+	set -l tokens (__cf_tokens)
 	test (count $tokens) -ge 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = import
 end
 
@@ -572,17 +620,17 @@ complete -c cf -n '__cf_dns_import_options_position' -l dry-run -d 'Show the com
 complete -c cf -n '__cf_dns_import_options_position' -l yes -d 'Skip the final confirmation'
 
 function __cf_dns_backup_options_position
-	set -l tokens (commandline -opc)
+	set -l tokens (__cf_tokens)
 	test (count $tokens) -ge 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = backup
 end
 
 function __cf_dns_caa_needs_action
-	set -l tokens (commandline -opc)
+	set -l tokens (__cf_tokens)
 	test (count $tokens) -eq 3; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa
 end
 
 function __cf_dns_caa_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 5; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv; or return 1
     contains -- "$tokens[4]" get list ls show; and return 0
     test (count $tokens) -gt 5; or return 1
@@ -594,7 +642,7 @@ function __cf_dns_caa_action_is
 end
 
 function __cf_dns_caa_selector
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 5; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv[2..-1]; or return 1
     test (count $tokens) -gt 5; or return 0
     string match -qr '^[0-9]+$' -- "$tokens[6]"; and return 1
@@ -603,7 +651,7 @@ function __cf_dns_caa_selector
 end
 
 function __cf_dns_spf_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test "$tokens[2]" = dns; and test "$tokens[3]" = spf; or return 1
     if test "$argv[1]" = action
         test (count $tokens) -eq 3
@@ -638,19 +686,19 @@ complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -l yes -d 'Delet
 complete -c cf -n '__cf_dns_caa_action_is delete del rm remove' -s f -l force -d 'Delete without confirmation'
 
 function __cf_user_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 2; and test "$tokens[2]" = user
 end
 function __cf_user_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 3; and test "$tokens[2]" = user; and contains -- "$tokens[3]" $argv
 end
 function __cf_user_permission_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 3; and test "$tokens[2]" = user; and test "$tokens[3]" = permissions
 end
 function __cf_user_permission_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 4; and test "$tokens[2]" = user; and test "$tokens[3]" = permissions; and contains -- "$tokens[4]" $argv
 end
 function __cf_user_command_position
@@ -682,19 +730,19 @@ complete -c cf -n __cf_user_write_position -s n -l dry-run -d 'Preview permissio
 complete -c cf -n '__cf_user_action_position; or __cf_user_permission_action_position; or __cf_user_command_position' -s h -l help -d 'Show help'
 
 function __cf_token_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 2; and test "$tokens[2]" = token
 end
 function __cf_token_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 3; and test "$tokens[2]" = token; and contains -- "$tokens[3]" $argv
 end
 function __cf_token_permission_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 3; and test "$tokens[2]" = token; and test "$tokens[3]" = permissions
 end
 function __cf_token_permission_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 4; and test "$tokens[2]" = token; and test "$tokens[3]" = permissions; and contains -- "$tokens[4]" $argv
 end
 function __cf_token_command_position
@@ -725,11 +773,11 @@ complete -c cf -n __cf_token_command_position -s h -l help -d 'Show help'
 
 # Access application definitions and lifecycle.
 function __cf_access_action_position
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -eq 2; and test "$tokens[2]" = access
 end
 function __cf_access_action_is
-    set -l tokens (commandline -opc)
+    set -l tokens (__cf_tokens)
     test (count $tokens) -ge 3; and test "$tokens[2]" = access; and contains -- "$tokens[3]" $argv
 end
 function __cf_access_command_position

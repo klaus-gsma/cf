@@ -12,6 +12,15 @@ import (
 // _describe normally hands the option array to an interactive line editor.
 func TestCommandOptionCompletionPositions(t *testing.T) {
 	cases := []struct{ line, want, omit string }{
+		{"version", "--json --verbose", "--version --zone"},
+		{"--version", "--json --verbose", "--zone --version"},
+		{"-v version", "--json", "--verbose --version"},
+		{"snapshot create example.com", "--output --json --verbose", "--file --dry-run"},
+		{"snapshot --verbose diff example.com", "--file --json", "--output --verbose"},
+		{"snapshot compare example.com example.net", "--json --verbose", "--output --file"},
+		{"-v dns update example.com MX", "--set-priority --content", "--verbose --proxied"},
+		{"dns get example.com", "--verbose --resolve", "--test-url"},
+		{"r2 get bucket key", "--verbose", "--version"},
 		{"dns caa add", "", "--bundle --zone --ttl"},
 		{"dns caa get example.com", "--zone", "--bundle --all"},
 		{"dns caa create example.com", "--bundle", "--all --ttl --force"},
@@ -50,7 +59,8 @@ func TestCommandOptionCompletionPositions(t *testing.T) {
 		{"cache purge example.com --prefix example.com/css", "--prefix --json", "--host --url --tag --zone"},
 		{"redirect templates", "--json --help", "--template --zone --name --dry-run --subdomain --subdomains"},
 		{"redirect template apex-to-www", "--json --help", "--template --zone --name --dry-run"},
-		{"redirect add example.com", "--template --wildcard --name --dry-run", "--yes"},
+		{"redirect add example.com", "--template --wildcard --name --dry-run --test-url", "--yes"},
+		{"redirect add example.com --dry-run --test-url https://example.com", "--test-url --template", "--yes"},
 		{"redirect add example.com --template apex-to-www", "--name --disabled --preserve-query-string --no-preserve-query-string --json --dry-run", "--template --wildcard --prefix --ignore-query --yes --subdomain --subdomains"},
 		{"redirect add --template=www-to-apex", "--zone --name --disabled --dry-run", "--template --wildcard --prefix --ignore-trailing-slash --subdomain --subdomains"},
 		{"redirect add example.com --template subdomains-to-apex", "--subdomain --subdomains --name --dry-run", "--template --wildcard --prefix --add-subdomain --remove-subdomains"},
@@ -60,14 +70,21 @@ func TestCommandOptionCompletionPositions(t *testing.T) {
 		{"redirect add example.com @ www", "--name --disabled --wildcard --preserve-path --no-preserve-query-string --dry-run", "--yes --force"},
 		{"redirect list example.com", "--zone --json --help", "--dry-run --name --yes --subdomain --subdomains"},
 		{"redirect show --zone example.com rule", "--json", "--dry-run --wildcard --yes"},
-		{"redirect disable example.com rule", "--dry-run --json", "--yes --name --disabled"},
-		{"redirect enable example.com rule", "--dry-run --json", "--yes --name --disabled"},
-		{"redirect rename example.com rule new", "--dry-run --json", "--name --force"},
+		{"redirect disable example.com rule", "--dry-run --json --test-url", "--yes --name --disabled"},
+		{"redirect enable example.com rule", "--dry-run --json --test-url", "--yes --name --disabled"},
+		{"redirect rename example.com rule new", "--dry-run --json", "--name --force --test-url"},
+		{"redirect update example.com rule --test-url=https://example.com", "--test-url --dry-run", "--yes"},
 		{"redirect update example.com rule", "--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --zone --dry-run --json --help --destination --status-code --preserve-query-string --no-preserve-query-string", "--subdomain --subdomains --template --yes --disabled --name --force"},
 		{"redirect update --zone example.com rule --add-subdomain www --remove-subdomains=docs,blog", "--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --dry-run", "--template --preserve-path --yes"},
 		{"redirect rm example.com rule", "--zone --dry-run --json --yes --force", "--name --prefix"},
 		{"redirect move example.com rule", "--before --after --first --last --dry-run", "--rule --yes"},
 		{"redirect move example.com rule --before other", "--zone --json", "--after --first --last"},
+		{"redirect move example.com rule --first --dry-run --test-url https://example.com", "--test-url --json", "--after --last"},
+		{"rule simulate https://example.com --only cache", "--explain --all", "--json"},
+		{"redirect simulate https://example.com --explain", "--only --all", "--json"},
+		{"rule simulate --json", "--method --all", "--only --explain"},
+		{"rule simulate https://example.com --body -v", "--explain --only --json", "--trace"},
+		{"--verbose redirect simulate https://example.com", "--explain --only --json", "--verbose"},
 		{"rule simulate", "--zone --account --account-id --method --country --city --protocol --header --cookie --body --all --json", "--dry-run --trace --live"},
 		{"rule simulate https://example.com --header X:1 --cookie theme=dark", "--method --header --cookie --json", "--live --trace"},
 		{"redirect simulate https://example.com --header X:1 --cookie theme=dark", "--zone --account --account-id --method --country --city --protocol --header --cookie --body --all --json", "--dry-run --trace --live"},
@@ -107,7 +124,8 @@ while read -r -a tokens; do
   printf '%s\n' "${COMPREPLY[*]}"
 done`},
 		{"zsh", "_cf", `
-_describe() { reply=("${(@P)4}"); }
+_describe() { reply+=("${(@P)4}"); }
+_arguments() { return 0; }
 while read -r -A tokens; do
   words=(cf "${tokens[@]}" --)
   CURRENT=$#words

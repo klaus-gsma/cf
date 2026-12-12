@@ -46,7 +46,7 @@ _cf() {
   local -a boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
   local -a list_kind_values redirect_status_values redirect_template_values redirect_actions resource_dynamic
   local -a redirect_options redirect_zone_options redirect_write_options redirect_add_options redirect_match_options redirect_delete_options
-  local -a redirect_subdomain_options redirect_update_options
+  local -a redirect_subdomain_options redirect_update_options redirect_preview_options
   local -a api_dynamic api_dynamic_continue api_dynamic_terminal
 
 @@ZSH_DECLARATIONS@@
@@ -241,7 +241,7 @@ _cf() {
 @@SHELL_ACTIONS@@
     esac
   fi
-  [[ "$command" != doctor ]] || action_start=2
+  case "$command" in doctor|version) action_start=2;; esac
   if (( CURRENT > action_start )); then action_key="${command}:${words[3]}"; fi
 @@ACTION_CONTEXT@@
   case "$action_mode" in
@@ -249,6 +249,9 @@ _cf() {
       [[ -z "$value_prefix" ]] || compset -P '*='
       [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
       return 0;;
+    path)
+      [[ -z "$value_prefix" ]] || compset -P '*='
+      _files; return;;
     file) _values 'stdin' '-'; _files; return;;
     values)
       [[ -z "$value_prefix" ]] || compset -P '*='
@@ -820,16 +823,19 @@ _cf() {
         *) return 0;;
       esac
       redirect_options+=("${redirect_zone_options[@]}")
+      case "${words[3]}" in
+        add|update|enable|disable) redirect_options+=("${redirect_preview_options[@]}");;
+      esac
       if [[ "${words[CURRENT-1]}" == --zone || "${words[CURRENT]}" == --zone=* ]]; then
         [[ "${words[CURRENT]}" != --zone=* ]] || compset -P '--zone='
         [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
         return
       fi
       case "${words[CURRENT-1]}" in
-        --destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+        --test-url|--destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
       esac
       case "${words[CURRENT]}" in
-        --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
+        --test-url=*|--name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
       esac
       if [[ "${words[3]}" == add ]]; then
         if [[ "${words[CURRENT-1]}" == --template || "${words[CURRENT]}" == --template=* ]]; then
@@ -841,7 +847,7 @@ _cf() {
           case "${words[index]}" in
             --template=*) redirect_template="${words[index]#--template=}";;
             --template) (( index++ )); redirect_template="${words[index]}";;
-            --zone|--name|--subdomain|--subdomains) (( index++ ));;
+            --zone|--name|--subdomain|--subdomains|--test-url) (( index++ ));;
             -*) ;;
             *) (( positional++ )); last="${words[index]}"; route+=" $last";;
           esac
@@ -939,4 +945,17 @@ _cf() {
   esac
 }
 
-compdef _cf cf
+_cf_go() {
+  local -a cf_args=("${words[1]}") cf_flags=()
+@@GLOBAL_OPTIONS@@
+  local -a words=("${cf_args[@]}" "${words[@]:$((CURRENT-1))}")
+  local CURRENT=$(( ${#cf_args[@]} + 1 ))
+  _cf
+  if [[ "${words[CURRENT]}" == -* ]] && (( !cf_value )); then
+    (( cf_verbose )) || cf_flags+=('-v:Show verbose diagnostics' '--verbose:Show verbose diagnostics')
+    (( CURRENT != 2 )) || cf_flags+=('--version:Show build information')
+    (( ! ${#cf_flags[@]} )) || _describe -t options 'global option' cf_flags
+  fi
+}
+
+compdef _cf_go cf

@@ -1,0 +1,17 @@
+  # Only adjust the completion function's view of the command line. Leave
+  # option values, including literal -v and --verbose, in their original slots.
+  local cf_word cf_value=0 cf_verbose=0
+  for cf_word in "@@PRIOR_WORDS@@"; do
+    if (( cf_value )); then
+      [[ "$cf_word" == "=" ]] || cf_value=0
+    else
+      case "$cf_word" in
+        --) return 0;;
+        -v|--verbose) cf_verbose=1; continue;;
+        --version) (( ${#cf_args[@]} != 1 )) || cf_word=version;;
+        --prefix) [[ " ${cf_args[*]} " != *" cache purge "* ]] || cf_value=1;;
+        -*) [[ " @@VALUE_FLAGS@@ " != *" $cf_word "* ]] || cf_value=1;;
+      esac
+    fi
+    cf_args+=("$cf_word")
+  done

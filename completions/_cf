@@ -46,7 +46,7 @@ _cf() {
   local -a boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
   local -a list_kind_values redirect_status_values redirect_template_values redirect_actions resource_dynamic
   local -a redirect_options redirect_zone_options redirect_write_options redirect_add_options redirect_match_options redirect_delete_options
-  local -a redirect_subdomain_options redirect_update_options
+  local -a redirect_subdomain_options redirect_update_options redirect_preview_options
   local -a api_dynamic api_dynamic_continue api_dynamic_terminal
 
   commands=(
@@ -67,11 +67,13 @@ _cf() {
     'zone:Manage zones and subscription plans'
     'account:View accounts and usage'
     'doctor:Diagnose DNS, TLS, redirects and email'
+    'snapshot:Save and compare zone configuration'
     'rule:Inspect Cloudflare rule evaluation'
     'redirect:Manage Single Redirects'
     'cache:Purge cached content and manage cache rules and WordPress caching'
     'kv:Manage Workers KV'
     'completion:Generate shell completion'
+    'version:Show build and installation details'
     'help:Show help'
   )
   methods=(
@@ -167,7 +169,6 @@ _cf() {
     '--zone:Zone ID or name'
     '--resolve:Follow CNAME targets'
     '--no-resolve:Do not follow CNAME targets'
-    '--verbose:Show CNAME resolution sources'
   )
   dns_update_options=(
     '--id:Select a record by ID'
@@ -255,6 +256,9 @@ _cf() {
   redirect_write_options=(
     '--dry-run:Preview without changing redirects'
     '-n:Preview without changing redirects'
+  )
+  redirect_preview_options=(
+    '--test-url:Compare a URL before and after the dry run (repeatable)'
   )
   redirect_add_options=(
     '--name:Name the redirect rule'
@@ -961,10 +965,11 @@ _cf() {
       tls) _values 'tls command' status certificates check; return;;
       zone) _values 'zone command' list info status nameservers add; return;;
       account) _values 'account command' list info usage; return;;
+      snapshot) _values 'snapshot command' create diff compare; return;;
       rule) _values 'rule command' simulate; return;;
     esac
   fi
-  [[ "$command" != doctor ]] || action_start=2
+  case "$command" in doctor|version) action_start=2;; esac
   if (( CURRENT > action_start )); then action_key="${command}:${words[3]}"; fi
   # Shared positional and option handling for commands with an action table.
   local action_mode="" action_arguments=""
@@ -991,16 +996,16 @@ _cf() {
       action_arguments=' --zone --id --content --priority --target-zone '
       ;;
     rule:simulate|redirect:simulate)
-      action_options=('--zone:Zone name or ID' '--account:Account name or ID' '--account-id:Account name or ID' '--all:Include rules that did not match' '--method:Simulated HTTP method' '--country:Two-letter country code' '--city:Simulated city' '--header:Request header (repeatable)' '-H:Request header (repeatable)' '--cookie:Request cookie (repeatable)' '--body:Simulated request body' '--protocol:Simulated HTTP version' '--json:JSON output' '--help:Show help' '-h:Show help')
-      action_arguments=' --zone --account --account-id --method --country --city --header -H --cookie --body --protocol '
+      action_options=('--zone:Zone name or ID' '--account:Account name or ID' '--account-id:Account name or ID' '--all:Include rules that did not match' '--only:Show one product in the results' '--explain:Explain the simulation results' '--method:Simulated HTTP method' '--country:Two-letter country code' '--city:Simulated city' '--header:Request header (repeatable)' '-H:Request header (repeatable)' '--cookie:Request cookie (repeatable)' '--body:Simulated request body' '--protocol:Simulated HTTP version' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --account --account-id --only --method --country --city --header -H --cookie --body --protocol '
       ;;
     redirect:test)
       action_options=('--zone:Zone name or ID' '--live:Verify by sending a live HTTP request' '--json:JSON output' '--help:Show help' '-h:Show help')
       action_arguments=' --zone '
       ;;
     redirect:move)
-      action_options=('--zone:Zone name or ID' '--first:Move to the first position' '--last:Move to the last position' '--before:Place before a rule' '--after:Place after a rule' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
-      action_arguments=' --zone --before --after '
+      action_options=('--zone:Zone name or ID' '--first:Move to the first position' '--last:Move to the last position' '--before:Place before a rule' '--after:Place after a rule' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--test-url:Compare a URL before and after the dry run (repeatable)' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --before --after --test-url '
       ;;
     redirect:export)
       action_options=('--rule:Select a rule (repeatable)' '--output:Write JSON to a file' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
@@ -1022,7 +1027,7 @@ _cf() {
       action_options=('--zone:Zone name or ID' '--zone-id:Zone name or ID' '--account:Account name or ID' '--account-id:Account name or ID' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
       action_arguments=' --zone --zone-id --account --account-id '
       ;;
-    tls:status|tls:certificates|account:list)
+    tls:status|tls:certificates|account:list|snapshot:compare|version:*)
       action_options=('--json:JSON output' '--help:Show help' '-h:Show help')
       ;;
     zone:list)
@@ -1048,6 +1053,14 @@ _cf() {
     doctor:*)
       action_options=('--account:Account name or ID' '--account-id:Account name or ID' '--all-zones:Check all zones in this account' '--dns:Check DNS' '--tls:Check TLS' '--mail:Check mail settings' '--redirects:Check redirect rules' '--warnings-only:Hide passing checks' '--selector:DKIM selector' '--json:JSON output' '--help:Show help' '-h:Show help')
       action_arguments=' --account --account-id --selector '
+      ;;
+    snapshot:create)
+      action_options=('--output:Save the snapshot to a file' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --output '
+      ;;
+    snapshot:diff)
+      action_options=('--file:Read a saved snapshot' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --file '
       ;;
   esac
   if (( ${#action_options[@]} )); then
@@ -1088,6 +1101,8 @@ _cf() {
       case "${action_key}:$value_flag" in
         *:--method) action_values=(GET POST PUT PATCH DELETE HEAD OPTIONS);;
         *:--protocol) action_values=(HTTP/1.0 HTTP/1.1 HTTP/2 HTTP/3);;
+        *:--only) action_values=(redirects cache);;
+        snapshot:*:--output|snapshot:*:--file) action_mode=path;;
         zone:list:--status) action_values=(initializing pending active moved);;
         dns:*:--type) action_values=(A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI);;
         dns:*:--proxied) action_values=(true false);;
@@ -1139,6 +1154,9 @@ _cf() {
             *" --before "*|*" --after "*|*" --first "*|*" --last "*) action_skip+="--before --after --first --last ";;
           esac;;
         redirect:audit) (( action_pos == 0 )) || action_skip+="--zone ";;
+        rule:simulate|redirect:simulate)
+          [[ "$action_seen" != *" --json "* ]] || action_skip+="--only --explain "
+          [[ "$action_seen" != *" --only "* && "$action_seen" != *" --explain "* ]] || action_skip+="--json ";;
         doctor:*) (( action_pos == 0 )) || action_skip+="--all-zones ";;
         account:usage)
           [[ "$action_seen" != *" --zones "* ]] || action_skip+="--from --to "
@@ -1151,7 +1169,7 @@ _cf() {
         action_flag="${action_word%%:*}"
         [[ "$action_skip" != *" $action_flag "* ]] || continue
         case "$action_flag" in
-          --rule|--header|-H|--cookie) ;;
+          --rule|--header|-H|--cookie|--test-url) ;;
           *) [[ "$action_seen" != *" $action_flag "* ]] || continue;;
         esac
         action_result+=("$action_word")
@@ -1163,6 +1181,9 @@ _cf() {
       [[ -z "$value_prefix" ]] || compset -P '*='
       [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
       return 0;;
+    path)
+      [[ -z "$value_prefix" ]] || compset -P '*='
+      _files; return;;
     file) _values 'stdin' '-'; _files; return;;
     values)
       [[ -z "$value_prefix" ]] || compset -P '*='
@@ -1725,16 +1746,19 @@ _cf() {
         *) return 0;;
       esac
       redirect_options+=("${redirect_zone_options[@]}")
+      case "${words[3]}" in
+        add|update|enable|disable) redirect_options+=("${redirect_preview_options[@]}");;
+      esac
       if [[ "${words[CURRENT-1]}" == --zone || "${words[CURRENT]}" == --zone=* ]]; then
         [[ "${words[CURRENT]}" != --zone=* ]] || compset -P '--zone='
         [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
         return
       fi
       case "${words[CURRENT-1]}" in
-        --destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+        --test-url|--destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
       esac
       case "${words[CURRENT]}" in
-        --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
+        --test-url=*|--name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
       esac
       if [[ "${words[3]}" == add ]]; then
         if [[ "${words[CURRENT-1]}" == --template || "${words[CURRENT]}" == --template=* ]]; then
@@ -1746,7 +1770,7 @@ _cf() {
           case "${words[index]}" in
             --template=*) redirect_template="${words[index]#--template=}";;
             --template) (( index++ )); redirect_template="${words[index]}";;
-            --zone|--name|--subdomain|--subdomains) (( index++ ));;
+            --zone|--name|--subdomain|--subdomains|--test-url) (( index++ ));;
             -*) ;;
             *) (( positional++ )); last="${words[index]}"; route+=" $last";;
           esac
@@ -1844,7 +1868,36 @@ _cf() {
   esac
 }
 
-compdef _cf cf
+_cf_go() {
+  local -a cf_args=("${words[1]}") cf_flags=()
+  # Only adjust the completion function's view of the command line. Leave
+  # option values, including literal -v and --verbose, in their original slots.
+  local cf_word cf_value=0 cf_verbose=0
+  for cf_word in "${words[@]:1:$((CURRENT-2))}"; do
+    if (( cf_value )); then
+      [[ "$cf_word" == "=" ]] || cf_value=0
+    else
+      case "$cf_word" in
+        --) return 0;;
+        -v|--verbose) cf_verbose=1; continue;;
+        --version) (( ${#cf_args[@]} != 1 )) || cf_word=version;;
+        --prefix) [[ " ${cf_args[*]} " != *" cache purge "* ]] || cf_value=1;;
+        -*) [[ " --account --account-id --action-parameters --add-subdomain --add-subdomains --add-tag --add-tags --after --allow-email --before --body --bundle --bypass-cookie --bypass-path --cache --cache-control --city --comment --content --content-disposition --content-encoding --content-language --content-type --cookie --copy-permissions --country --data --data-binary --delimiter --desc --description --destination --edge-ttl --enabled --end --exclude --expiration --expires --expr --expression --file --form --from --from-zone --group --header --host --hostname --id --if-match --if-none-match --index --ip --jq --jurisdiction --limit --max-pages --metadata --method --mx --name --not-before --only --output --parameters --params --path --permission --policy-name --priority --protocol --proxied --query --range --ref --remove-subdomain --remove-subdomains --remove-tag --remove-tags --requested-by --resource-group --resources-file --retry --rule --scope --search --secret-file --selector --session-duration --set-content --set-priority --stale-if-error --stale-while-revalidate --start --start-after --status --status-code --storage-class --subdomain --subdomains --tag --tags --target --target-zone --template --test-url --to --token-file --ttl --type --url --verification --zone --zone-id -F -H -X -d -o -q " != *" $cf_word "* ]] || cf_value=1;;
+      esac
+    fi
+    cf_args+=("$cf_word")
+  done
+  local -a words=("${cf_args[@]}" "${words[@]:$((CURRENT-1))}")
+  local CURRENT=$(( ${#cf_args[@]} + 1 ))
+  _cf_go_dispatch
+  if [[ "${words[CURRENT]}" == -* ]] && (( !cf_value )); then
+    (( cf_verbose )) || cf_flags+=('-v:Show verbose diagnostics' '--verbose:Show verbose diagnostics')
+    (( CURRENT != 2 )) || cf_flags+=('--version:Show build information')
+    (( ! ${#cf_flags[@]} )) || _describe -t options 'global option' cf_flags
+  fi
+}
+
+compdef _cf_go cf
 # Go R2 completion. The shared _cf function continues to serve cf.
 
 _cf_go_r2_output() {
@@ -2083,7 +2136,7 @@ _cf_go_open() {
   fi
 }
 
-_cf_go() {
+_cf_go_dispatch() {
   local -a open_command
   if [[ "${words[2]:-}" == zone && "$CURRENT" -gt 3 && ! "${words[3]:-}" =~ ^(list|info|status|nameservers|add)$ ]]; then
     _cf_go_zone

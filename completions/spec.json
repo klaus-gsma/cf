@@ -17,11 +17,13 @@
     {"name": "zone", "description": "Manage zones and subscription plans", "actions": "zone_actions"},
     {"name": "account", "description": "View accounts and usage", "actions": "account_actions"},
     {"name": "doctor", "description": "Diagnose DNS, TLS, redirects and email"},
+    {"name": "snapshot", "description": "Save and compare zone configuration", "actions": "snapshot_actions"},
     {"name": "rule", "description": "Inspect Cloudflare rule evaluation", "actions": "rule_actions"},
     {"name": "redirect", "description": "Manage Single Redirects"},
     {"name": "cache", "description": "Purge cached content and manage cache rules and WordPress caching"},
     {"name": "kv", "description": "Manage Workers KV"},
     {"name": "completion", "description": "Generate shell completion"},
+    {"name": "version", "description": "Show build and installation details"},
     {"name": "help", "description": "Show help"}
   ],
   "http_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
@@ -63,6 +65,11 @@
       {"name": "list", "description": "List accounts"},
       {"name": "info", "description": "Show account details"},
       {"name": "usage", "description": "Show account usage"}
+    ],
+    "snapshot_actions": [
+      {"name": "create", "description": "Save a zone configuration snapshot"},
+      {"name": "diff", "description": "Compare a saved snapshot with the current zone"},
+      {"name": "compare", "description": "Compare two zones"}
     ],
     "rule_actions": [
       {"name": "simulate", "description": "Simulate a request through Cloudflare rules"}
@@ -254,7 +261,7 @@
     "redirect simulate": ["zone", "account", "rule_simulate"],
     "redirect test": ["zone", "redirect_test"],
     "redirect audit": ["zone"],
-    "redirect move": ["zone", "redirect_move", "preview"],
+    "redirect move": ["zone", "redirect_move", "preview", "redirect_preview"],
     "redirect export": ["redirect_rules", "redirect_output", "preview"],
     "redirect import": ["redirect_rules", "preview"],
     "redirect copy": ["redirect_rules", "preview"],
@@ -277,7 +284,11 @@
     "account list": [],
     "account info": ["account_name"],
     "account usage": ["account_name", "account_usage"],
-    "doctor": ["account", "all_zones", "doctor", "dkim_selector"]
+    "doctor": ["account", "all_zones", "doctor", "dkim_selector"],
+    "snapshot create": ["snapshot_output"],
+    "snapshot diff": ["snapshot_file"],
+    "snapshot compare": [],
+    "version": []
   },
   "option_groups": {
     "output": [
@@ -319,8 +330,16 @@
     "redirect_test": [
       {"forms": ["--live"], "description": "Verify by sending a live HTTP request"}
     ],
+    "snapshot_output": [
+      {"forms": ["--output"], "description": "Save the snapshot to a file", "argument": "file"}
+    ],
+    "snapshot_file": [
+      {"forms": ["--file"], "description": "Read a saved snapshot", "argument": "file"}
+    ],
     "rule_simulate": [
       {"forms": ["--all"], "description": "Include rules that did not match"},
+      {"forms": ["--only"], "description": "Show one product in the results", "argument": "simulation_products"},
+      {"forms": ["--explain"], "description": "Explain the simulation results"},
       {"forms": ["--method"], "description": "Simulated HTTP method", "argument": "http_methods"},
       {"forms": ["--country"], "description": "Two-letter country code", "argument": "text"},
       {"forms": ["--city"], "description": "Simulated city", "argument": "text"},
@@ -493,8 +512,7 @@
     "dns_get": [
       {"forms": ["--zone"], "description": "Zone ID or name"},
       {"forms": ["--resolve"], "description": "Follow CNAME targets"},
-      {"forms": ["--no-resolve"], "description": "Do not follow CNAME targets"},
-      {"forms": ["--verbose"], "description": "Show CNAME resolution sources"}
+      {"forms": ["--no-resolve"], "description": "Do not follow CNAME targets"}
     ],
     "dns_update": [
       {"forms": ["--id"], "description": "Select a record by ID"},
@@ -572,6 +590,9 @@
     ],
     "redirect_write": [
       {"forms": ["--dry-run", "-n"], "description": "Preview without changing redirects"}
+    ],
+    "redirect_preview": [
+      {"forms": ["--test-url"], "description": "Compare a URL before and after the dry run (repeatable)", "argument": "text"}
     ],
     "redirect_delete": [
       {"forms": ["--yes", "--force", "-f"], "description": "Delete without confirmation"}
@@ -661,6 +682,7 @@
   },
   "value_sets": {
     "http_protocols": ["HTTP/1.0", "HTTP/1.1", "HTTP/2", "HTTP/3"],
+    "simulation_products": ["redirects", "cache"],
     "boolean": ["true", "false"],
     "zone_status": ["initializing", "pending", "active", "moved"],
     "mail_provider": ["microsoft365", "google-workspace", "cloudflare"],

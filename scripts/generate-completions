@@ -97,6 +97,30 @@ def words(values: Iterable[str]) -> str:
     return " ".join(values)
 
 
+def value_options(spec: dict[str, Any]) -> str:
+    """Keep literal -v and --verbose values in place when resolving command positions."""
+    # Older groups and shell-specific additions specify value handling in the
+    # shell templates. New action groups declare their arguments in the spec.
+    forms = set("""
+        --action-parameters --add-subdomain --add-subdomains --add-tag --add-tags --allow-email --bundle
+        --bypass-cookie --bypass-path --cache --cache-control --content-disposition --content-encoding
+        --content-language --content-type --copy-permissions --data --data-binary --delimiter --desc
+        --description --destination --edge-ttl --enabled --end --exclude --expiration --expires
+        --expr --expression --form --from-zone --group --host --if-match --if-none-match --index
+        --jq --jurisdiction --limit --max-pages --metadata --not-before --parameters --params --path
+        --permission --policy-name --query --range --ref --remove-subdomain --remove-subdomains
+        --remove-tag --remove-tags --requested-by --resource-group --resources-file --retry --scope
+        --search --secret-file --session-duration --set-content --set-priority --stale-if-error
+        --stale-while-revalidate --start --start-after --status-code --storage-class --subdomain
+        --subdomains --tags --target --template --token-file --ttl --url -F -X -d -o -q
+    """.split())
+    for options in spec["option_groups"].values():
+        for option in options:
+            if option.get("argument"):
+                forms.update(option["forms"])
+    return words(sorted(forms))
+
+
 def bash_declarations(spec: dict[str, Any]) -> str:
     groups = spec["command_groups"]
     values = spec["value_sets"]
@@ -117,6 +141,7 @@ def bash_declarations(spec: dict[str, Any]) -> str:
         "redirect_subdomain_flags": option_forms(spec, "redirect_subdomains"),
         "redirect_match_flags": option_forms(spec, "redirect_match"),
         "redirect_write_flags": option_forms(spec, "redirect_write"),
+        "redirect_preview_flags": option_forms(spec, "redirect_preview"),
         "redirect_add_flags": option_forms(spec, "redirect_add"),
         "redirect_update_flags": option_forms(spec, "redirect_update"),
         "redirect_delete_flags": option_forms(spec, "redirect_delete"),
@@ -271,6 +296,7 @@ def zsh_declarations(spec: dict[str, Any]) -> str:
         "redirect_subdomain_options": "redirect_subdomains",
         "redirect_match_options": "redirect_match",
         "redirect_write_options": "redirect_write",
+        "redirect_preview_options": "redirect_preview",
         "redirect_add_options": "redirect_add",
         "redirect_update_options": "redirect_update",
         "redirect_delete_options": "redirect_delete",
@@ -457,6 +483,7 @@ def fish_action_options(spec: dict[str, Any]) -> list[str]:
         "account": "(__cf_accounts)", "zone": "$CF_ZONE_ID",
         "http_methods": words(spec["http_methods"]),
         "http_protocols": words(spec["value_sets"]["http_protocols"]),
+        "simulation_products": words(spec["value_sets"]["simulation_products"]),
         "dns_record_types": words(spec["dns_record_types"]),
         "zone_status": words(spec["value_sets"]["zone_status"]),
         "boolean": words(spec["value_sets"]["boolean"]),
@@ -495,10 +522,9 @@ def fish_action_options(spec: dict[str, Any]) -> list[str]:
 def fish_completions(spec: dict[str, Any]) -> str:
     groups = spec["command_groups"]
     values = spec["value_sets"]
-    top_names = names(spec["commands"])
     lines: list[str] = []
 
-    top_condition = "not __fish_seen_subcommand_from " + words(top_names)
+    top_condition = "__cf_needs_command"
     for command in spec["commands"]:
         lines.append(
             fish_complete_line(
@@ -886,6 +912,8 @@ def fish_completions(spec: dict[str, Any]) -> str:
     ))
     delete_actions = "delete del rm remove"
     lines.extend(fish_options(spec, "redirect_write", "__cf_redirect_position add enable disable rename update " + delete_actions))
+    lines.extend(fish_options(spec, "redirect_preview", "__cf_redirect_position add update enable disable",
+                              argument_forms={"--test-url"}))
     lines.extend(fish_options(
         spec, "redirect_update", "__cf_redirect_position update",
         argument_forms=set(option_forms(spec, "redirect_update")) - {"--preserve-query-string", "--no-preserve-query-string"},
@@ -1096,6 +1124,7 @@ def shell_context(spec: dict[str, Any], zsh: bool) -> str:
         "ACTION_OPTIONS": shell_action_options(spec, zsh),
         "METHOD_WORDS": words(spec["http_methods"]),
         "PROTOCOLS": words(values["http_protocols"]),
+        "SIMULATION_PRODUCTS": words(values["simulation_products"]),
         "ACTION_TOKENS": "${words[@]:$action_start:$((CURRENT-1-action_start))}" if zsh
                          else "${COMP_WORDS[@]:action_start:COMP_CWORD-action_start}",
         "ZONE_STATUS": words(values["zone_status"]),
@@ -1110,19 +1139,25 @@ def shell_context(spec: dict[str, Any], zsh: bool) -> str:
 def generated_files(spec: dict[str, Any]) -> dict[Path, str]:
     method_words = words(spec["http_methods"])
     dns_accepted_words = words(names(spec["command_groups"]["dns_accepted"]))
+    value_flags = value_options(spec)
+    def globals_for(prior_words: str) -> str:
+        return render("global-options.sh.in", {"VALUE_FLAGS": value_flags, "PRIOR_WORDS": prior_words}).rstrip()
     return {
         REFERENCE_DIR / "cf.bash": render(
             "cf.bash.in", {"BASH_DECLARATIONS": bash_declarations(spec),
+                           "GLOBAL_OPTIONS": globals_for("${COMP_WORDS[@]:1:COMP_CWORD-1}"),
                            "SHELL_ACTIONS": shell_actions(spec, False), "ACTION_CONTEXT": shell_context(spec, False)}
         ),
         REFERENCE_DIR / "_cf": render(
             "_cf.in", {"ZSH_DECLARATIONS": zsh_declarations(spec),
+                       "GLOBAL_OPTIONS": globals_for("${words[@]:1:$((CURRENT-2))}"),
                        "SHELL_ACTIONS": shell_actions(spec, True), "ACTION_CONTEXT": shell_context(spec, True)}
         ),
         REFERENCE_DIR / "cf.fish": render(
             "cf.fish.in",
             {
                 "METHOD_WORDS": method_words,
+                "VALUE_FLAGS": value_flags,
                 "DNS_TYPES": words(spec["dns_record_types"]),
                 "PROXY_TYPES": words(spec["value_sets"]["proxy_types"]),
                 "PROVIDERS": words(spec["value_sets"]["mail_provider"]),
