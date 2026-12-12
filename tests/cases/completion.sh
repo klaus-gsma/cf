@@ -450,9 +450,22 @@ _cf_go
   && " ${COMPREPLY[*]} " == *' r2 '* \
   && " ${COMPREPLY[*]} " == *' profile '* \
   && " ${COMPREPLY[*]} " == *' open '* ]] || fail "top-level completion"
-for added_command in mail tls doctor zone account; do
+for added_command in mail tls doctor zone account rule; do
   [[ " ${COMPREPLY[*]} " == *" $added_command "* ]] || fail "missing top-level command $added_command"
 done
+[[ " ${COMPREPLY[*]} " != *' trace '* && " ${COMPREPLY[*]} " != *' simulate '* ]] || fail "unexpected top-level simulator alias"
+COMP_WORDS=(cf rule '')
+COMP_CWORD=2
+_cf_go
+[[ "${COMPREPLY[*]}" == simulate ]] || fail "rule subcommand completion"
+COMP_WORDS=(cf rule simulate https://example.com --method PO)
+COMP_CWORD=5
+_cf_go
+[[ "${COMPREPLY[*]}" == POST ]] || fail "rule simulator method completion"
+COMP_WORDS=(cf rule simulate https://example.com --protocol=HTTP/2)
+COMP_CWORD=4
+_cf_go
+[[ "${COMPREPLY[*]}" == '--protocol=HTTP/2' ]] || fail "rule simulator protocol completion"
 COMP_WORDS=(cf zone list --status pen)
 COMP_CWORD=4
 _cf_go

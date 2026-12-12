@@ -4,12 +4,12 @@ func redirectDiagnosticsHelp() map[string]commandHelp {
 	json := helpOption{Forms: []string{"--json"}, Description: "Print the report as JSON."}
 	return map[string]commandHelp{
 		"redirect test": {
-			Summary:  "Trace one URL through ordered Single Redirects.",
+			Summary:  "Test one URL against Single Redirects locally.",
 			Keywords: "simulate preview verify chain loops destination match query string path wildcard dashboard condition unknown",
 			Usage:    []string{"cf redirect test <url> [--zone <name|id>] [--live] [--json]"},
 			Notes: []string{
 				"Reads the zone's rules. Only --live contacts the website.",
-				"Quote URLs with query strings. The first enabled match wins.",
+				"Use cf rule simulate to check one request across Cloudflare products.",
 			},
 			Options: []helpOption{
 				{Forms: []string{"--zone"}, Value: "<name|id>", Brief: "Select a zone containing the URL.", Description: "Select a zone by name or ID. Defaults to CF_ZONE_ID or the most specific enclosing zone."},
@@ -30,12 +30,17 @@ such as the visitor's country, the trace shows the rule, expression and
 reason. Use the suggested cf redirect get command to inspect the rule.
 Tracing also stops on a loop, a zone change, 32 hops or a 64 KiB URL.
 
+Use cf rule simulate <url> --country GB to have Cloudflare evaluate
+that request with a specific visitor location. See cf rule simulate --help
+for permissions and other request options.
+
 The simulation uses the supplied path and query. Edge normalization, DNS,
 other products and the origin can affect the actual response. With --live,
 the first HEAD response appears separately and may differ from a browser
 GET. In JSON, see unknown_rule for details and live for the HTTP result.
 
 Cloudflare documentation:
+  https://developers.cloudflare.com/rules/simulator/how-to/
   https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-root-to-www/
   https://developers.cloudflare.com/ruleset-engine/rules-language/operators/
   https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/`,

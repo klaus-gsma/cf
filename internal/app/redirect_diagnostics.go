@@ -335,9 +335,19 @@ func (a *App) printRedirectTrace(trace redirectTrace, allowLive bool) {
 			a.println("  Destination  %s", safeProfileText(b.Destination))
 		}
 		a.println("  Reason       %s", safeProfileText(b.Detail))
-		a.println("  Inspect      cf redirect get %s %s\n", safeProfileText(trace.Zone), b.RuleID)
+		a.println("  Inspect      cf redirect get %s %s", safeProfileText(trace.Zone), b.RuleID)
+		// Request Trace evaluates one request. A later hop can have a
+		// different host and query, and fragments never reach Cloudflare.
+		requestURL := trace.URL
+		if n := len(trace.Hops); n != 0 {
+			requestURL, _, _ = strings.Cut(trace.Hops[n-1].Destination, "#")
+		}
+		a.println("  Cloudflare   cf rule simulate %s\n", bashQuote(requestURL))
 	}
 	a.println("%s", trace.Reason)
+	if trace.UnknownRule != nil && allowLive && trace.Live == nil {
+		a.println("Use --live to check the first HTTP response from the website.")
+	}
 	if live := trace.Live; live != nil {
 		a.println("\nLive HTTP response (HEAD, first request only)")
 		if live.Error != "" {
@@ -348,7 +358,5 @@ func (a *App) printRedirectTrace(trace redirectTrace, allowLive bool) {
 		if live.Location != "" {
 			a.println("  Location  %s", safeProfileText(live.Location))
 		}
-	} else if trace.UnknownRule != nil && allowLive {
-		a.println("Use --live to check the first HTTP response from the website.")
 	}
 }

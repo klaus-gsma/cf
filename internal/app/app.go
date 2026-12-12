@@ -121,12 +121,14 @@ func isScopedUsageOnlyCommand(args []string) bool {
 	if len(args) == 1 {
 		switch args[0] {
 		case "auth", "api", "request", "open", "dns", "kv", "cache", "aig", "waf", "zone", "user", "token",
-			"redirect", "access", "r2", "account", "mail", "tls", "doctor":
+			"redirect", "access", "r2", "account", "mail", "tls", "doctor", "rule":
 			return true
 		}
 	}
 	if len(args) == 2 {
 		switch args[0] {
+		case "rule":
+			return true
 		case "api", "request":
 			return isPositionalMethod(strings.ToUpper(args[1]))
 		case "dns":
@@ -165,6 +167,8 @@ func (a *App) dispatch(args []string) error {
 		return a.runTLS(rest)
 	case "doctor":
 		return a.runDoctor(rest)
+	case "rule":
+		return a.runRule(rest)
 	case "api", "request":
 		return a.runAPI(rest)
 	case "use":

@@ -365,7 +365,7 @@ _cf() {
   kv_account_flags="--account --account-id"
   kv_delete_flags="--account --account-id --yes -y --dry-run -n"
   record_types="A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI"
-  top_commands="access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help"
+  top_commands="access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help"
   auth_commands="verify help"
   list_actions="list ls get show create add update set delete del rm items item status"
   list_item_actions="list ls get show add create replace set delete del rm clear"
@@ -503,6 +503,7 @@ _cf() {
       tls) _cf_complete_words "status certificates check" "$current"; return;;
       zone) _cf_complete_words "list info status nameservers add" "$current"; return;;
       account) _cf_complete_words "list info usage" "$current"; return;;
+      rule) _cf_complete_words "simulate" "$current"; return;;
     esac
   fi
   [[ "$command" != doctor ]] || action_start=2
@@ -530,6 +531,10 @@ _cf() {
     dns:copy)
       action_options=(--zone --id --content --priority --target-zone --dry-run -n --json --help -h)
       action_arguments=' --zone --id --content --priority --target-zone '
+      ;;
+    rule:simulate)
+      action_options=(--zone --account --account-id --all --method --country --city --header -H --cookie --body --protocol --json --help -h)
+      action_arguments=' --zone --account --account-id --method --country --city --header -H --cookie --body --protocol '
       ;;
     redirect:test)
       action_options=(--zone --live --json --help -h)
@@ -623,6 +628,8 @@ _cf() {
     fi
     if [[ "$value_flag" == -* && "$action_arguments" == *" $value_flag "* ]]; then
       case "${action_key}:$value_flag" in
+        *:--method) action_values=(GET POST PUT PATCH DELETE HEAD OPTIONS);;
+        *:--protocol) action_values=(HTTP/1.0 HTTP/1.1 HTTP/2 HTTP/3);;
         zone:list:--status) action_values=(initializing pending active moved);;
         dns:*:--type) action_values=(A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI);;
         dns:*:--proxied) action_values=(true false);;
@@ -685,7 +692,10 @@ _cf() {
       for action_word in "${action_options[@]}"; do
         action_flag="${action_word%%:*}"
         [[ "$action_skip" != *" $action_flag "* ]] || continue
-        [[ "$action_flag" == --rule || "$action_seen" != *" $action_flag "* ]] || continue
+        case "$action_flag" in
+          --rule|--header|-H|--cookie) ;;
+          *) [[ "$action_seen" != *" $action_flag "* ]] || continue;;
+        esac
         action_result+=("$action_word")
       done
     fi

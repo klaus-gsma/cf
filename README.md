@@ -504,6 +504,37 @@ writing; `--yes` applies it non-interactively. Baseline validation and display
 are offline operations. See Cloudflare's
 [Zone Settings API](https://developers.cloudflare.com/api/resources/zones/subresources/settings/).
 
+## Cloudflare Rules simulator
+
+Use `cf rule simulate` to see how Cloudflare would process one request.
+The [Rules simulator](https://developers.cloudflare.com/rules/simulator/how-to/)
+evaluates active account and zone configurations in order, including
+redirects, cache rules and WAF rules.
+
+```bash
+cf rule simulate 'https://example.com/foo?bar=two'
+cf rule simulate https://example.com/ --country GB --city London --all
+cf rule simulate https://example.com/ -H 'Accept-Language: fr' --cookie locale=fr
+cf rule simulate https://example.com/form --method POST --body 'plan=demo' --json
+```
+
+The API has no selector for a single rule type or phase. By default, `cf`
+shows matching steps under their phases and rulesets. `--all` displays
+unmatched steps and IDs too. `--json` prints Cloudflare's full
+result object. A configured redirect expression may appear in place of a
+resolved destination. Each simulation covers one URL and stops there.
+
+The [Request Trace API](https://developers.cloudflare.com/api/request-tracers/traces/methods/create/)
+requires **Allow Request Tracer Read**. The CLI sends the URL and any test
+properties to Cloudflare with `skip_response: true` to skip the origin.
+Use synthetic data for headers, cookies, query strings and bodies.
+
+Use `--account <id>` to skip discovery. Without explicit options, `cf` uses
+`CF_ZONE_ID`, then `CF_ACCOUNT_ID`, then the most specific accessible zone
+containing the hostname. Zone lookups require Zone Read. An explicit
+`--account` overrides a saved zone. Use `--zone` to check the hostname
+against a particular zone.
+
 ## Single Redirects
 
 Trace how a URL would pass through the zone's enabled rules, or check all
@@ -514,7 +545,8 @@ cf redirect test 'https://example.com/foo?bar=two'
 cf redirect audit example.com
 ```
 
-The trace reads the zone's Single Redirects and simulates them locally in
+`cf redirect test` reads the zone's Single Redirects and simulates them
+locally in
 [execution order](https://developers.cloudflare.com/rules/url-forwarding/#execution-order).
 It handles `cf` templates and common dashboard rules, including Cloudflare's
 [apex-to-www wildcard](https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-root-to-www/),
@@ -523,12 +555,17 @@ Each hop shows the destination and whether it preserved the path and query.
 
 If the result depends on an unsupported expression or information missing
 from the URL, such as a visitor's country, the trace stops and shows the rule,
-expression, reason and a `cf redirect get` command. For a separate comparison,
-`--live` sends one unauthenticated HEAD to the original URL without following
-redirects. The simulation uses the supplied URL and skips edge normalization
-and other products. A browser GET can also differ from HEAD.
+expression, reason and a `cf redirect get` command. Use the suggested
+[`cf rule simulate` command](#cloudflare-rules-simulator) to evaluate the
+request where the chain stopped. Add `--country GB` to specify the visitor's
+country.
 
-Both commands support `--json`. A trace reports unresolved expressions in
+To compare the local result with the website, `cf redirect test --live`
+sends one unauthenticated HEAD to the original URL without following
+redirects. The local simulation skips edge normalization and other
+products. A browser GET can also differ from HEAD.
+
+Both commands support `--json`. A local trace reports unresolved expressions in
 `unknown_rule` and the optional HTTP response or error in `live`. The audit
 uses sample URLs for loops and overlaps. It can flag a rule's overall coverage
 as unknown even when `cf redirect test` can evaluate a specific URL.

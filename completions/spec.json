@@ -17,6 +17,7 @@
     {"name": "zone", "description": "Manage zones and subscription plans", "actions": "zone_actions"},
     {"name": "account", "description": "View accounts and usage", "actions": "account_actions"},
     {"name": "doctor", "description": "Diagnose DNS, TLS, redirects and email"},
+    {"name": "rule", "description": "Inspect Cloudflare rule evaluation", "actions": "rule_actions"},
     {"name": "redirect", "description": "Manage Single Redirects"},
     {"name": "cache", "description": "Purge cached content and manage cache rules and WordPress caching"},
     {"name": "kv", "description": "Manage Workers KV"},
@@ -62,6 +63,9 @@
       {"name": "list", "description": "List accounts"},
       {"name": "info", "description": "Show account details"},
       {"name": "usage", "description": "Show account usage"}
+    ],
+    "rule_actions": [
+      {"name": "simulate", "description": "Simulate a request through Cloudflare rules"}
     ],
     "auth": [
       {"name": "verify", "description": "Verify configured credentials"},
@@ -245,6 +249,7 @@
     "dns check": ["zone"],
     "dns diff": ["zone"],
     "dns copy": ["zone", "dns_select", "dns_copy", "preview"],
+    "rule simulate": ["zone", "account", "rule_simulate"],
     "redirect test": ["zone", "redirect_test"],
     "redirect audit": ["zone"],
     "redirect move": ["zone", "redirect_move", "preview"],
@@ -311,6 +316,16 @@
     ],
     "redirect_test": [
       {"forms": ["--live"], "description": "Verify by sending a live HTTP request"}
+    ],
+    "rule_simulate": [
+      {"forms": ["--all"], "description": "Include rules that did not match"},
+      {"forms": ["--method"], "description": "Simulated HTTP method", "argument": "http_methods"},
+      {"forms": ["--country"], "description": "Two-letter country code", "argument": "text"},
+      {"forms": ["--city"], "description": "Simulated city", "argument": "text"},
+      {"forms": ["--header", "-H"], "description": "Request header (repeatable)", "argument": "text"},
+      {"forms": ["--cookie"], "description": "Request cookie (repeatable)", "argument": "text"},
+      {"forms": ["--body"], "description": "Simulated request body", "argument": "text"},
+      {"forms": ["--protocol"], "description": "Simulated HTTP version", "argument": "http_protocols"}
     ],
     "redirect_rules": [
       {"forms": ["--rule"], "description": "Select a rule (repeatable)", "argument": "text"}
@@ -643,6 +658,7 @@
     ]
   },
   "value_sets": {
+    "http_protocols": ["HTTP/1.0", "HTTP/1.1", "HTTP/2", "HTTP/3"],
     "boolean": ["true", "false"],
     "zone_status": ["initializing", "pending", "active", "moved"],
     "mail_provider": ["microsoft365", "google-workspace", "cloudflare"],

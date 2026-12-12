@@ -531,24 +531,25 @@ function __cf_dns_options_position
     end
 end
 
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'auth' -d 'Verify configured Cloudflare credentials'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'api' -d 'Call any Cloudflare REST API endpoint'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'request' -d 'Alias for api'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'use' -d 'Select the default Cloudflare account'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'list' -d 'Manage Cloudflare Rules Lists'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'lists' -d 'Alias for list'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'settings' -d 'Read, update and audit zone settings'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'setting' -d 'Alias for settings'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'dns' -d 'Manage DNS records'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'mail' -d 'Inspect mail DNS and configure providers'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'tls' -d 'Check TLS settings and certificate coverage'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'account' -d 'View accounts and usage'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'doctor' -d 'Diagnose DNS, TLS, redirects and email'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'redirect' -d 'Manage Single Redirects'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'cache' -d 'Purge cached content and manage cache rules and WordPress caching'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'kv' -d 'Manage Workers KV'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'completion' -d 'Generate shell completion'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor redirect cache kv completion help' -a 'help' -d 'Show help'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'auth' -d 'Verify configured Cloudflare credentials'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'api' -d 'Call any Cloudflare REST API endpoint'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'request' -d 'Alias for api'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'use' -d 'Select the default Cloudflare account'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'list' -d 'Manage Cloudflare Rules Lists'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'lists' -d 'Alias for list'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'settings' -d 'Read, update and audit zone settings'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'setting' -d 'Alias for settings'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'dns' -d 'Manage DNS records'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'mail' -d 'Inspect mail DNS and configure providers'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'tls' -d 'Check TLS settings and certificate coverage'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'account' -d 'View accounts and usage'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'doctor' -d 'Diagnose DNS, TLS, redirects and email'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'rule' -d 'Inspect Cloudflare rule evaluation'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'redirect' -d 'Manage Single Redirects'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'cache' -d 'Purge cached content and manage cache rules and WordPress caching'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'kv' -d 'Manage Workers KV'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'completion' -d 'Generate shell completion'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls zone account doctor rule redirect cache kv completion help' -a 'help' -d 'Show help'
 
 complete -c cf -n '__cf_needs_action mail' -a 'check' -d 'Check mail DNS records'
 complete -c cf -n '__cf_needs_action mail' -a 'mx' -d 'Show mail exchangers'
@@ -567,6 +568,7 @@ complete -c cf -n '__cf_needs_action zone' -a 'add' -d 'Create a zone'
 complete -c cf -n '__cf_needs_action account' -a 'list' -d 'List accounts'
 complete -c cf -n '__cf_needs_action account' -a 'info' -d 'Show account details'
 complete -c cf -n '__cf_needs_action account' -a 'usage' -d 'Show account usage'
+complete -c cf -n '__cf_needs_action rule' -a 'simulate' -d 'Simulate a request through Cloudflare rules'
 complete -c cf -n '__cf_action_is dns list search proxy check diff copy --zone' -l zone -r -a '$CF_ZONE_ID' -d 'Zone name or ID'
 complete -c cf -n '__cf_action_is dns list search --account' -l account -r -a '(__cf_accounts)' -d 'Account name or ID'
 complete -c cf -n '__cf_action_is dns list search --type' -l type -r -a 'A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI' -d 'DNS record type'
@@ -585,6 +587,19 @@ complete -c cf -n '__cf_action_is dns proxy copy --content' -l content -r -d 'Ma
 complete -c cf -n '__cf_action_is dns proxy copy --dry-run' -s n -l dry-run -d 'Preview changes without writing'
 complete -c cf -n '__cf_action_is dns copy --priority' -l priority -r -d 'Match MX priority'
 complete -c cf -n '__cf_action_is dns copy --target-zone' -l target-zone -r -d 'Destination zone name or ID'
+complete -c cf -n '__cf_action_is rule simulate --zone' -l zone -r -a '$CF_ZONE_ID' -d 'Zone name or ID'
+complete -c cf -n '__cf_action_is rule simulate --account' -l account -r -a '(__cf_accounts)' -d 'Account name or ID'
+complete -c cf -n '__cf_action_is rule simulate --account' -l account-id -r -a '(__cf_accounts)' -d 'Account name or ID'
+complete -c cf -n '__cf_action_is rule simulate --all' -l all -d 'Include rules that did not match'
+complete -c cf -n '__cf_action_is rule simulate --method' -l method -r -a 'GET POST PUT PATCH DELETE HEAD OPTIONS' -d 'Simulated HTTP method'
+complete -c cf -n '__cf_action_is rule simulate --country' -l country -r -d 'Two-letter country code'
+complete -c cf -n '__cf_action_is rule simulate --city' -l city -r -d 'Simulated city'
+complete -c cf -n '__cf_action_is rule simulate --header' -s H -l header -r -d 'Request header (repeatable)'
+complete -c cf -n '__cf_action_is rule simulate --cookie' -l cookie -r -d 'Request cookie (repeatable)'
+complete -c cf -n '__cf_action_is rule simulate --body' -l body -r -d 'Simulated request body'
+complete -c cf -n '__cf_action_is rule simulate --protocol' -l protocol -r -a 'HTTP/1.0 HTTP/1.1 HTTP/2 HTTP/3' -d 'Simulated HTTP version'
+complete -c cf -n '__cf_action_is rule simulate --json' -l json -d 'JSON output'
+complete -c cf -n '__cf_action_is rule simulate --help' -s h -l help -d 'Show help'
 complete -c cf -n '__cf_action_is redirect test audit move --zone' -l zone -r -a '$CF_ZONE_ID' -d 'Zone name or ID'
 complete -c cf -n '__cf_action_is redirect test --live' -l live -d 'Verify by sending a live HTTP request'
 complete -c cf -n '__cf_action_is redirect test audit move export import copy --json' -l json -d 'JSON output'
@@ -1071,7 +1086,7 @@ function __cf_go_r2_presign_is
     test "$tokens[2]" = r2; and test (string lower -- "$tokens[3]") = presign; and contains -- (string lower -- "$tokens[4]") $argv
 end
 
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a r2 -d 'Work with R2 through its S3-compatible API'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a r2 -d 'Work with R2 through its S3-compatible API'
 
 complete -c cf -n __cf_go_r2_needs_action -a buckets -d 'List R2 buckets'
 complete -c cf -n __cf_go_r2_needs_action -a bucket -d 'Alias for buckets'
@@ -1282,7 +1297,7 @@ function __cf_go_profile_set_field_position
     not string match -q '*=*' -- (commandline -ct)
 end
 
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a profile -d 'View or update the authenticated user profile'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a profile -d 'View or update the authenticated user profile'
 
 complete -c cf -n __cf_go_profile_needs_action -a get -d 'Show the authenticated user profile'
 complete -c cf -n __cf_go_profile_needs_action -a show -d 'Alias for get'
@@ -1314,7 +1329,7 @@ function __cf_go_open_is
     test (count $tokens) -ge 2; and test "$tokens[2]" = open
 end
 
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a open -d 'Open a zone in the Cloudflare dashboard'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a open -d 'Open a zone in the Cloudflare dashboard'
 
 complete -c cf -n '__cf_go_open_zone_position; and set -q CF_ZONE_ID' -a '$CF_ZONE_ID' -d 'Configured default zone'
 complete -c cf -n __cf_go_open_destination_position -a dns -d 'Open DNS records'
@@ -1351,7 +1366,7 @@ function __cf_go_aig_field_position
     set -l tokens (commandline -opc)
     test (count $tokens) -ge 4; and not string match -q -- '-*' (commandline -ct)
 end
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a aig -d 'Manage AI Gateway and billing'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a aig -d 'Manage AI Gateway and billing'
 complete -c cf -n '__cf_go_aig_needs_action root' -a 'list ls get show create add update set delete del rm url billing balance credits topup topup-status topup-limits invoices invoice-preview usage auto-topup'
 complete -c cf -n '__cf_go_aig_needs_action billing' -a 'balance credits topup topup-status topup-limits invoices invoice-preview usage auto-topup'
 complete -c cf -n __cf_go_aig_is -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
@@ -1414,7 +1429,7 @@ function __cf_go_waf_ruleset_position
     end
     test $skip_value -eq 0
 end
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a waf -d 'Manage WAF rules across an account'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a waf -d 'Manage WAF rules across an account'
 complete -c cf -n __cf_go_waf_is -f
 complete -c cf -n __cf_go_waf_needs_managed -a managed -d 'Manage zone managed rulesets'
 complete -c cf -n __cf_go_waf_needs_action -a add -d 'Deploy or enable managed rules across an account'
@@ -1481,7 +1496,7 @@ function __cf_go_zone_needs
             return 1
     end
 end
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a zone -d 'Manage zones and subscription plans'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a zone -d 'Manage zones and subscription plans'
 complete -c cf -n __cf_go_zone_is -f
 complete -c cf -n '__cf_go_zone_needs action' -a get -d 'Read a zone property'
 complete -c cf -n '__cf_go_zone_needs action' -a set -d 'Change a zone property'
@@ -1494,7 +1509,7 @@ complete -c cf -n '__cf_go_zone_needs writable' -s y -l yes -d 'Skip confirmatio
 complete -c cf -n __cf_go_zone_is -l json -d 'Print structured results'
 complete -c cf -n __cf_go_zone_is -s h -l help -d 'Show help'
 
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a user -d 'Manage account members and permissions'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a user -d 'Manage account members and permissions'
 
 function __cf_user_action_position
     set -l tokens (commandline -opc)
@@ -1582,7 +1597,7 @@ complete -c cf -n __cf_token_command_position -l account-id -r -a '(__cf_account
 complete -c cf -n __cf_token_command_position -l json -d 'Print structured results'
 complete -c cf -n __cf_token_command_position -s h -l help -d 'Show help'
 
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a token -d 'Manage account API tokens'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a token -d 'Manage account API tokens'
 
 # Access application definitions and lifecycle.
 function __cf_access_action_position
@@ -1616,4 +1631,4 @@ complete -c cf -n __cf_access_command_position -l account-id -r -a '(__cf_accoun
 complete -c cf -n __cf_access_command_position -l json -d 'Print structured results'
 complete -c cf -n '__cf_access_action_position; or __cf_access_command_position' -s h -l help -d 'Show Access help'
 
-complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor redirect cache kv completion help r2 profile open aig waf zone' -a access -d 'Manage Cloudflare Access applications'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns mail tls account doctor rule redirect cache kv completion help r2 profile open aig waf zone' -a access -d 'Manage Cloudflare Access applications'

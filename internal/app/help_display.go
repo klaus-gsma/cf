@@ -122,8 +122,8 @@ type helpGroup struct {
 var helpSections = []helpGroup{
 	{"Sites and traffic", []helpRow{
 		{"dns", "Records, SPF and CAA"},
-		{"cache", "Purge, rules, WordPress"},
 		{"redirect", "Pages, hosts, wildcards"},
+		{"rule", "Simulate requests"},
 		{"zone", "Status, setup and plans"},
 		{"settings", "Set, audit and compare"},
 		{"doctor", "Domain health checks"},
@@ -137,6 +137,7 @@ var helpSections = []helpGroup{
 		{"token", "Account API tokens"},
 	}},
 	{"Storage and APIs", []helpRow{
+		{"cache", "Purge, rules, WordPress"},
 		{"list", "Rules Lists and items"},
 		{"kv", "Workers KV namespaces"},
 		{"r2", "Buckets and objects"},

@@ -455,6 +455,8 @@ def fish_action_options(spec: dict[str, Any]) -> list[str]:
             ))
     candidates = {
         "account": "(__cf_accounts)", "zone": "$CF_ZONE_ID",
+        "http_methods": words(spec["http_methods"]),
+        "http_protocols": words(spec["value_sets"]["http_protocols"]),
         "dns_record_types": words(spec["dns_record_types"]),
         "zone_status": words(spec["value_sets"]["zone_status"]),
         "boolean": words(spec["value_sets"]["boolean"]),
@@ -1092,6 +1094,8 @@ def shell_context(spec: dict[str, Any], zsh: bool) -> str:
     values = spec["value_sets"]
     return render("action-options.sh.in", {
         "ACTION_OPTIONS": shell_action_options(spec, zsh),
+        "METHOD_WORDS": words(spec["http_methods"]),
+        "PROTOCOLS": words(values["http_protocols"]),
         "ACTION_TOKENS": "${words[@]:$action_start:$((CURRENT-1-action_start))}" if zsh
                          else "${COMP_WORDS[@]:action_start:COMP_CWORD-action_start}",
         "ZONE_STATUS": words(values["zone_status"]),

@@ -40,6 +40,8 @@
     fi
     if [[ "$value_flag" == -* && "$action_arguments" == *" $value_flag "* ]]; then
       case "${action_key}:$value_flag" in
+        *:--method) action_values=(@@METHOD_WORDS@@);;
+        *:--protocol) action_values=(@@PROTOCOLS@@);;
         zone:list:--status) action_values=(@@ZONE_STATUS@@);;
         dns:*:--type) action_values=(@@DNS_TYPES@@);;
         dns:*:--proxied) action_values=(@@BOOLEAN@@);;
@@ -102,7 +104,10 @@
       for action_word in "${action_options[@]}"; do
         action_flag="${action_word%%:*}"
         [[ "$action_skip" != *" $action_flag "* ]] || continue
-        [[ "$action_flag" == --rule || "$action_seen" != *" $action_flag "* ]] || continue
+        case "$action_flag" in
+          --rule|--header|-H|--cookie) ;;
+          *) [[ "$action_seen" != *" $action_flag "* ]] || continue;;
+        esac
         action_result+=("$action_word")
       done
     fi
