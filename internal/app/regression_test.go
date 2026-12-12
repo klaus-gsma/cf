@@ -308,7 +308,7 @@ func TestKVGlobMatchingSupportsBashClassesAndEscapes(t *testing.T) {
 	}
 }
 
-func TestKVJSONRequestUsesConfiguredRetryCount(t *testing.T) {
+func TestKVKeyListingUsesConfiguredRetryCount(t *testing.T) {
 	attempts := 0
 	client := &Client{
 		transport: transportFunc(func(context.Context, request) (response, error) {
@@ -333,8 +333,8 @@ func TestKVJSONRequestUsesConfiguredRetryCount(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseKVOptions failed: %v", err)
 	}
-	if _, err := app.kvJSONRequest(http.MethodGet, "https://example.test/keys", nil, "", options.retries); err != nil {
-		t.Fatalf("kvJSONRequest failed: %v", err)
+	if _, err := app.listKVKeys(testAccountID, kvBulkTestNamespace, "", options.retries); err != nil {
+		t.Fatalf("listKVKeys failed: %v", err)
 	}
 	if attempts != 3 {
 		t.Fatalf("request attempts = %d, want 3", attempts)

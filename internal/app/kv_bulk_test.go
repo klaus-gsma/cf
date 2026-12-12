@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -133,5 +134,76 @@ func TestKVBulkNoRetriesReportsFailedKeysAndPartialProgress(t *testing.T) {
 	if got != 1 || err == nil || !strings.Contains(err.Error(), "Truncate incomplete after deleting 1") ||
 		strings.Contains(err.Error(), "after retries") || stderr.String() != "two\n" {
 		t.Fatalf("confirmed %d, err %v, stderr %q", got, err, stderr)
+	}
+}
+
+func TestKVBulkDoesNotReplayUncertainDelete(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		status int
+		err    error
+	}{
+		{"Delete", []string{"delete", kvBulkTestNamespace, "*", "--yes"}, 0, io.ErrUnexpectedEOF},
+		{"Truncate", []string{"truncate", kvBulkTestNamespace, "--yes"}, http.StatusServiceUnavailable, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, out, stderr := newKVBulkTestApp(t,
+				kvBulkAttempt{[]string{"one", "two"}, `{"unsuccessful_keys":["two"]}`},
+				kvBulkAttempt{[]string{"two"}, `{"successful_key_count":1}`},
+			)
+			transport := app.client.transport
+			app.client.transport = transportFunc(func(ctx context.Context, req request) (response, error) {
+				resp, err := transport.Do(ctx, req)
+				if req.Method == http.MethodPost && string(req.Body) == `["two"]` {
+					// Simulate a committed delete whose success response never arrives.
+					return response{Status: tc.status}, tc.err
+				}
+				return resp, err
+			})
+			if code := app.report(app.runKV(tc.args)); code == 0 ||
+				!strings.Contains(stderr.String(), tc.name+" incomplete. Confirmed 1") ||
+				!strings.Contains(stderr.String(), "uncertain") {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			if strings.Contains(out.String(), "deleted ") || strings.Contains(out.String(), "truncated ") {
+				t.Fatalf("reported success after losing a response: %s", out)
+			}
+		})
+	}
+}
+
+func TestKVBulkRateLimitSharesRetryBudgetWithPartialFailures(t *testing.T) {
+	for _, retries := range []int{0, 1, 2} {
+		t.Run(fmt.Sprintf("retries=%d", retries), func(t *testing.T) {
+			keys := []string{"one", "two"}
+			attempts := []kvBulkAttempt{
+				{keys, `{"unsuccessful_keys":["two"]}`},
+				{[]string{"two"}, `{}`},
+				{[]string{"two"}, `{"successful_key_count":1}`},
+			}
+			app, _, _ := newKVBulkTestApp(t, attempts[:retries+1]...)
+			var waits []time.Duration
+			app.client.sleep = func(d time.Duration) { waits = append(waits, d) }
+			transport := app.client.transport
+			app.client.transport = transportFunc(func(ctx context.Context, req request) (response, error) {
+				resp, err := transport.Do(ctx, req)
+				if len(waits) == 1 {
+					return response{Status: http.StatusTooManyRequests, Headers: http.Header{"Retry-After": {"7"}}}, nil
+				}
+				return resp, err
+			})
+			got, err := app.bulkDeleteKVChunk(testAccountID, kvBulkTestNamespace, keys, retries, 0, false)
+			if retries == 2 {
+				if got != 2 || err != nil {
+					t.Fatalf("got %d, %v, want 2 confirmed", got, err)
+				}
+			} else if got != 1 || err == nil || (retries == 1 && !strings.Contains(err.Error(), "HTTP 429")) {
+				t.Fatalf("got %d, %v, want 1 confirmed and retry exhaustion", got, err)
+			}
+			if want := []time.Duration{initialAPIRetryWait, 7 * time.Second}[:retries]; !slices.Equal(waits, want) {
+				t.Fatalf("waits %v, want %v", waits, want)
+			}
+		})
 	}
 }

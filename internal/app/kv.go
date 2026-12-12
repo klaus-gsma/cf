@@ -240,9 +240,9 @@ func (a *App) walkKVKeys(accountID, namespaceID, prefix string, retries int, vis
 		if cursor != "" {
 			endpoint += "&cursor=" + encodeQueryComponent(cursor)
 		}
-		envelope, err := a.kvJSONRequest(http.MethodGet, endpoint, nil, "Listing keys requires Workers KV read access on the account.", retries)
+		envelope, err := a.client.requestJSONRetries(a.ctx, http.MethodGet, endpoint, nil, retries)
 		if err != nil {
-			return total, err
+			return total, kvAddHint(err, "Listing keys requires Workers KV read access on the account.")
 		}
 		items, err := envelopeResultArray(envelope)
 		if err != nil {
@@ -757,25 +757,6 @@ func quoteKVFormPath(path string) string {
 	return `"` + path + `"`
 }
 
-func (a *App) kvJSONRequest(method, endpoint string, body any, hint string, retries int) (map[string]any, error) {
-	var data []byte
-	if body != nil {
-		data = compactJSON(body)
-	}
-	result, err := a.client.request(a.ctx, method, endpoint, data, []header{{Name: "Content-Type", Value: "application/json"}}, nil, retries)
-	if err != nil {
-		return nil, kvAddHint(err, hint)
-	}
-	if result.Status < 200 || result.Status >= 300 {
-		return nil, kvAddHint(cloudflareResponseError(result.Status, method, endpoint, result.Body, false, a.client.auth.headers), hint)
-	}
-	envelope, err := decodeEnvelope(result.Body)
-	if err != nil {
-		return nil, kvAddHint(diagnosticRequestError(err, endpoint, a.client.auth.headers), hint)
-	}
-	return envelope, nil
-}
-
 func kvAddHint(err error, hint string) error {
 	controlled, ok := err.(*exitError)
 	if !ok || controlled.code != 3 || hint == "" {
@@ -987,11 +968,32 @@ func (a *App) bulkDeleteKVChunk(accountID, namespaceID string, keys []string, re
 		operation = "Truncate"
 	}
 	endpoint := fmt.Sprintf("%s/accounts/%s/storage/kv/namespaces/%s/bulk/delete", a.client.base, accountID, namespaceID)
+	headers := []header{{Name: "Content-Type", Value: "application/json"}}
 	for attempt, delay := 0, initialAPIRetryWait; len(keys) > 0; attempt++ {
-		envelope, err := a.kvJSONRequest(http.MethodPost, endpoint, keys, "Bulk delete requires Workers KV edit access on the account.", retries)
+		// A lost response or 5xx can follow a committed delete. Replaying the
+		// request could remove keys recreated in the meantime. Only retry a
+		// rate-limited request or keys explicitly reported as unsuccessful.
+		resp, err := a.client.request(a.ctx, http.MethodPost, endpoint, compactJSON(keys), headers, nil, 0)
+		if err == nil && resp.Status == http.StatusTooManyRequests && attempt < retries {
+			wait := retryAfterWait(resp.Headers.Get("Retry-After"), delay)
+			fmt.Fprintf(a.err, "retry %d/%d after HTTP 429 (sleep %s)\n", attempt+1, retries, durationSeconds(wait))
+			if err := a.client.waitForRetry(a.ctx, wait); err != nil {
+				return deletedTotal, fmt.Errorf("%s incomplete after deleting %d key(s): %w", operation, deletedTotal, err)
+			}
+			delay = nextAPIRetryWait(delay)
+			continue
+		}
+		var envelope map[string]any
+		if err == nil {
+			envelope, err = a.client.decodeJSONResponse(resp, http.MethodPost, endpoint)
+		}
 		if err != nil {
-			fmt.Fprintf(a.err, "%s incomplete. Confirmed %d deletion(s). Check the namespace before retrying.\n", operation, deletedTotal)
-			return deletedTotal, err
+			fmt.Fprintf(a.err, "%s incomplete. Confirmed %d deletion(s). ", operation, deletedTotal)
+			if resp.Status < 400 || resp.Status >= 500 {
+				fmt.Fprint(a.err, "The remaining outcome is uncertain. ")
+			}
+			fmt.Fprintln(a.err, "Check the namespace before retrying.")
+			return deletedTotal, kvAddHint(err, "Bulk delete requires Workers KV edit access on the account.")
 		}
 		result, _ := envelope["result"].(map[string]any)
 		failed, successful, err := kvBulkDeleteResult(keys, result)

@@ -548,6 +548,8 @@ Preview multi-key deletion with `--dry-run` and supply `--yes` to apply.
 For wildcard deletion and truncation, the CLI checks each
 [bulk delete response](https://developers.cloudflare.com/api/kv/keys/methods/bulk-delete/).
 On partial success, only identified failed keys are eligible for retry.
+Rate-limited requests and failed keys share the configured retry budget.
+Connection failures and server errors stop deletion without replaying the batch.
 If counts are inconsistent or failures cannot be identified, the CLI
 reports confirmed progress and exits unsuccessfully. Inspect the namespace
 before retrying an uncertain operation.

@@ -60,6 +60,8 @@ Use -- before positional values beginning with a dash. Quote shell globs.
 range 0..20). Bulk deletion uses batches of at most 10,000 keys.
 After a partial response, only identified failed keys are retried. Incomplete
 or contradictory counts stop the operation with a nonzero exit status.
+HTTP 429 responses can trigger a delayed retry. A connection failure or
+server error stops deletion. Check the namespace before retrying.
 `
 	namespaces := commandHelp{
 		Summary: "List Workers KV namespaces, optionally filtered by a shell glob.",
