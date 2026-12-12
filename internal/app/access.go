@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -193,7 +192,7 @@ func (a *App) runAccess(args []string) error {
 	}
 	base := fmt.Sprintf("%s/accounts/%s/access", a.client.base, account.ID)
 	if o.action == "list" {
-		items, err := a.fetchAccessApplications(base)
+		items, err := a.fetchAccessApplications(base, false)
 		if err != nil {
 			return err
 		}
@@ -209,7 +208,7 @@ func (a *App) runAccess(args []string) error {
 	}
 	var existing map[string]any
 	if o.action == "add" {
-		items, err := a.fetchAccessApplications(base)
+		items, err := a.fetchAccessApplications(base, true)
 		if err != nil {
 			return err
 		}
@@ -272,12 +271,15 @@ func accessPublicApplication(item map[string]any) bool {
 	return true
 }
 
-func (a *App) fetchAccessApplications(base string) ([]map[string]any, error) {
+func (a *App) fetchAccessApplications(base string, requireTotals bool) ([]map[string]any, error) {
+	const pageSize = 100
 	items := []map[string]any{}
 	seen := map[string]bool{}
+	var previous map[string]any
+	effectiveSize := pageSize
 	totalPages := 0
 	for page := 1; ; page++ {
-		endpoint := fmt.Sprintf("%s/apps?per_page=100&page=%d", base, page)
+		endpoint := fmt.Sprintf("%s/apps?per_page=%d&page=%d", base, pageSize, page)
 		envelope, err := a.client.requestJSON(a.ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
 			return nil, err
@@ -286,45 +288,47 @@ func (a *App) fetchAccessApplications(base string) ([]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		pages := 1
-		hasPageCount := false
-		if raw, present := envelope["result_info"]; present && raw != nil {
-			info, ok := raw.(map[string]any)
-			if !ok {
-				return nil, failf("Cloudflare returned invalid Access pagination metadata.")
-			}
-			if raw, present := info["total_pages"]; present {
-				n, ok := parseJSONNumber(raw)
-				if !ok || n < 0 || n > 10000 || math.Trunc(n) != n || n == 0 && len(rows) > 0 {
-					return nil, failf("Cloudflare returned invalid Access pagination metadata.")
-				}
-				pages = max(1, int(n))
-				hasPageCount = true
-			}
-			if raw, present := info["page"]; present {
-				if n, ok := parseJSONNumber(raw); !ok || n != float64(page) {
-					return nil, failf("Cloudflare returned an unexpected Access page number.")
-				}
-			}
+		info, _ := envelope["result_info"].(map[string]any)
+		// When only the total count is supplied, a server-side page cap
+		// can make even the first page shorter than requested.
+		if page == 1 && info["total_count"] != nil && info["total_pages"] == nil && info["per_page"] == nil && len(rows) > 0 {
+			effectiveSize = min(pageSize, len(rows))
 		}
-		if totalPages == 0 {
-			totalPages = pages
-		} else if pages != totalPages {
-			return nil, failf("Cloudflare changed Access pagination metadata during the request.")
+		totalPages, err = lookupPages(envelope, page, totalPages, len(items)+len(rows), len(rows), effectiveSize)
+		if err != nil {
+			return nil, failf("Invalid Access application pagination. %v", err)
 		}
-		if len(rows) > 100 || len(rows) == 100 && !hasPageCount || len(rows) == 0 && page < totalPages || page > totalPages {
+		if requireTotals && info["total_count"] == nil && info["total_pages"] == nil {
+			return nil, failf("Cloudflare omitted Access application totals. Cannot verify whether the name is unique.")
+		}
+		if totalPages > 10000 {
 			return nil, failf("Cloudflare returned an incomplete Access application listing.")
 		}
+		if raw, present := info["count"]; present {
+			if count, ok := parseJSONNumber(raw); !ok || count != float64(len(rows)) {
+				return nil, failf("Cloudflare returned an inconsistent Access application count.")
+			}
+		}
+		for _, key := range []string{"page", "per_page", "total_count", "total_pages"} {
+			if raw, present := info[key]; present && raw == nil {
+				return nil, failf("Cloudflare returned invalid Access pagination metadata.")
+			}
+			if key != "page" && page > 1 && !jsonEqual(previous[key], info[key]) {
+				return nil, failf("Cloudflare changed Access pagination metadata during the request.")
+			}
+		}
+		previous = info
 		for _, raw := range rows {
 			item, _ := raw.(map[string]any)
 			id, _ := item["id"].(string)
 			if !accessValidID(id) {
 				return nil, failf("Cloudflare returned an incomplete Access application.")
 			}
-			if seen[id] {
+			key := strings.ToLower(id)
+			if seen[key] {
 				return nil, failf("Cloudflare repeated an Access application ID across listing pages.")
 			}
-			seen[id] = true
+			seen[key] = true
 			items = append(items, item)
 		}
 		if page == totalPages {
@@ -336,7 +340,7 @@ func (a *App) fetchAccessApplications(base string) ([]map[string]any, error) {
 func (a *App) resolveAccessApplication(base, ref string) (map[string]any, error) {
 	id := ref
 	if !accessValidID(id) {
-		items, err := a.fetchAccessApplications(base)
+		items, err := a.fetchAccessApplications(base, true)
 		if err != nil {
 			return nil, err
 		}

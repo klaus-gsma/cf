@@ -752,8 +752,10 @@ one policy. Public hostnames must belong to domains in the selected account,
 and changes require `Access: Apps and Policies Write`.
 [Cloudflare self-hosted application guidance](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/)
 
-Update and delete by exact application name or ID. Both operations require
-a self-hosted application with public destinations. Unnamed applications
+Update and delete by exact application name or ID. Creation and name lookups
+require a complete application listing with consistent pagination totals.
+An existing application's ID bypasses the listing. Updates and deletions
+require a self-hosted application with public destinations. Unnamed applications
 appear as `(unnamed)` in text listings and can be selected by ID. When
 updating one with flags, supply `--name`.
 

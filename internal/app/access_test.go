@@ -45,6 +45,7 @@ const accessTestDefinition = `{
 type accessTestAPI struct {
 	t           *testing.T
 	pages       [][]any
+	pageInfo    []map[string]any
 	application map[string]any
 	requests    []request
 	hook        func(request) (response, error, bool)
@@ -103,9 +104,12 @@ func (api *accessTestAPI) Do(_ context.Context, r request) (response, error) {
 		for _, items := range api.pages {
 			total += len(items)
 		}
+		info := map[string]any{"page": page, "per_page": 100, "total_pages": len(api.pages), "total_count": total}
+		if api.pageInfo != nil {
+			info = api.pageInfo[page-1]
+		}
 		return response{Status: http.StatusOK, Body: compactJSON(map[string]any{
-			"success": true, "result": api.pages[page-1],
-			"result_info": map[string]any{"page": page, "per_page": 100, "total_pages": len(api.pages), "total_count": total},
+			"success": true, "result": api.pages[page-1], "result_info": info,
 		})}, nil
 	case r.Method == http.MethodGet && u.Path == appsPath+"/"+accessTestAppID:
 		return accessTestEnvelope(api.application), nil
@@ -369,6 +373,79 @@ func TestAccessListFetchesEveryPage(t *testing.T) {
 	}
 	if len(api.requests) != 2 || len(api.writes()) != 0 {
 		t.Fatalf("list requests = %#v", api.requests)
+	}
+}
+
+func TestAccessCountOnlyPaginationChecksNamesBeforeWrites(t *testing.T) {
+	for _, args := range [][]string{
+		{"delete", "Portal staging", "--yes"},
+		{"set", "Portal staging", "--hostname", "app.example.com", "--allow-email", "jamie@example.com"},
+		{"add", "Portal staging", "--hostname", "app.example.com", "--allow-email", "jamie@example.com"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			a, _, api := newAccessTestApp(t)
+			other := map[string]any{"id": accessTestOtherID, "name": "Portal staging"}
+			api.pages = [][]any{{api.application}, {other}}
+			want := "found 2"
+			if args[0] == "add" {
+				api.application["name"] = "Different app"
+				want = "already exists"
+			}
+			api.pageInfo = []map[string]any{
+				{"page": 1, "per_page": 1, "count": 1, "total_count": 2},
+				{"page": 2, "per_page": 1, "count": 1, "total_count": 2},
+			}
+			err := a.runAccess(args)
+			if err == nil || !strings.Contains(err.Error(), want) || len(api.requests) != 2 || len(api.writes()) != 0 {
+				t.Fatalf("err=%v requests=%v", err, api.requests)
+			}
+		})
+	}
+}
+
+func TestAccessCountOnlyFindsUniqueNameOnLastPage(t *testing.T) {
+	a, output, api := newAccessTestApp(t)
+	api.pages = [][]any{{map[string]any{"id": accessTestOtherID, "name": "Other"}}, {api.application}}
+	api.pageInfo = []map[string]any{{"total_count": 2}, {"total_count": 2}}
+	if err := a.runAccess([]string{"get", "Portal staging"}); err != nil || !strings.Contains(output.String(), accessTestAppID) {
+		t.Fatalf("lookup failed: err=%v output=%s", err, output)
+	}
+}
+
+func TestAccessDeleteRejectsUncertainNameLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		info []map[string]any
+	}{
+		{"missing totals", []map[string]any{nil}},
+		{"full capped page", []map[string]any{{"per_page": 1}}},
+		{"wrong count", []map[string]any{{"total_pages": 1, "count": 2}}},
+		{"wrong page", []map[string]any{{"total_pages": 1, "page": 2}}},
+		{"contradictory totals", []map[string]any{{"total_count": 2, "total_pages": 1}}},
+		{"invalid size", []map[string]any{{"total_count": 1, "per_page": 0}}},
+		{"null page count", []map[string]any{{"total_count": 1, "total_pages": nil}}},
+		{"changed count", []map[string]any{{"total_pages": 2, "total_count": 3}, {"total_pages": 2, "total_count": 2}}},
+		{"changed size", []map[string]any{{"total_pages": 2, "per_page": 1}, {"total_pages": 2, "per_page": 2}}},
+		{"dropped count", []map[string]any{{"total_pages": 2, "total_count": 3}, {"total_pages": 2}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, api := newAccessTestApp(t)
+			api.pages = [][]any{{api.application}, {map[string]any{"id": accessTestOtherID, "name": "Other"}}}
+			api.pageInfo = tc.info
+			err := a.runAccess([]string{"delete", "Portal staging", "--yes"})
+			if err == nil || len(api.writes()) != 0 {
+				t.Fatalf("uncertain lookup: err=%v writes=%v", err, api.writes())
+			}
+		})
+	}
+}
+
+func TestAccessDeleteByIDBypassesListing(t *testing.T) {
+	a, _, api := newAccessTestApp(t)
+	api.pages = nil
+	err := a.runAccess([]string{"delete", accessTestAppID, "--yes"})
+	if err != nil || len(api.requests) != 2 || api.requests[0].Method != http.MethodGet || api.requests[1].Method != http.MethodDelete {
+		t.Fatalf("delete by ID: err=%v requests=%v", err, api.requests)
 	}
 }
 

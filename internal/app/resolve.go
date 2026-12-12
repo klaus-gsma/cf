@@ -36,9 +36,9 @@ type namespaceRef struct {
 
 func isHexID(value string) bool { return hexIDPattern.MatchString(value) }
 
-// Account listings may provide total_count and per_page without total_pages.
+// Listings may provide total_count and per_page without total_pages.
 // A partial listing cannot establish that a name identifies a unique target.
-func lookupPages(envelope map[string]any, page, previousPages, fetched, pageSize int) (int, error) {
+func lookupPages(envelope map[string]any, page, previousPages, fetched, pageSize, requestedPageSize int) (int, error) {
 	info, ok := envelope["result_info"].(map[string]any)
 	if !ok && envelope["result_info"] != nil {
 		return 0, failf("Cloudflare returned invalid pagination metadata.")
@@ -48,9 +48,9 @@ func lookupPages(envelope map[string]any, page, previousPages, fetched, pageSize
 			return 0, failf("Cloudflare returned an unexpected page number.")
 		}
 	}
-	perPage := 50.0
+	perPage := float64(requestedPageSize)
 	if raw := info["per_page"]; raw != nil {
-		if perPage, ok = parseJSONNumber(raw); !ok || perPage < 1 || perPage > 50 || math.Trunc(perPage) != perPage {
+		if perPage, ok = parseJSONNumber(raw); !ok || perPage < 1 || perPage > float64(requestedPageSize) || math.Trunc(perPage) != perPage {
 			return 0, failf("Cloudflare returned an invalid page size.")
 		}
 	}
@@ -97,7 +97,7 @@ func (a *App) fetchAccounts(ctx context.Context) ([]accountRef, error) {
 		if err != nil {
 			return nil, err
 		}
-		totalPages, err = lookupPages(envelope, page, totalPages, len(accounts)+len(items), len(items))
+		totalPages, err = lookupPages(envelope, page, totalPages, len(accounts)+len(items), len(items), 50)
 		if err != nil {
 			return nil, err
 		}
@@ -194,7 +194,7 @@ func (a *App) fetchZonesWithPagination(ctx context.Context, accountID, status st
 		}
 		if strictPagination {
 			fetched := len(zones) + len(items)
-			totalPages, err = lookupPages(envelope, page, totalPages, fetched, len(items))
+			totalPages, err = lookupPages(envelope, page, totalPages, fetched, len(items), 50)
 			if err != nil {
 				return nil, failf("Cloudflare returned invalid zone pagination metadata. %v", err)
 			}
@@ -344,7 +344,7 @@ func (a *App) fetchZoneCandidates(ctx context.Context, name, accountID string, r
 		if err != nil {
 			return nil, err
 		}
-		pages, err = lookupPages(envelope, page, pages, len(zones)+len(items), len(items))
+		pages, err = lookupPages(envelope, page, pages, len(zones)+len(items), len(items), 50)
 		if err != nil {
 			return nil, err
 		}

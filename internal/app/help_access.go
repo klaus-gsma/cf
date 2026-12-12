@@ -92,11 +92,12 @@ func accessCommandHelp() map[string]commandHelp {
 			Examples: []string{"cf access list --account Example", "cf access list --json"},
 		},
 		"access get": {
-			Summary:  "Inspect an Access application by exact name or ID.",
-			Usage:    []string{"cf access get <app-name|id> [--account <name|id>] [--json]"},
-			Aliases:  []string{"show"},
-			Options:  readOptions,
-			Details:  "Use an application ID or an exact name. An ambiguous name requires an ID.",
+			Summary: "Inspect an Access application by exact name or ID.",
+			Usage:   []string{"cf access get <app-name|id> [--account <name|id>] [--json]"},
+			Aliases: []string{"show"},
+			Options: readOptions,
+			Details: "Exact names require a complete list with pagination totals.\n" +
+				"If a name is ambiguous, use an ID to bypass name lookup.",
 			Examples: []string{`cf access get "Portal staging" --account Example --json`},
 		},
 		"access set": {
