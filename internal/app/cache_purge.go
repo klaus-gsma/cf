@@ -14,6 +14,7 @@ const cachePurgeBatchSize = 100
 
 type cachePurgeOptions struct {
 	zone       string
+	savedZone  bool
 	selector   string
 	values     []string
 	dryRun     bool
@@ -72,6 +73,7 @@ func parseCachePurge(args []string, defaultZone string) (cachePurgeOptions, erro
 			return o, failf("A full cache purge requires an explicit zone. Pass a zone name or ID, or use --zone. Use --dry-run to preview.")
 		}
 		o.zone = defaultZone
+		o.savedZone = true
 	}
 	if o.zone == "" {
 		return o, failf("Specify a zone name or ID, use --zone, or set CF_ZONE_ID.")
@@ -142,6 +144,13 @@ func (a *App) runCachePurge(args []string) error {
 			return err
 		}
 		zone, err = a.resolveNamedZone(name, accountID)
+		if err != nil {
+			return err
+		}
+	} else if o.savedZone {
+		// Verify a saved ID against the selected account. An explicit ID
+		// continues to work with a token that has only Cache Purge.
+		zone, err = a.resolveZone(a.ctx, "", "")
 		if err != nil {
 			return err
 		}

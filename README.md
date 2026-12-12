@@ -484,7 +484,9 @@ flag is supplied. Item mutations are asynchronous and return an operation ID. Se
 Running `cf cache purge example.com` immediately purges the zone's entire cache.
 **A full purge requires an explicit zone name or ID**, either as an argument
 or with `--zone`. A bare `cf cache purge` fails even when `CF_ZONE_ID` is set.
-Previews and targeted purges can still use the saved zone.
+Previews and targeted purges can still use the saved zone. With a selected
+account, the CLI verifies that a saved zone ID belongs to it. This requires
+Zone Read. An explicitly supplied zone ID needs only Cache Purge.
 
 Use `--dry-run` to preview a request. Cloudflare recommends
 [purging individual URLs when possible](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-everything/).

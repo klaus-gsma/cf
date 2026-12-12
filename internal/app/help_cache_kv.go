@@ -98,7 +98,8 @@ server error stops deletion. Check the namespace before retrying.
 				"the command immediately purges all cached content in that zone.\n" +
 				"Use one selector type per invocation. Cloudflare accepts up to 100 values per\n" +
 				"request, or up to 500 URLs on Enterprise. Prefixes allow up to 31 path separators.\n" +
-				"The API token needs Cache Purge. Looking up a zone by name also requires Zone Read.\n\n" +
+				"The API token needs Cache Purge. Zone Read is also needed to resolve names\n" +
+				"or verify a saved zone ID against the selected account, including in previews.\n\n" +
 				"https://developers.cloudflare.com/api/resources/cache/methods/purge/",
 			Examples: []string{
 				"cf cache purge example.com --dry-run",

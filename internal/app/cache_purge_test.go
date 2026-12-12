@@ -25,7 +25,7 @@ func TestCachePurgeTargets(t *testing.T) {
 			a, out, _, api := newZoneRateTestApp(t)
 			wantID := zoneRateTestZoneID
 			if tc.name == "targeted purge with saved zone" {
-				wantID = zoneRateTestOtherZoneID // CF_ZONE_ID provided by the fixture.
+				a.env.values["CF_ZONE_ID"] = wantID
 			}
 			api.hook = func(r request) (response, error, bool) {
 				if r.Method != http.MethodPost {
@@ -62,6 +62,49 @@ func TestCachePurgeTargets(t *testing.T) {
 	}
 }
 
+func TestCachePurgeVerifiesSavedZoneBeforeUse(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"tags", []string{"--tag", "media"}},
+		{"hosts", []string{"--host", "www.example.com"}},
+		{"URLs", []string{"--url", "https://example.com/"}},
+		{"prefixes", []string{"--prefix", "example.com/assets"}},
+		{"preview", []string{"--tag", "media", "--dry-run", "--json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, out, _, api := newZoneRateTestApp(t)
+			a.env.values["CF_ZONE_ID"] = zoneRateTestZoneID
+			a.env.values["CF_ACCOUNT_ID"] = zoneRateTestOtherAccount
+			err := a.dispatch(append([]string{"cache", "purge"}, tc.args...))
+			if err == nil || !strings.Contains(err.Error(), "CF_ZONE_ID") || out.Len() != 0 {
+				t.Fatalf("stale saved zone: error=%v stdout=%s", err, out)
+			}
+			if len(api.requests) != 1 || api.requests[0].Method != http.MethodGet || api.requests[0].URL != cloudflareAPIBase+"/zones/"+zoneRateTestZoneID {
+				t.Fatalf("expected only the saved zone lookup, got %v", api.requests)
+			}
+		})
+	}
+}
+
+func TestCachePurgeExplicitIDSkipsSavedZoneCheck(t *testing.T) {
+	for _, args := range [][]string{{zoneRateTestZoneID}, {"--zone", zoneRateTestZoneID}} {
+		a, _, _, api := newZoneRateTestApp(t)
+		a.env.values["CF_ZONE_ID"] = zoneRateTestZoneID
+		a.env.values["CF_ACCOUNT_ID"] = zoneRateTestOtherAccount
+		api.hook = func(r request) (response, error, bool) {
+			if r.Method != http.MethodPost || r.URL != cloudflareAPIBase+"/zones/"+zoneRateTestZoneID+"/purge_cache" {
+				t.Fatalf("unexpected request %s %s", r.Method, r.URL)
+			}
+			return zoneRateTestEnvelope(map[string]any{"id": zoneRateTestZoneID}), nil, true
+		}
+		if err := a.dispatch(append([]string{"cache", "purge", "--tag", "media"}, args...)); err != nil || len(api.requests) != 1 {
+			t.Fatalf("explicit zone %v: error=%v requests=%d", args, err, len(api.requests))
+		}
+	}
+}
+
 func TestFullCachePurgeRequiresExplicitZone(t *testing.T) {
 	for _, args := range [][]string{nil, {"--json"}} {
 		a, out, _, api := newZoneRateTestApp(t)
@@ -84,6 +127,7 @@ func TestCachePurgePreview(t *testing.T) {
 		{[]string{"--tag", "release", "-n", "--json"}, `{"tags":["release"]}`},
 	} {
 		a, out, _, api := newZoneRateTestApp(t)
+		a.env.values["CF_ZONE_ID"] = zoneRateTestZoneID
 		if err := a.dispatch(append([]string{"cache", "purge"}, tc.args...)); err != nil {
 			t.Fatal(err)
 		}
