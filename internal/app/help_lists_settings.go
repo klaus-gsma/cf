@@ -165,7 +165,7 @@ File input:
 		"settings": {
 			Summary:  "Query, audit and apply Cloudflare zone settings.",
 			Notes:    []string{"Reads cover active zones in the selected account by default."},
-			Examples: []string{"cf settings get min_tls_version --zone example.com", "cf settings audit baseline.json"},
+			Examples: []string{"cf settings get min_tls_version --zone example.com", "cf settings set always_use_https on --zone example.com --dry-run", "cf settings audit baseline.json"},
 			Usage:    []string{"cf settings", "cf settings <command> [options]"}, Aliases: []string{"setting"},
 			Details: "With no command, lists settings for the selected account.\n\n" + settingsRead + "\n\nCloudflare API reference:\n  https://developers.cloudflare.com/api/resources/zones/subresources/settings/",
 		},
@@ -180,6 +180,15 @@ File input:
 			Usage:   []string{"cf settings get <setting.path|setting.prefix.*> [options]"}, Aliases: []string{"show"}, Options: scope(),
 			Details:  "A final .* recursively selects descendant leaf paths. Quote wildcard\nselectors to prevent expansion by the shell. Missing values and inaccessible\nzones are reported explicitly.\n\n" + settingsRead,
 			Examples: []string{"cf settings get min_tls_version --zone example.com", "cf settings get 'security_header.strict_transport_security.*' --json"},
+		},
+		"settings set": {
+			Summary:  "Change one setting on one zone.",
+			Usage:    []string{"cf settings set <setting.path> <value> --zone <name|id> [options]"},
+			Keywords: "edit change https minimum tls version",
+			Notes:    []string{"Use a dotted path to change one field and preserve its siblings."},
+			Options:  []helpOption{zone, account, {Forms: []string{"--dry-run", "-n"}, Description: "Preview the change without writing."}, json},
+			Details:  "Supply one exact zone. The CLI reads the current value and checks that it is editable. Strings such as 1.2 stay strings. Use JSON for numbers, booleans and arrays. Choose a field inside an object to avoid replacing the whole object. An unchanged value skips the write.\n\nhttps://developers.cloudflare.com/api/zones/settings/methods/edit/",
+			Examples: []string{"cf settings set always_use_https on --zone example.com --dry-run", "cf settings set min_tls_version 1.2 --zone example.com --dry-run", "cf settings set security_header.strict_transport_security.enabled true --zone example.com --dry-run"},
 		},
 		"settings find": {
 			Summary: "Find zones whose setting satisfies a comparison.",

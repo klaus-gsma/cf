@@ -367,6 +367,20 @@ change is unavailable, contact your Customer Success Manager.
 
 ## Zone settings and baselines
 
+Change one setting on one exact zone with `cf settings set`. Preview the
+current and proposed values first, then omit `--dry-run` to apply.
+
+```bash
+cf settings set always_use_https on --zone example.com --dry-run
+cf settings set min_tls_version 1.2 --zone example.com --dry-run
+cf settings set security_header.strict_transport_security.enabled true --zone example.com --dry-run
+```
+
+The CLI uses the current value's type, so TLS versions stay strings.
+Use a dotted path for a nested field. The [single-setting update](https://developers.cloudflare.com/api/zones/settings/methods/edit/)
+keeps its sibling fields and skips unchanged values. Use `--account` to
+disambiguate a zone name and `--json` for scripts.
+
 `cf settings` inventories Cloudflare-managed zone settings without probing
 origins, public DNS, or HTTP response headers. Active zones in the account
 selected by `cf use` are the default scope:

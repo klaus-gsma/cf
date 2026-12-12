@@ -75,6 +75,8 @@ func (a *App) runSettings(args []string) error {
 		return a.runSettingsList(rest)
 	case "get", "show":
 		return a.runSettingsGet(rest)
+	case "set":
+		return a.runSettingsSet(rest)
 	case "find":
 		return a.runSettingsFind(rest)
 	case "export":
