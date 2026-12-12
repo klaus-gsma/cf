@@ -1594,6 +1594,21 @@ Issuer identifiers follow the certificate authorities' current documentation:
 [Let's Encrypt](https://letsencrypt.org/docs/caa/), and
 [Sectigo](https://www.sectigo.com/faqs/detail/CAA-Record-Certification-Authority-Authorization-1527076091491).
 
+## Email delivery and authentication
+
+```bash
+cf mail check example.com --selector selector1
+cf mail mx example.com
+cf mail spf example.com
+cf mail dmarc example.com
+cf mail dkim example.com --selector selector1 --json
+```
+
+These read the configured [mail records](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/)
+in Cloudflare. The optional selector adds DKIM to the combined report.
+Checks cover the specified DNS names. They do not send messages, validate
+signatures, follow aliases or evaluate nested SPF policies.
+
 ## DNS TXT and SPF records
 
 `dns get NAME TXT --no-resolve` lists TXT values at an exact owner.

@@ -128,13 +128,14 @@ var helpSections = []helpGroup{
 		{"settings", "Set, audit and compare"},
 	}},
 	{"Security and access", []helpRow{
+		{"mail", "MX, SPF, DKIM and DMARC"},
 		{"access", "Protect applications"},
 		{"waf", "Managed firewall rules"},
-		{"list", "Rules Lists and items"},
 		{"user", "Members and permissions"},
 		{"token", "Account API tokens"},
 	}},
 	{"Storage and APIs", []helpRow{
+		{"list", "Rules Lists and items"},
 		{"kv", "Workers KV namespaces"},
 		{"r2", "Buckets and objects"},
 		{"aig", "AI Gateways and credits"},
