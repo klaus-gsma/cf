@@ -28,6 +28,8 @@ func (a *App) runRedirect(args []string) error {
 		return a.showRedirectTemplates(args[1:])
 	}
 	switch args[0] {
+	case "simulate":
+		return a.runRuleSimulation("redirect simulate", args[1:])
 	case "test":
 		return a.runRedirectTest(args[1:])
 	case "audit":

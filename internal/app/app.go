@@ -129,6 +129,8 @@ func isScopedUsageOnlyCommand(args []string) bool {
 		switch args[0] {
 		case "rule":
 			return true
+		case "redirect":
+			return args[1] == "simulate"
 		case "api", "request":
 			return isPositionalMethod(strings.ToUpper(args[1]))
 		case "dns":

@@ -25,13 +25,16 @@ func newRuleTraceFixture(t *testing.T) (*App, *bytes.Buffer, *zoneRateTestAPI) {
 			t.Fatalf("trace must skip the origin: %v %s", err, r.Body)
 		}
 		return zoneRateTestEnvelope(map[string]any{
-			"trace": []any{map[string]any{
-				"type": "phase", "step_name": redirectPhase,
-				"trace": []any{
-					map[string]any{"type": "rule", "matched": false, "description": "Missed rule"},
-					map[string]any{"type": "rule", "matched": true, "description": "Apex to www", "action": "redirect"},
+			"trace": []any{
+				map[string]any{"type": "rule", "matched": true, "description": "Other product", "action": "log"},
+				map[string]any{
+					"type": "phase", "step_name": redirectPhase,
+					"trace": []any{
+						map[string]any{"type": "rule", "matched": false, "description": "Missed rule"},
+						map[string]any{"type": "rule", "matched": true, "description": "Apex to www", "action": "redirect"},
+					},
 				},
-			}},
+			},
 			"future_field": "preserved",
 		}), nil, true
 	}
@@ -57,12 +60,35 @@ func TestRuleSimulateCommand(t *testing.T) {
 	}
 }
 
-func TestRuleSimulateOnlyCommand(t *testing.T) {
+func TestRedirectSimulateAlias(t *testing.T) {
+	for _, mode := range []string{"--all", "--json"} {
+		a, out, api := newRuleTraceFixture(t)
+		run := func(group string) string {
+			t.Helper()
+			out.Reset()
+			if err := a.dispatch([]string{group, "simulate", "https://example.com/foo?bar=two",
+				"--country", "GB", "-H", "Accept-Language: en", "--cookie", "theme=dark", mode}); err != nil {
+				t.Fatal(err)
+			}
+			return out.String()
+		}
+		want, got := run("rule"), run("redirect")
+		if len(api.requests) != 2 || !reflect.DeepEqual(api.requests[0], api.requests[1]) {
+			t.Fatalf("alias changed the simulation request: %v", api.requests)
+		}
+		if got != want || !strings.Contains(got, "Other product") || !strings.Contains(got, "Missed rule") {
+			t.Fatalf("%s: alias must preserve the complete result, got %s, want %s", mode, got, want)
+		}
+	}
+}
+
+func TestRuleSimulateRejectsUnsupportedCommands(t *testing.T) {
 	a, _, api := newRuleTraceFixture(t)
 	const src = "https://example.com/"
 	for _, cmd := range [][]string{
 		{"trace", src}, {"simulate", src}, {"rule", "trace", src},
 		{"redirect", "test", src, "--trace"}, {"redirect", "test", "--trace", src},
+		{"redirect", "simulate", src, "--live"}, {"redirect", "simulate", src, "--type", "redirect"},
 		{"rule", "simulate", src, "--phase", redirectPhase}, {"rule", "simulate", src, "--type", "redirect"},
 	} {
 		if err := a.dispatch(cmd); err == nil {
@@ -246,5 +272,25 @@ func TestRuleSimulateOfflineHelp(t *testing.T) {
 	}
 	if got := runOfflineHelp(t, "redirect", "test", "--help"); strings.Contains(got, "--trace") || !strings.Contains(got, "cf rule simulate") {
 		t.Errorf("incorrect local redirect guide: %s", got)
+	}
+}
+
+func TestRedirectSimulateOfflineHelp(t *testing.T) {
+	t.Setenv("CF_CONFIG_FILE", t.TempDir())
+	if got := runOfflineHelp(t, "redirect", "--help"); !strings.Contains(got, "cf redirect simulate") {
+		t.Fatalf("missing simulator in redirect help: %s", got)
+	}
+	guide := runOfflineHelp(t, "redirect", "simulate", "--help")
+	for _, want := range []string{"cf redirect simulate <url>", "Alias for cf rule simulate", "across products", "--country", "--all", "--json"} {
+		if !strings.Contains(guide, want) {
+			t.Errorf("missing %q in %s", want, guide)
+		}
+	}
+	var out, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"redirect", "simulate"}, dnsPanicReader{}, &out, &stderr); code != 1 || stderr.Len() != 0 || out.String() != guide {
+		t.Fatalf("missing URL should show alias usage offline: %d %s %s", code, &out, &stderr)
+	}
+	if got := runOfflineHelp(t, "help", "search", "redirect simulate"); !strings.Contains(got, "cf redirect simulate --help") {
+		t.Fatalf("missing alias in redirect search: %s", got)
 	}
 }

@@ -70,6 +70,7 @@ func TestCommandOptionCompletionPositions(t *testing.T) {
 		{"redirect move example.com rule --before other", "--zone --json", "--after --first --last"},
 		{"rule simulate", "--zone --account --account-id --method --country --city --protocol --header --cookie --body --all --json", "--dry-run --trace --live"},
 		{"rule simulate https://example.com --header X:1 --cookie theme=dark", "--method --header --cookie --json", "--live --trace"},
+		{"redirect simulate https://example.com --header X:1 --cookie theme=dark", "--zone --account --account-id --method --country --city --protocol --header --cookie --body --all --json", "--dry-run --trace --live"},
 		{"redirect test https://example.com/foo", "--zone --json --live", "--trace --method --country --all --account --dry-run --yes"},
 		{"redirect audit", "--zone --json", "--live --rule --dry-run"},
 		{"redirect copy example.com example.net --rule one", "--rule --dry-run --json", "--zone --output"},

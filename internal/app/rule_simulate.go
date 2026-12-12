@@ -200,11 +200,15 @@ func (a *App) runRule(args []string) error {
 	if args[0] != "simulate" {
 		return failf("Unknown rule command %q. Try cf rule --help.", args[0])
 	}
-	if len(args) == 1 {
-		io.WriteString(a.out, helpText(a.out, "rule simulate"))
+	return a.runRuleSimulation("rule simulate", args[1:])
+}
+
+func (a *App) runRuleSimulation(command string, args []string) error {
+	if len(args) == 0 {
+		io.WriteString(a.out, helpText(a.out, command))
 		return silentExit(1)
 	}
-	o, err := parseRuleSimulation(args[1:])
+	o, err := parseRuleSimulation(args)
 	if err != nil {
 		return err
 	}

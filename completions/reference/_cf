@@ -546,6 +546,7 @@ _cf() {
     'update'
     'move'
     'test'
+    'simulate'
     'audit'
     'export'
     'import'
@@ -971,7 +972,7 @@ _cf() {
       action_options=('--zone:Zone name or ID' '--id:Select a record by ID' '--content:Match record content' '--priority:Match MX priority' '--target-zone:Destination zone name or ID' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
       action_arguments=' --zone --id --content --priority --target-zone '
       ;;
-    rule:simulate)
+    rule:simulate|redirect:simulate)
       action_options=('--zone:Zone name or ID' '--account:Account name or ID' '--account-id:Account name or ID' '--all:Include rules that did not match' '--method:Simulated HTTP method' '--country:Two-letter country code' '--city:Simulated city' '--header:Request header (repeatable)' '-H:Request header (repeatable)' '--cookie:Request cookie (repeatable)' '--body:Simulated request body' '--protocol:Simulated HTTP version' '--json:JSON output' '--help:Show help' '-h:Show help')
       action_arguments=' --zone --account --account-id --method --country --city --header -H --cookie --body --protocol '
       ;;

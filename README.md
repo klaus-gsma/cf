@@ -507,6 +507,8 @@ are offline operations. See Cloudflare's
 ## Cloudflare Rules simulator
 
 Use `cf rule simulate` to see how Cloudflare would process one request.
+The alias `cf redirect simulate` accepts the same options and shows the
+same results across all applicable products.
 The [Rules simulator](https://developers.cloudflare.com/rules/simulator/how-to/)
 evaluates active account and zone configurations in order, including
 redirects, cache rules and WAF rules.
@@ -542,6 +544,7 @@ rules for ordering problems, potential loops and missing proxied DNS records.
 
 ```bash
 cf redirect test 'https://example.com/foo?bar=two'
+cf redirect simulate 'https://example.com/foo?bar=two' --country GB
 cf redirect audit example.com
 ```
 

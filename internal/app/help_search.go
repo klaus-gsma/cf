@@ -15,6 +15,10 @@ func searchHelp(query string) []string {
 	var paths []string
 	scores := make(map[string]int)
 	for path, topic := range commandHelpTopics {
+		// Show the simulator once, under the group the user searched for.
+		if path == "redirect simulate" && !terms["redirect"] || path == "rule simulate" && terms["redirect"] {
+			continue
+		}
 		// The same AI Gateway actions are available at both depths.
 		if strings.HasPrefix(path, "aig billing ") && !terms["billing"] {
 			continue

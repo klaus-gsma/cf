@@ -374,7 +374,7 @@ _cf() {
   auth_verify_flags="--account --account-id --token-file --json --help"
   completion_targets="bash zsh fish refresh-accounts refresh-lists"
   dns_commands="add get caa spf backup import set update list search proxy check diff copy del"
-  redirect_actions="add templates template list ls get show enable disable rename update move test audit export import copy delete del rm remove"
+  redirect_actions="add templates template list ls get show enable disable rename update move test simulate audit export import copy delete del rm remove"
   cache_resources="purge rules rule wordpress wp"
   cache_rule_actions="list ls get show add create update set enable disable delete del rm"
   wordpress_actions="plan preview apply install update set status show purge remove uninstall delete del rm"
@@ -532,7 +532,7 @@ _cf() {
       action_options=(--zone --id --content --priority --target-zone --dry-run -n --json --help -h)
       action_arguments=' --zone --id --content --priority --target-zone '
       ;;
-    rule:simulate)
+    rule:simulate|redirect:simulate)
       action_options=(--zone --account --account-id --all --method --country --city --header -H --cookie --body --protocol --json --help -h)
       action_arguments=' --zone --account --account-id --method --country --city --header -H --cookie --body --protocol '
       ;;

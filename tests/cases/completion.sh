@@ -747,7 +747,7 @@ _cf
 COMP_WORDS=(cf redirect '')
 COMP_CWORD=2
 _cf_go
-for redirect_action in add templates template list ls get show enable disable rename update move test audit export import copy delete del rm remove; do
+for redirect_action in add templates template list ls get show enable disable rename update move test simulate audit export import copy delete del rm remove; do
   [[ " ${COMPREPLY[*]} " == *" $redirect_action "* ]] || fail "missing redirect action: $redirect_action"
 done
 for selector in --add-subdomain --add-subdomains --remove-subdomain --remove-subdomains; do

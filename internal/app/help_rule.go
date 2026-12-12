@@ -1,7 +1,7 @@
 package app
 
 func ruleCommandHelp() map[string]commandHelp {
-	return map[string]commandHelp{
+	topics := map[string]commandHelp{
 		"rule": {
 			Summary:  "Inspect how Cloudflare rules process requests.",
 			Usage:    []string{"cf rule <command> [arguments] [options]"},
@@ -54,4 +54,14 @@ Cloudflare documentation:
   https://developers.cloudflare.com/api/request-tracers/traces/methods/create/`,
 		},
 	}
+	alias := topics["rule simulate"]
+	alias.Summary = "Alias for cf rule simulate."
+	alias.Usage = []string{"cf redirect simulate <url> [options]"}
+	alias.Examples = []string{
+		"cf redirect simulate 'https://example.com/foo?bar=two'",
+		"cf redirect simulate https://example.com/ --country GB --all",
+		"cf redirect simulate https://example.com/ --json",
+	}
+	topics["redirect simulate"] = alias
+	return topics
 }
