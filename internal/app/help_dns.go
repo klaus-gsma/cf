@@ -256,6 +256,7 @@ func dnsCommandHelp() map[string]commandHelp {
 				"  records and distinct ordinary TXT values are added; exact records are\n" +
 				"  unchanged by default. Existing non-TXT RRsets prompt for add, replace,\n" +
 				"  skip, or abort. Policy TXT records remain singleton-safe.\n" +
+				"  A null MX (MX 0 .) must be the only exchange for that owner.\n" +
 				"  --rrset, --force, and --replace-rrset are mutually exclusive.\n" +
 				"  When reading zone data from stdin, decisions use the controlling terminal.\n" +
 				"  With a file, decisions use stdin. Without confirmation input, supply a\n" +
@@ -359,6 +360,9 @@ const dnsWriteArgumentsHelp = `Arguments:
            or text for TXT. Quote content containing spaces.
   ttl      Optional integer seconds before IN in BIND-style input.
 
+Supply content before options. Preserve the DNS double quotes for TXT
+values starting with a dash, for example TXT '"-example"'. For an option
+value starting with a dash, use the inline form such as --comment=--help.
 CAA content may be one quoted flags/tag/value string or three arguments.
 Direct CNAME targets are absolute with or without a trailing dot.`
 

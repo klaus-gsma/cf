@@ -145,8 +145,8 @@ cf dns add www.example.com A 192.0.2.1 --help
 
 Help works before supplying required arguments and without credentials, network
 access, or a valid configuration file. Aliases show the same help as their
-canonical commands. Option values are kept literal (for example,
-`--comment '--help'`), and `--` ends help-flag scanning. The help hierarchy follows
+canonical commands. Use `--comment=--help` for a literal comment beginning
+with a dash. The `--` delimiter ends help-flag scanning. The help hierarchy follows
 Cloudflare's [command and product help guidance](https://developers.cloudflare.com/cf/get-started/resources/),
 while describing this client's own supported syntax.
 
@@ -995,7 +995,9 @@ It retains the ID of an existing record with that mail server and priority.
 Use the mail server hostname with or without a trailing dot. Direct commands
 reject `@` as the exchange. Only an explicit `MX 0 .` requests a
 [null MX](https://www.rfc-editor.org/rfc/rfc7505#section-3), which must be
-the only MX and declares that the domain accepts no mail.
+the only MX and declares that the domain accepts no mail. Imports reject
+a null MX mixed with ordinary exchanges for the same owner. To switch
+between the two, preview `dns import --replace-rrset --dry-run` first.
 
 `dns add` reads the existing same-name, same-type RRset before creating a
 record. An exact duplicate is rejected. `--force` instead reports and skips a
@@ -1225,6 +1227,9 @@ Issuer identifiers follow the certificate authorities' current documentation:
 `dns get NAME TXT --no-resolve` lists TXT values at an exact owner.
 `dns add NAME TXT VALUE` adds a distinct value alongside existing TXT records.
 `dns set NAME TXT VALUE` replaces the entire TXT record set at that owner.
+Supply the value before any options. For text beginning with a dash, keep
+the DNS double quotes inside the shell quotes, as in `TXT '"-example"'`.
+Use `--dry-run` to preview the entire change.
 
 ```bash
 cf dns get example.com TXT --no-resolve

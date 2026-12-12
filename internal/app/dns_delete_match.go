@@ -114,11 +114,8 @@ func dnsDeletionCanonicalContent(recordType, content string) (string, error) {
 }
 
 func dnsDeletionTarget(content string) (string, error) {
-	target := strings.TrimSpace(content)
-	if target != "." {
-		target = normalizeDNSName(target)
-	}
-	if err := validateDNSBindResolvedName(target); err != nil {
+	target, err := canonicalDNSAbsoluteName(strings.TrimSpace(content))
+	if err != nil {
 		return "", fmt.Errorf("invalid DNS target %q: %w", content, err)
 	}
 	return target, nil

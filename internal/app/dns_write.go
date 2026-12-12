@@ -25,14 +25,20 @@ func validateDNSAddition(options dnsWriteOptions, existing []map[string]any) err
 		}
 	case "MX":
 		for _, record := range existing {
-			data, _ := mapValue(record["data"])
-			target, _ := dnsMXRecordContent(record, data)
-			if options.content == "." || target == "." {
+			if dnsMXAdditionConflicts(options.content, record) {
 				return failf("A null MX must be the only MX record at %s. Use cf dns set to replace the MX record set.", options.name)
 			}
 		}
 	}
 	return nil
+}
+
+// Compare distinct MX records only. A null MX cannot coexist with any
+// other exchange at the same owner, even one with priority zero.
+func dnsMXAdditionConflicts(exchange string, existing map[string]any) bool {
+	data, _ := mapValue(existing["data"])
+	target, _ := dnsMXRecordContent(existing, data)
+	return exchange == "." || target == "."
 }
 
 func (a *App) validateDNSReplacement(zone zoneRef, options dnsWriteOptions, records []map[string]any) error {

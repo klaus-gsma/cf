@@ -160,15 +160,6 @@ func dnsCAABundle(name string) (string, []string, bool) {
 	return canonical, issuers, ok
 }
 
-func dnsCAAOptionTakesValue(option string) bool {
-	switch option {
-	case "--proxied", "--ttl", "--comment", "--requested-by", "--tag", "--tags", "--zone":
-		return true
-	default:
-		return false
-	}
-}
-
 func extractDNSCAABundleOptions(args []string) ([]string, []string, bool, error) {
 	if len(args) == 0 {
 		return nil, args, false, nil
@@ -204,7 +195,7 @@ func extractDNSCAABundleOptions(args []string) ([]string, []string, bool, error)
 			}
 		default:
 			remaining = append(remaining, argument)
-			if dnsCAAOptionTakesValue(argument) && index+1 < len(args) {
+			if dnsWriteOptionTakesValue(argument) && index+1 < len(args) {
 				remaining = append(remaining, args[index+1])
 				index++
 			}
@@ -282,7 +273,7 @@ func dnsCAABundleRecordKey(fields dnsCAAFields) string {
 // Check the separate CLI fields before joining them into a presentation string.
 // Otherwise a missing issuer could consume a preview flag as record data.
 func dnsCAAPositionalFields(flags, tag, value string) (dnsCAAFields, error) {
-	if strings.HasPrefix(tag, "--") || strings.HasPrefix(value, "--") {
+	if strings.HasPrefix(tag, "-") || strings.HasPrefix(value, "-") {
 		return dnsCAAFields{}, fmt.Errorf("expected CAA flags, tag and value before options")
 	}
 	return newDNSCAAFields(flags, tag, value)

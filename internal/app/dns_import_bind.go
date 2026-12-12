@@ -589,13 +589,7 @@ func resolveDNSBindName(value, origin string) (string, error) {
 		}
 		return normalizeDNSName(origin), nil
 	}
-	if value == "." {
-		return ".", nil
-	}
-	absolute := strings.HasSuffix(value, ".")
-	if absolute {
-		value = strings.TrimSuffix(value, ".")
-	} else {
+	if !strings.HasSuffix(value, ".") {
 		if origin == "" {
 			return "", fmt.Errorf("relative name %q requires an origin", value)
 		}
@@ -603,6 +597,19 @@ func resolveDNSBindName(value, origin string) (string, error) {
 			value += "." + origin
 		}
 	}
+	return canonicalDNSAbsoluteName(value)
+}
+
+// Keep the root label distinct from an empty or malformed target. Stripping
+// the final dot before checking for empty labels would turn ".." into ".".
+func canonicalDNSAbsoluteName(value string) (string, error) {
+	if value == "." {
+		return ".", nil
+	}
+	if strings.HasSuffix(value, "..") {
+		return "", fmt.Errorf("domain name %q contains an empty label", value)
+	}
+	value = strings.TrimSuffix(value, ".")
 	if err := validateDNSBindResolvedName(value); err != nil {
 		return "", err
 	}
@@ -740,6 +747,9 @@ func normalizeDNSBindRData(recordType string, tokens []dnsBindToken, origin stri
 		priority, err := parseDNSBindUint16(tokens[0], "MX priority")
 		if err != nil {
 			return "", "", nil, nil, err
+		}
+		if raw[1] == "." && (priority != 0 || tokens[1].raw != ".") {
+			return "", "", nil, nil, fmt.Errorf("only an explicit MX 0 . specifies a null MX")
 		}
 		// Cloudflare represents the preference in its priority property and
 		// the exchange alone in content.

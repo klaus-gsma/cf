@@ -71,20 +71,8 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 	options := dnsImportOptions{zone: a.env.Get("CF_ZONE_ID")}
 	modeSet := false
 	proxySet := false
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
-		readValue := func() (string, error) {
-			if _, value, inline := strings.Cut(arg, "="); inline {
-				return value, nil
-			}
-			if len(args) == 0 || args[0] == "--dry-run" {
-				return "", failf("%s requires a value.", arg)
-			}
-			value := args[0]
-			args = args[1:]
-			return value, nil
-		}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		setMode := func(mode dnsImportMode, flag string) error {
 			if modeSet {
 				return failf("Use only one of --rrset, --force, or --replace-rrset (got %s).", flag)
@@ -105,12 +93,9 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 
 		switch {
 		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
-			value, err := readValue()
+			value, err := requiredOptionValue(args, &i)
 			if err != nil {
 				return options, err
-			}
-			if strings.TrimSpace(value) == "" {
-				return options, failf("--zone requires a non-empty zone name or ID.")
 			}
 			options.zone = value
 		case arg == "--proxy":
@@ -122,7 +107,7 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 				return options, err
 			}
 		case arg == "--proxied" || strings.HasPrefix(arg, "--proxied="):
-			value, err := readValue()
+			value, err := requiredOptionValue(args, &i)
 			if err != nil {
 				return options, err
 			}
@@ -134,13 +119,13 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 				return options, err
 			}
 		case arg == "--comment" || strings.HasPrefix(arg, "--comment="):
-			value, err := readValue()
+			value, err := requiredOptionValue(args, &i)
 			if err != nil {
 				return options, err
 			}
 			options.comment = value
 		case arg == "--requested-by" || strings.HasPrefix(arg, "--requested-by="):
-			value, err := readValue()
+			value, err := requiredOptionValue(args, &i)
 			if err != nil {
 				return options, err
 			}
@@ -153,13 +138,13 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 			}
 			options.requestedBy = &requestedBy
 		case arg == "--tag" || strings.HasPrefix(arg, "--tag="):
-			value, err := readValue()
+			value, err := requiredOptionValue(args, &i)
 			if err != nil {
 				return options, err
 			}
 			options.tags = append(options.tags, value)
 		case arg == "--tags" || strings.HasPrefix(arg, "--tags="):
-			value, err := readValue()
+			value, err := requiredOptionValue(args, &i)
 			if err != nil {
 				return options, err
 			}
@@ -185,11 +170,12 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 		case arg == "--yes":
 			options.yes = true
 		case arg == "--":
-			if len(args) > 1 || options.file != "" {
+			tail := args[i+1:]
+			if len(tail) > 1 || options.file != "" {
 				return options, failf("Usage: cf dns import [<file|->] [options]")
 			}
-			if len(args) == 1 {
-				options.file = args[0]
+			if len(tail) == 1 {
+				options.file = tail[0]
 			}
 			args = nil
 		case arg == "-" || !strings.HasPrefix(arg, "-"):
@@ -465,17 +451,22 @@ func dnsImportIdentity(recordType string, record map[string]any) string {
 		}
 		weight, target := splitDNSImportURIContent(content)
 		return strings.Join([]string{priority, weight, target}, "\x00")
-	case "CNAME", "DNAME", "MX", "NS", "PTR":
+	case "MX":
+		data, _ := mapValue(record["data"])
+		target, priority := dnsMXRecordContent(record, data)
+		if target != "." {
+			target = normalizeDNSName(target)
+		}
+		if value, err := strconv.ParseUint(priority, 10, 16); err == nil {
+			priority = strconv.FormatUint(value, 10)
+		}
+		return priority + "\x00" + target
+	case "CNAME", "DNAME", "NS", "PTR":
 		content = normalizeDNSName(content)
 	default:
 		content = canonicalDNSRecordContent(recordType, content)
 	}
-	identity := content
-	if recordType == "MX" && stringValue(record["priority"]) != "" {
-		priority := stringValue(record["priority"])
-		identity = priority + "\x00" + identity
-	}
-	return identity
+	return content
 }
 
 // canonicalDNSImportHexRData compares the wire-significant numeric fields
@@ -682,6 +673,7 @@ func dedupeDNSImportRecords(records []dnsImportRecord, mode dnsImportMode, warni
 func validateDNSImportRecords(records []dnsImportRecord) error {
 	byName := make(map[string]map[string]bool)
 	cnameValues := make(map[string]string)
+	nullMX := make(map[string]bool)
 	txtSingletons := make(map[string]dnsImportRecord)
 	for _, record := range records {
 		if !dnsImportTypeSupported(record.RecordType) {
@@ -693,6 +685,13 @@ func validateDNSImportRecords(records []dnsImportRecord) error {
 			byName[record.Name] = types
 		}
 		types[record.RecordType] = true
+		if record.RecordType == "MX" {
+			isNull := record.Content == "."
+			if previous, seen := nullMX[record.Name]; seen && previous != isNull {
+				return failf("Line %d: a null MX must be the only MX record at %s.", record.Line, record.Name)
+			}
+			nullMX[record.Name] = isNull
+		}
 		if record.RecordType == "CNAME" {
 			identity := dnsImportRecordIdentity(record)
 			if first, ok := cnameValues[record.Name]; ok && first != identity {
@@ -1325,6 +1324,15 @@ func (a *App) buildDNSImportPlan(zone zoneRef, records []dnsImportRecord, existi
 		nsConflicts := dnsImportNSConflicts(group, existing, plan.deletedIDs)
 		txtConflicts := dnsImportTXTConflicts(group, plan.deletedIDs)
 		hardConflicts := appendUniqueDNSImportRecords(cnameConflicts, nsConflicts)
+		if group.key.recordType == "MX" && len(newRecords) > 0 {
+			// The input is already validated as either a single null MX or
+			// ordinary exchanges. Check the records an add would retain.
+			for _, record := range group.existing {
+				if !plan.deletedIDs[stringValue(record["id"])] && dnsMXAdditionConflicts(newRecords[0].Content, record) {
+					hardConflicts = append(hardConflicts, record)
+				}
+			}
+		}
 		conflicts := appendUniqueDNSImportRecords(hardConflicts, txtConflicts)
 		if options.mode == dnsImportModeForce && len(hardConflicts) == 0 && len(txtConflicts) > 0 {
 			blockedKinds := dnsImportConflictingTXTKinds(group, txtConflicts)

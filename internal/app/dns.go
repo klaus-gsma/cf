@@ -842,6 +842,15 @@ func dnsRecordDefaultsDNSOnly(name, recordType, content string) bool {
 	return strings.EqualFold(recordType, "CNAME") && normalizeDNSName(content) == "view.ceros.com"
 }
 
+func dnsWriteOptionTakesValue(option string) bool {
+	switch option {
+	case "--proxied", "--ttl", "--comment", "--requested-by", "--tag", "--tags", "--zone":
+		return true
+	default:
+		return false
+	}
+}
+
 func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 	options := dnsWriteOptions{proxied: true, ttl: 1, zone: a.env.Get("CF_ZONE_ID")}
 	normalizedArgs, err := normalizeDNSCAAWriteArguments(args)
@@ -853,23 +862,19 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 		return options, failf("Usage: cf dns <add|set> <fqdn> [<ttl>] [IN] <type> <content> [options]")
 	}
 	inlineTTL := ""
-	secondUpper := strings.ToUpper(args[1])
-	thirdUpper := ""
-	if len(args) >= 3 {
-		thirdUpper = strings.ToUpper(args[2])
+	options.name, args = args[0], args[1:]
+	if allDigits(args[0]) && strings.EqualFold(args[1], "IN") {
+		inlineTTL, args = args[0], args[1:]
 	}
-	if len(args) >= 5 && allDigits(args[1]) && thirdUpper == "IN" {
-		options.name, inlineTTL, options.recordType, options.content = args[0], args[1], args[3], args[4]
-		args = args[5:]
-	} else if len(args) >= 4 && secondUpper == "IN" {
-		options.name, options.recordType, options.content = args[0], args[2], args[3]
-		args = args[4:]
-	} else {
-		options.name, options.recordType, options.content = args[0], args[1], args[2]
-		args = args[3:]
+	if strings.EqualFold(args[0], "IN") {
+		args = args[1:]
+		if len(args) < 2 {
+			return options, failf("Expected a DNS record type and content after IN.")
+		}
 	}
-	if options.content == "--dry-run" {
-		return options, failf("Missing DNS record content before --dry-run.")
+	options.recordType, options.content, args = args[0], args[1], args[2:]
+	if strings.HasPrefix(options.content, "-") {
+		return options, failf("Missing DNS record content before options. Enclose literal TXT strings starting with a dash in DNS double quotes.")
 	}
 	if strings.EqualFold(options.recordType, "MX") {
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
@@ -880,18 +885,15 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 		if parseErr != nil {
 			return options, failf("Invalid MX record: %v", parseErr)
 		}
-		// The synthetic root origin keeps undotted exchanges absolute. It
-		// must never turn BIND's @ shorthand into a null MX.
-		if content == "@" || content == "." && (args[0] != "." || *priority != 0) {
+		if content == "@" {
 			return options, failf("Use the full MX mail server hostname instead of @. Only an explicit MX 0 . specifies a null MX.")
 		}
 		options.content, options.priority = content, priority
 		args = args[1:]
 	}
 	var unknown []string
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch arg {
 		case "--dry-run":
 			options.dryRun = true
@@ -903,18 +905,14 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 			options.force = true
 			continue
 		}
-		flag, value, inline := strings.Cut(arg, "=")
-		switch flag {
-		case "--proxied", "--ttl", "--comment", "--requested-by", "--tag", "--tags", "--zone":
-			if !inline {
-				if len(args) == 0 || args[0] == "--dry-run" {
-					return options, failf("%s requires a value.", flag)
-				}
-				value, args = args[0], args[1:]
-			}
-		default:
+		flag, _, _ := strings.Cut(arg, "=")
+		if !dnsWriteOptionTakesValue(flag) {
 			unknown = append(unknown, arg)
 			continue
+		}
+		value, err := requiredOptionValue(args, &i)
+		if err != nil {
+			return options, err
 		}
 		switch flag {
 		case "--proxied":
@@ -949,9 +947,6 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 				}
 			}
 		case "--zone":
-			if strings.TrimSpace(value) == "" {
-				return options, failf("--zone requires a non-empty zone name or ID.")
-			}
 			options.zone = value
 		}
 	}
@@ -976,7 +971,7 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 	if !dnsRecordTypePattern.MatchString(options.recordType) {
 		return options, failf("Invalid DNS record type '%s'.", options.recordType)
 	}
-	if options.content == "" {
+	if strings.TrimSpace(options.content) == "" {
 		return options, failf("DNS record content cannot be empty.")
 	}
 	if options.commentExplicit {
