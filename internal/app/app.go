@@ -136,13 +136,13 @@ func isScopedUsageOnlyCommand(args []string) bool {
 	if len(args) == 1 {
 		switch args[0] {
 		case "auth", "api", "request", "open", "dns", "kv", "cache", "aig", "waf", "zone", "user", "token",
-			"redirect", "access", "r2", "account", "mail", "tls", "doctor", "rule":
+			"redirect", "access", "r2", "account", "mail", "tls", "doctor", "rule", "snapshot":
 			return true
 		}
 	}
 	if len(args) == 2 {
 		switch args[0] {
-		case "rule":
+		case "rule", "snapshot":
 			return true
 		case "redirect":
 			return args[1] == "simulate"
@@ -186,6 +186,8 @@ func (a *App) dispatch(args []string) error {
 		return a.runDoctor(rest)
 	case "rule":
 		return a.runRule(rest)
+	case "snapshot":
+		return a.runSnapshot(rest)
 	case "api", "request":
 		return a.runAPI(rest)
 	case "use":

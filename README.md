@@ -175,6 +175,40 @@ The report keeps successful results if a check fails. Warnings alone exit
 successfully. Incomplete results exit with status 3. Use `--account` with
 `--all-zones` to select an account explicitly.
 
+## Zone snapshots
+
+Save a private baseline, check what changed since then, or compare two
+zones directly. These commands only read from Cloudflare.
+
+```bash
+cf snapshot create example.com
+cf snapshot diff example.com
+cf snapshot compare example.com example.net
+cf snapshot create example.com --output before.json
+cf snapshot diff example.com --file before.json --json
+```
+
+`create` saves or replaces the zone’s baseline at
+`${XDG_STATE_HOME:-$HOME/.local/state}/cf/snapshots/<zone-id>.json`.
+Use `--output` for a separate file. Snapshots can include private DNS
+values, comments and rule expressions. Files are written atomically with
+owner-only permissions. Keep them out of version control.
+
+`diff` reads the saved file and the current zone. `compare` reads both
+zones live and leaves baselines untouched. Comparisons include DNS records
+(including multiple values, priorities, TTL, proxy state and metadata),
+ordered Single Redirects, TLS settings, other zone settings and Cache Rules.
+When comparing zones, in-zone DNS names and recognized rule hosts are
+relative to each zone. Free-form expressions and external targets stay
+literal. Rule order matters. Rule IDs, references and timestamps are ignored.
+
+Allow read access to each product. The CLI uses separate requests for
+[individual zone settings](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/).
+Unavailable settings are listed and skipped in comparisons. A failed
+section stops the capture. A default baseline is kept if previously
+captured settings become unreadable. Use `--json` for capture summaries
+or structured differences, including any gaps in coverage.
+
 ## Finding a command
 
 Run `cf --help` for an overview grouped by task. If you know what you want

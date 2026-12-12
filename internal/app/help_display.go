@@ -136,7 +136,8 @@ var helpSections = []helpGroup{
 		{"user", "Members and permissions"},
 		{"token", "Account API tokens"},
 	}},
-	{"Storage and APIs", []helpRow{
+	{"Storage, backups and APIs", []helpRow{
+		{"snapshot", "Save and compare zones"},
 		{"cache", "Purge, rules, WordPress"},
 		{"list", "Rules Lists and items"},
 		{"kv", "Workers KV namespaces"},
