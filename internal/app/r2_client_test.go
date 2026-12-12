@@ -396,18 +396,21 @@ func TestR2SDKListBucketsRejectsBrokenContinuation(t *testing.T) {
 
 func TestR2SDKListBucketsRejectsContinuationCycle(t *testing.T) {
 	tokens := []string{"first", "second", "first"}
-	calls := 0
+	calls, visited := 0, 0
 	store := r2ListingTestStore(t, func(req *http.Request) (*http.Response, error) {
 		if calls >= len(tokens) {
 			t.Fatal("followed a repeated continuation token")
 		}
 		fields := "<IsTruncated>true</IsTruncated><NextContinuationToken>" + tokens[calls] + "</NextContinuationToken>"
 		calls++
-		return r2CaptureResponse(req, http.StatusOK, nil, "<ListAllMyBucketsResult>"+fields+"</ListAllMyBucketsResult>"), nil
+		return r2CaptureResponse(req, http.StatusOK, nil, "<ListAllMyBucketsResult><Buckets><Bucket><Name>bucket</Name></Bucket></Buckets>"+fields+"</ListAllMyBucketsResult>"), nil
 	})
-	err := store.ListBuckets(context.Background(), func(r2BucketInfo) error { return nil })
-	if err == nil || !strings.Contains(err.Error(), "repeated") || calls != 3 {
-		t.Fatalf("calls=%d err=%v", calls, err)
+	err := store.ListBuckets(context.Background(), func(r2BucketInfo) error {
+		visited++
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "repeated") || calls != 3 || visited != 2 {
+		t.Fatalf("calls=%d visited=%d err=%v", calls, visited, err)
 	}
 }
 
@@ -437,26 +440,67 @@ func TestR2SDKListObjectsStopsAtPageBoundary(t *testing.T) {
 	}
 }
 
+func TestR2SDKListObjectsFollowsContinuation(t *testing.T) {
+	const token = "next+/=page"
+	calls := 0
+	store := r2ListingTestStore(t, func(req *http.Request) (*http.Response, error) {
+		calls++
+		supplied := req.URL.Query().Get("continuation-token")
+		var fields string
+		switch {
+		case calls == 1 && supplied == "":
+			fields = "<IsTruncated>true</IsTruncated><NextContinuationToken>" + token + "</NextContinuationToken><CommonPrefixes><Prefix>photos/</Prefix></CommonPrefixes>"
+		case calls == 2 && supplied == token:
+			fields = "<IsTruncated>false</IsTruncated><ContinuationToken>" + token + "</ContinuationToken><Contents><Key>file.txt</Key></Contents>"
+		default:
+			t.Fatalf("unexpected request %d: %s", calls, req.URL)
+		}
+		return r2CaptureResponse(req, http.StatusOK, nil, "<ListBucketResult>"+fields+"</ListBucketResult>"), nil
+	})
+	var entries []r2ListEntry
+	err := store.ListObjects(context.Background(), r2ListInput{Bucket: "bucket", Delimiter: "/"}, func(item r2ListEntry) error {
+		entries = append(entries, item)
+		return nil
+	})
+	if err != nil || calls != 2 || len(entries) != 2 || entries[0].Prefix != "photos/" || entries[1].Key != "file.txt" {
+		t.Fatalf("calls=%d entries=%v err=%v", calls, entries, err)
+	}
+}
+
 func TestR2SDKListObjectsRejectsBrokenContinuation(t *testing.T) {
+	const more = "<IsTruncated>true</IsTruncated>"
+	const token = "<NextContinuationToken>again</NextContinuationToken>"
+	const object = "<Contents><Key>photo.jpg</Key></Contents>"
+	const prefix = "<CommonPrefixes><Prefix>photos/</Prefix></CommonPrefixes>"
 	for _, tc := range []struct {
-		name, token string
-		calls       int
+		name, entry string
+		pages       []string
 	}{
-		{"missing token", "", 1},
-		{"repeated token", "<NextContinuationToken>again</NextContinuationToken>", 2},
+		{"missing token", object, []string{more}},
+		{"blank token", prefix, []string{more + "<NextContinuationToken>   </NextContinuationToken>"}},
+		{"repeated token", object, []string{more + token, more + token}},
+		{"continuation cycle", prefix, []string{more + token, more + "<NextContinuationToken>other</NextContinuationToken>", more + token}},
+		{"contradictory flag", object, []string{"<IsTruncated>false</IsTruncated>" + token}},
+		{"missing flag with token", prefix, []string{token}},
+		{"wrong echoed token", object, []string{more + token, "<ContinuationToken>wrong</ContinuationToken><IsTruncated>false</IsTruncated>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			calls := 0
+			calls, visited := 0, 0
 			store := r2ListingTestStore(t, func(req *http.Request) (*http.Response, error) {
-				calls++
-				if calls > tc.calls {
-					t.Fatalf("unexpected request %d", calls)
+				if calls >= len(tc.pages) {
+					t.Fatalf("unexpected request %d", calls+1)
 				}
-				return r2CaptureResponse(req, http.StatusOK, nil, "<ListBucketResult><IsTruncated>true</IsTruncated>"+tc.token+"</ListBucketResult>"), nil
+				fields := tc.pages[calls]
+				calls++
+				return r2CaptureResponse(req, http.StatusOK, nil, "<ListBucketResult>"+fields+tc.entry+"</ListBucketResult>"), nil
 			})
-			err := store.ListObjects(context.Background(), r2ListInput{Bucket: "bucket"}, func(r2ListEntry) error { return nil })
-			if err == nil || !strings.Contains(err.Error(), "continuation") || calls != tc.calls {
-				t.Fatalf("calls=%d err=%v", calls, err)
+			// The invalid page would reach the requested limit if visited.
+			err := store.ListObjects(context.Background(), r2ListInput{Bucket: "bucket", Delimiter: "/", Limit: len(tc.pages)}, func(r2ListEntry) error {
+				visited++
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), "continuation") || calls != len(tc.pages) || visited != len(tc.pages)-1 {
+				t.Fatalf("calls=%d visited=%d err=%v", calls, visited, err)
 			}
 		})
 	}

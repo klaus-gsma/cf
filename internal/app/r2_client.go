@@ -333,11 +333,26 @@ func (s *r2SDKStore) ListObjects(ctx context.Context, input r2ListInput, visit f
 	})
 	visited := 0
 	seen := make(r2ContinuationTokens)
+	var supplied string
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(ctx)
 		if err != nil {
 			return err
 		}
+		// Validate before either visitor can emit a duplicate row or satisfy
+		// --limit on a page with broken continuation metadata.
+		if echo := aws.ToString(page.ContinuationToken); echo != "" && echo != supplied {
+			return fmt.Errorf("R2 object list echoed a different continuation token")
+		}
+		next := aws.ToString(page.NextContinuationToken)
+		if aws.ToBool(page.IsTruncated) {
+			if err := seen.advance(next); err != nil {
+				return err
+			}
+		} else if next != "" {
+			return fmt.Errorf("inconsistent R2 object truncation flag and continuation token")
+		}
+		supplied = next
 		for _, prefix := range page.CommonPrefixes {
 			if err := visit(r2ListEntry{Type: "prefix", Prefix: aws.ToString(prefix.Prefix)}); err != nil {
 				return err
@@ -361,11 +376,6 @@ func (s *r2SDKStore) ListObjects(ctx context.Context, input r2ListInput, visit f
 			visited++
 			if input.Limit > 0 && visited >= input.Limit {
 				return nil
-			}
-		}
-		if aws.ToBool(page.IsTruncated) {
-			if err := seen.advance(aws.ToString(page.NextContinuationToken)); err != nil {
-				return err
 			}
 		}
 	}

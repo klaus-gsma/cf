@@ -1477,7 +1477,9 @@ listings. Larger uploads need a multipart-capable S3 tool.
 `r2 buckets` follows [R2 continuation tokens](https://developers.cloudflare.com/r2/api/s3/extensions/#listbuckets)
 from the XML response or HTTP headers. Missing or repeated tokens on
 truncated pages cause an error. For `r2 list`, objects and common prefixes
-both count towards `--limit`. Reaching that limit stops further page requests.
+both count towards `--limit`. The CLI checks each page's continuation tokens
+before printing any entries from that page, even when it would satisfy the
+limit. Reaching the limit stops further page requests.
 
 Presigned URLs support GET, PUT, HEAD, and DELETE, with expirations up to seven
 days. PUT presigns are also create-only by default, and an explicitly requested
