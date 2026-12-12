@@ -190,7 +190,7 @@ func (r redirectDiagnosticRule) acceptsExample(samples []string) bool {
 
 func (r redirectDiagnosticRule) auditSamples(apex *url.URL) []string {
 	if r.all {
-		return []string{apex.String()}
+		return []string{apex.String(), apex.String() + "sample", "https://www." + apex.Host + "/"}
 	}
 	inputs := r.inputs(nil)
 	for _, prefix := range r.match.prefixes {
@@ -204,6 +204,36 @@ func (r redirectDiagnosticRule) auditSamples(apex *url.URL) []string {
 	}
 	slices.Sort(inputs)
 	return slices.Compact(inputs)
+}
+
+// The normalization checks use absolute URL edges. For a dashboard catch-all
+// or root-relative Location, compare browser-style traces in both orders too.
+func checkRedirectTraceLoops(zone string, before, after []any) error {
+	next := redirectTraceRules(after)
+	if !slices.ContainsFunc(next, func(r redirectDiagnosticRule) bool {
+		return r.all || strings.HasPrefix(r.literal, "/")
+	}) {
+		return nil
+	}
+	old := redirectTraceRules(before)
+	apex := &url.URL{Scheme: "https", Host: zone, Path: "/"}
+	seen := make(map[string]bool)
+	for _, rule := range slices.Concat(next, old) {
+		for _, raw := range rule.auditSamples(apex) {
+			if seen[raw] {
+				continue
+			}
+			seen[raw] = true
+			input, err := parseRedirectURL(raw, true)
+			if err != nil {
+				continue
+			}
+			if traceRedirects(zone, next, input).Stop == "loop" && traceRedirects(zone, old, input).Stop != "loop" {
+				return failf("This change would expose a redirect loop for %s.", safeProfileText(raw))
+			}
+		}
+	}
+	return nil
 }
 
 func (r redirectDiagnosticRule) auditHosts() []string {

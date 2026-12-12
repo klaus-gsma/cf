@@ -94,6 +94,10 @@ func (a *App) redirectDiagnosticRules(zone zoneRef) ([]redirectDiagnosticRule, e
 	if err != nil {
 		return nil, err
 	}
+	return redirectTraceRules(rules), nil
+}
+
+func redirectTraceRules(rules []any) []redirectDiagnosticRule {
 	var active []redirectDiagnosticRule
 	for i, raw := range rules {
 		rule := raw.(map[string]any)
@@ -111,7 +115,7 @@ func (a *App) redirectDiagnosticRules(zone zoneRef) ([]redirectDiagnosticRule, e
 			all: expr == "true", unknown: expr != "false" && expr != "true" && match.expression() == "",
 		})
 	}
-	return active, nil
+	return active
 }
 
 type redirectTestHop struct {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -334,8 +335,16 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 		changed = (rule["enabled"] != false) != enable
 		body["enabled"] = enable
 	}
-	if changed && (o.action == "update" || o.action == "enable") {
-		if err := a.checkRedirectChange(rules, index, body); err != nil {
+	if changed && (o.action == "move" || o.action == "update" || o.action == "enable") {
+		after := expected
+		if o.action != "move" {
+			if err := a.checkRedirectChange(rules, index, body); err != nil {
+				return err
+			}
+			after = slices.Clone(rules)
+			after[index] = body
+		}
+		if err := checkRedirectTraceLoops(zone.Name, rules, after); err != nil {
 			return err
 		}
 	}
@@ -345,6 +354,16 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 	}
 	if o.action == "update" {
 		reportRedirectEdit(report, rule, body)
+		_, target, preserve := redirectAction(body)
+		if target == "" {
+			target = redirectRuleHop(parseRedirectMatch(stringValue(body["expression"])), body).replacement
+		}
+		target, _, _ = strings.Cut(target, "#")
+		if (o.edit.destination != "" || o.edit.preserveQuery != nil) && preserve && strings.Contains(target, "?") {
+			const warning = "Cloudflare replaces the destination query with the incoming query, even when empty. Use --no-preserve-query-string to keep the destination query."
+			report["warning"] = warning
+			fmt.Fprintln(a.err, "Warning: "+warning)
+		}
 	}
 	if o.action == "move" {
 		report["position"], report["new_position"] = index+1, position+1

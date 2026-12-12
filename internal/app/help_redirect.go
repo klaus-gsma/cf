@@ -176,7 +176,8 @@ https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings
 
 Moving a rule changes its position only. The preview shows the old and
 new positions, counting from 1 and including disabled rules. Moving a rule
-to its current position skips the write.
+to its current position skips the write. Loop checks use sample URLs and
+recognized expressions. Use cf redirect test to check specific requests.
 
 https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/`,
 			Examples: []string{
@@ -196,9 +197,9 @@ https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/`,
 				"For subdomains-to-apex, removing a host under a wildcard adds an exception.",
 			},
 			Options: []helpOption{
-				{Forms: []string{"--destination"}, Value: "<target>", Brief: "Set the destination URL or hostname.", Description: "Use an HTTP(S) URL or hostname. Host and wildcard rules keep the path for a bare origin. Add a trailing slash to send every match to the root. Quote wildcard captures."},
+				{Forms: []string{"--destination"}, Value: "<target>", Brief: "Set the destination URL or hostname.", Description: "Use an HTTP(S) URL or hostname. Host and wildcard rules keep the path for a bare origin. Add a trailing slash to send every match to the root. Quote wildcard captures. Use --no-preserve-query-string to keep a fixed destination query."},
 				{Forms: []string{"--status-code"}, Value: "<code>", Brief: "Choose 301, 302, 307 or 308.", Description: "Use 301 or 308 for a permanent redirect, 302 or 307 for a temporary redirect. Codes 307 and 308 preserve the request method."},
-				{Forms: []string{"--preserve-query-string"}, Brief: "Forward the incoming query string.", Description: "Forward the incoming query, replacing any query on the destination."},
+				{Forms: []string{"--preserve-query-string"}, Brief: "Forward the incoming query string.", Description: "Replace the destination query with the incoming query. A request with no query redirects without one."},
 				{Forms: []string{"--no-preserve-query-string"}, Brief: "Drop the incoming query string.", Description: "Keep only the destination query, if present."},
 				{Forms: []string{"--add-subdomain"}, Value: "<host>", Brief: "Add one host or pattern. Repeat for more.", Description: "Add a label, full hostname in the zone or quoted pattern like '*.old'. Adding an excluded host clears its exception. Repeat for more hosts."},
 				{Forms: []string{"--remove-subdomain"}, Value: "<host>", Brief: "Remove one host or pattern. Repeatable.", Description: "Remove one host or the exact pattern you specify. A host covered by a wildcard becomes an exception. Repeat for more hosts."},
@@ -224,6 +225,8 @@ or cf redirect delete.
 A single update keeps the rule ID, reference, order and enabled state.
 Generated names follow changes to the rule. Custom names stay the same.
 If the requested settings already apply, the CLI skips the write.
+Loop checks use sample URLs and recognized expressions. Use cf redirect
+test to check specific requests.
 
 https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/`,
 			Examples: []string{

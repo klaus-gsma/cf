@@ -1,11 +1,78 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 )
+
+func TestRedirectEditQueryWarningAndSimulation(t *testing.T) {
+	a, out, f := redirectUpdateFixture(t, redirectHostTerm("blog.example.com"))
+	var warnings bytes.Buffer
+	a.err = &warnings
+	const fixed = "https://shop.example.net/new?x=1#section"
+	cmd := []string{"redirect", "update", "example.com", "Aliases", "--destination", fixed, "--json"}
+	for _, preview := range []bool{true, false} {
+		args := cmd
+		if preview {
+			args = append(cmd, "-n")
+		}
+		if err := a.dispatch(args); err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := decodeJSON(out.Bytes(), &result); err != nil || result["new_preserve_query_string"] != true ||
+			!strings.Contains(stringValue(result["warning"]), "--no-preserve-query-string") || !strings.Contains(warnings.String(), "--no-preserve-query-string") {
+			t.Fatalf("missing warning: %v, %s, %s", err, out, &warnings)
+		}
+		out.Reset()
+		warnings.Reset()
+	}
+	check := func(query, want string) {
+		t.Helper()
+		out.Reset()
+		if err := a.runRedirectTest([]string{"https://blog.example.com/page" + query, "--json"}); err != nil {
+			t.Fatal(err)
+		}
+		var result redirectTrace
+		if err := decodeJSON(out.Bytes(), &result); err != nil || len(result.Hops) != 1 || result.Hops[0].Destination != want {
+			t.Fatalf("expected %s: %v %s", want, err, out)
+		}
+	}
+	check("?customer=2", "https://shop.example.net/new?customer=2#section")
+	check("", "https://shop.example.net/new#section")
+	if err := a.dispatch(append(cmd, "--no-preserve-query-string")); err != nil || warnings.Len() != 0 || len(f.zoneAPI.writes()) != 2 {
+		t.Fatalf("unexpected error or warning: %v %s", err, &warnings)
+	}
+	check("?customer=2", fixed)
+}
+
+func TestRedirectMoveAndEditCatchAllAndRelativeLoops(t *testing.T) {
+	a, _, f := managedRedirectFixture(t)
+	rules := cacheRules(f.ruleset)
+	// The original rule redirects /old to /new on this same hostname.
+	rule := cacheTestBodyMap(t, rules[1])
+	rule["enabled"] = true
+	from, _, _ := redirectAction(rule)
+	from["target_url"] = map[string]any{"value": "https://outside.test/"}
+	for _, expr := range []string{"true", `http.request.full_uri eq "https://example.com/new"`} {
+		rule["expression"] = expr
+		err := a.dispatch([]string{"redirect", "update", "example.com", "apex", "--destination", "https://example.com/old", "-n"})
+		if err == nil || !strings.Contains(err.Error(), "loop") || len(f.zoneAPI.writes()) != 0 {
+			t.Fatalf("missed %s loop on update: %v", expr, err)
+		}
+	}
+	rule["expression"] = "true"
+	from["target_url"] = map[string]any{"value": "/old"}
+	first, _, _ := redirectAction(cacheTestBodyMap(t, rules[0]))
+	first["target_url"] = map[string]any{"value": "https://outside.test/"}
+	err := a.dispatch([]string{"redirect", "move", "example.com", "apex", "--first"})
+	if err == nil || !strings.Contains(err.Error(), "loop") || len(f.zoneAPI.writes()) != 0 {
+		t.Fatalf("missed loop on move: %v", err)
+	}
+}
 
 func diagnosticRule(t *testing.T, id int, args ...string) map[string]any {
 	t.Helper()
