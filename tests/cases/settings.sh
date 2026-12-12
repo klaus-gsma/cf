@@ -113,11 +113,17 @@ grep -Fq 'Apply options are not supported by settings list' "$test_dir/stderr" \
 pass "settings commands reject invalid values and irrelevant options before API access"
 
 reset_mock settings
-output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings export --all-accounts)"
+if output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings export --all-accounts 2>"$test_dir/stderr")"; then
+  fail "incomplete settings export reported success"
+else
+  [[ "$?" -eq 3 ]] || fail "incomplete export exit code"
+fi
+grep -Fq 'Incomplete export' "$test_dir/stderr" || fail "incomplete export warning"
 printf '%s' "$output" | jq -e '
   length == 5
   and ([.[] | select(.account.name == "Second Account" and .zone.name == "secondary.example")] | length) == 1
   and ([.[] | select(.zone.name == "modern.example")][0].setting_details.min_tls_version.editable == true)
+  and ([.[] | select(.zone.name == "denied.example")][0].setting_errors.min_tls_version.message | length > 0)
 ' >/dev/null || fail "settings all-account export"
 grep -Fq '/zones?per_page=50&page=1&status=active' "$MOCK_CURL_LOG" \
   || fail "settings all-account request"
@@ -456,12 +462,13 @@ pass "baseline wizard stores account-bound zone and Rules List scopes"
 
 wizard_checksum="$(shasum -a 256 "$wizard_baseline" | awk '{print $1}')"
 reset_mock settings
-if printf 'min_tls_version\n\n\n\nn\n' | CF_ACCOUNT_ID="$settings_account_id" \
+if printf 'y\nmin_tls_version\n\n\n\nn\n' | CF_ACCOUNT_ID="$settings_account_id" \
   "$cf" settings baseline create "$wizard_baseline" --from-consensus \
   >"$test_dir/stdout" 2>"$test_dir/stderr"; then
   fail "declined settings baseline replacement must fail"
 fi
 [[ "$(shasum -a 256 "$wizard_baseline" | awk '{print $1}')" == "$wizard_checksum" ]] \
   || fail "declined settings baseline replacement changed the file"
+grep -Fq 'Use this incomplete inventory' "$test_dir/stderr" || fail "settings wizard incomplete source prompt"
 grep -Fq 'Replace existing baseline' "$test_dir/stderr" || fail "settings wizard overwrite prompt"
 pass "baseline wizard preserves an existing file when replacement is declined"

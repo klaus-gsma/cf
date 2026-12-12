@@ -509,7 +509,20 @@ func (a *App) runSettingsExport(args []string) error {
 	if err != nil {
 		return err
 	}
-	return writeJSON(a.out, inventory, a.terminal)
+	if err := writeJSON(a.out, inventory, a.terminal); err != nil {
+		return err
+	}
+	if len(inventory) == 0 {
+		return plainExitf(3, "Incomplete export: no zones were found in the selected scope.")
+	}
+	unread := 0
+	for _, entry := range inventory {
+		unread += len(entry.SettingErrors)
+	}
+	if unread > 0 {
+		return plainExitf(3, "Incomplete export: %d setting reads failed or were skipped. See setting_errors in the JSON output.", unread)
+	}
+	return nil
 }
 
 func (a *App) runSettingsAudit(args []string) error {

@@ -44,8 +44,10 @@ File input:
 	}
 	settingsRead := `Scope and permissions:
   Uses the selected account and active zones by default. Requires Zone Read
-  and Zone Settings Read. Results describe Cloudflare configuration; they do
-  not probe the origin or public HTTP headers.`
+  and Zone Settings Read. The CLI reads Cloudflare configuration without
+  probing the origin or public HTTP headers. Scans over 1,000 reads pace
+  requests. A throttled read is retried once if Retry-After specifies a
+  wait of up to five minutes. An unresolved rate limit stops further reads.`
 	baselineFormat := `Baseline format:
   A JSON object with schema_version: 1, a name, and a rules array. Each rule has
   a dot-separated path, an operator, and a value when its operator needs one.
@@ -172,7 +174,7 @@ File input:
 		"settings export": {
 			Summary: "Export the standard settings inventory as JSON.",
 			Usage:   []string{"cf settings export [options]"}, Options: scope(),
-			Details:  "Reads the local catalogue one setting at a time. JSON includes account and\nzone metadata, settings, setting_details and any setting_errors by ID.\nA zone with no readable settings also includes an error.\n\n" + settingsRead,
+			Details:  "Reads the local catalogue one setting at a time. JSON includes account and\nzone metadata, settings, setting_details and any setting_errors by ID.\nA zone with no readable settings also includes an error. An incomplete\nexport or empty scope still produces JSON and exits with status 3.\n\n" + settingsRead,
 			Examples: []string{"cf settings export --account 'My Account' > settings.json"},
 		},
 		"settings audit": {
@@ -213,6 +215,8 @@ Baseline operators:
 			Details: `Choose at most one of --from-zone, --from-consensus, and --empty. If omitted,
 the wizard asks which source to use. It prompts for selected settings and
 desired values, previews the resulting policy, then writes the local file.
+Incomplete source data requires explicit confirmation even with --force.
+An authentication failure or unresolved rate limit stops baseline creation.
 
 Source scope (--zone/--account/--all-accounts) controls the inventory used to
 build the baseline. Repeat --scope to store future apply targets: exact zones,

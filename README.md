@@ -366,9 +366,14 @@ formats still require `cf api`.
 
 An export keeps successful values in `settings`, the original objects in
 `setting_details` and read errors by setting ID in `setting_errors`. A zone
-with no readable settings also has an `error`. HTTP 401 or
-[429](https://developers.cloudflare.com/fundamentals/api/reference/limits/)
-stops further setting requests and marks unread values as unavailable.
+with no readable settings also has an `error`. Export writes the JSON and
+exits **3** if any reads failed or were skipped, or no zones were found.
+
+Scans over 1,000 reads space requests at least 300 ms apart. The CLI uses
+[Cloudflare's quota headers](https://developers.cloudflare.com/fundamentals/api/reference/limits/)
+to slow down as needed. On HTTP 429 it retries the read once if `Retry-After`
+specifies a delay of up to five minutes. An unresolved rate limit or HTTP 401
+stops the scan and marks unread values as unavailable.
 
 Create a baseline from one zone, the consensus across selected zones, or an
 empty guided policy, then validate, audit, or apply it:
@@ -382,8 +387,9 @@ cf settings baseline apply baseline.json --all-zones
 ```
 
 The reference-zone wizard reads the catalogue for the source zone and
-only the selected settings elsewhere. Baseline apply blocks all writes
-when a required setting cannot be read.
+only the selected settings elsewhere. The wizard asks before using an incomplete
+source inventory, even with `--force`, and stops if a scan was interrupted.
+Baseline apply blocks all writes when a required setting cannot be read.
 
 Audit reports include `UNKNOWN` for failed reads, even for `exists` and
 `missing` rules. An absent nested key in a successful response still

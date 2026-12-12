@@ -456,14 +456,28 @@ func (a *App) runSettingsBaselineCreate(args []string) error {
 	if err != nil {
 		return err
 	}
+	if scan.stopped != nil {
+		return failf("Cannot create a baseline from an interrupted scan. %s", scan.stopped.Message)
+	}
+	partial := false
 	for _, entry := range inventory {
 		if n := len(entry.SettingErrors); n > 0 {
+			partial = true
 			fmt.Fprintf(a.err, "%s  %d settings unavailable. Suggestions use readable values only.\n", entry.Zone.Name, n)
 		}
 	}
 	candidates := settingsWizardCandidates(inventory, mode, sourceZone)
 	if len(candidates) == 0 {
 		return failf("No readable zone settings were found in the selected scope.")
+	}
+	if partial {
+		confirmed, err := prompt.confirm("Use this incomplete inventory to build the baseline?")
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			return plainExitf(1, "Cancelled.")
+		}
 	}
 	selected, err := settingsSelectCandidates(candidates, prompt)
 	if err != nil {
@@ -508,6 +522,9 @@ func (a *App) runSettingsBaselineCreate(args []string) error {
 		preview, err := scan.read(previewZones, settingsRuleIDs(baseline))
 		if err != nil {
 			return err
+		}
+		if scan.stopped != nil {
+			return failf("Cannot create a baseline from an interrupted preview. %s", scan.stopped.Message)
 		}
 		inventory = append(inventory, preview...)
 	}
