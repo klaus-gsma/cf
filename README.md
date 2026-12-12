@@ -161,8 +161,8 @@ cf aig url my-gateway openai
 cf aig delete my-gateway --yes
 
 cf aig balance
-cf aig topup 10.00                 # USD $10.00, sent as exactly 1000 cents
-cf aig topup-status in_123         # Check the returned payment_intent_id
+cf aig topup                       # Open the account's AI Gateway credits page
+cf aig topup-status in_123         # Check an existing payment intent
 cf aig topup-limits
 cf aig invoices --type manual
 cf aig invoice-preview
@@ -175,33 +175,15 @@ All commands accept `--account <name|id>` and `--json`, using the same saved
 account and credentials as other commands. The billing commands also work
 under `cf aig billing`, which defaults to `balance`.
 
-Top-ups take dollars with at most two decimal places and convert to integer
-cents without floating point or rounding. `10`, `10.0`, and `10.00` all mean
-$10.00; Cloudflare's documented minimum is 1000 cents. `topup-limits` retrieves
-account-specific limits. Running `topup` fetches and shows the current credit
-balance in USD, the card's brand (when available) and last four digits, the
-credit amount, and the account, then asks **Are you sure? [y/N]**.
-The balance is displayed to the nearest cent. Only `y` or `yes` proceeds;
-empty input, a negative answer, or unavailable input sends no payment request.
-Use `--yes` or `-y` for scripts to skip the preview lookups and confirmation.
-`--json` still requires confirmation, with the preview and prompt on stderr.
-Cloudflare adds a 5% credit-purchase fee to the requested
-credit amount, following its [Unified Billing guidance](https://developers.cloudflare.com/ai-gateway/features/unified-billing/).
+Credit purchases require a Cloudflare dashboard session. Run `cf aig topup`
+to open the selected account's AI Gateway credits page in your default browser.
+Select **Top-up credits**, enter the amount, then select
+**Confirm and pay**. Cloudflare adds a 5% fee to the credit amount. [Cloudflare Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/#load-credits)
 
-Confirmed top-ups use the account's default payment method;
-`--payment-method <id>` selects another saved method and looks up that exact
-card for the preview, requiring **Billing Read** or **Billing Write** permission.
-If Cloudflare cannot return the balance or identify the card, interactive
-top-up stops before prompting or sending a payment. Payment requests are
-never automatically retried, even with `CF_API_RETRIES`
-set. If a request fails or the connection is lost, check billing before
-submitting another payment.
-
-The command reports an initiated payment and its status-check command; it
-does not claim the balance has increased before payment completes. Complete
-any required payment authentication in the Cloudflare dashboard. Ordinary
-output omits payment client secrets; explicit `--json` returns the complete
-API result, including a client secret when one is present.
+The CLI prints instructions to stderr and exits nonzero because payment still
+requires confirmation in the dashboard. If the browser cannot open, follow the
+printed link. With `--json`, stdout stays empty.
+`--yes`, `-y`, and `--payment-method <id>` are accepted for compatibility.
 
 Gateway creation defaults to collecting logs, with caching and rate limiting
 set to zero. `update` reads the existing gateway before sending a PUT, preserving
@@ -215,19 +197,16 @@ accept RFC3339 timestamps or Unix milliseconds.
 
 `auto-topup` displays the current configuration. Cloudflare restricts changes
 to automatic top-ups to dashboard sessions, so configure those under
-**AI Gateway > Credits Available > Manage**. Reads require AI Gateway Read or
-Write; gateway changes and manual top-ups require AI Gateway Write (Edit in
-the dashboard). See `cf aig --help` for gateway settings and aliases.
+**AI Gateway > Credits Available > Manage**. Gateway changes require AI Gateway
+Write (Edit in the dashboard). See `cf aig --help` for gateway settings and aliases.
 
 This implementation follows Cloudflare's official guidance for
 [gateway management](https://developers.cloudflare.com/ai-gateway/configuration/manage-gateway/),
 [Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/),
-[credit balance and default card details](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/methods/credit_balance/),
-[selected payment method details](https://developers.cloudflare.com/api/resources/accounts/subresources/payment_methods/methods/get/),
+[credit balances](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/methods/credit_balance/),
 [usage history time ranges](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/methods/usage_history/),
-[manual top-up amounts and responses](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/subresources/topup/methods/create/),
+[manual top-up session requirements](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/subresources/topup/methods/create/),
 and [automatic top-up restrictions](https://developers.cloudflare.com/api/resources/ai_gateway/subresources/billing/subresources/topup/subresources/config/methods/create/).
-Balance conversion from cents follows [Cloudflare's billing client](https://github.com/cloudflare/cloudflare-os/blob/main/packages/workshop-backend/src/ai-gateway-billing/cloudflare/account-service.ts).
 
 ## WAF managed rules across an account
 

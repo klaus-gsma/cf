@@ -115,7 +115,7 @@ func TestCommandHelpAfterArgumentsAndOptions(t *testing.T) {
 		{[]string{"kv", "namespace", "ls", "--account", "123", "-h"}, "kv namespaces list"},
 		{[]string{"cache", "wp", "install", "www.example.com", "--edge-ttl=3600", "-h"}, "cache wordpress apply"},
 		{[]string{"zone", "--account", "My Account", "example.com", "--json", "get", "plan", "-h"}, "zone <zone> get rate"},
-		{[]string{"aig", "billing", "topup", "10.00", "--help"}, "aig billing topup"},
+		{[]string{"aig", "billing", "topup", "--account", "Other account", "--help"}, "aig billing topup"},
 		{[]string{"r2", "GET", "bucket", "key", "--help"}, "r2 get"},
 		{[]string{"r2", "presign", "PUT", "--help"}, "r2 presign put"},
 		{[]string{"completion", "bash", "--help"}, "completion bash"},

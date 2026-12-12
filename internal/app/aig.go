@@ -1,11 +1,8 @@
 package app
 
 import (
-	"bufio"
-	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -14,15 +11,10 @@ import (
 	"time"
 )
 
-// Keep money within the exact integer range of JSON number consumers. Parse
-// decimal dollars as digits, never through floating point or rounding.
-const aigMaxCents uint64 = 1<<53 - 1
+// Largest safe integer for JSON consumers using IEEE 754 doubles.
+const aigMaxSafeInteger = 1<<53 - 1
 
-var (
-	aigDollarPattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]{1,2})?$`)
-	aigIDPattern     = regexp.MustCompile(`^[a-z0-9_]+(?:-[a-z0-9_]+)*$`)
-	aigLast4Pattern  = regexp.MustCompile(`^[0-9]{4}$`)
-)
+var aigIDPattern = regexp.MustCompile(`^[a-z0-9_]+(?:-[a-z0-9_]+)*$`)
 
 type aigOptions struct {
 	account    string
@@ -100,6 +92,8 @@ func (a *App) runAIG(args []string) error {
 	switch action {
 	case "list", "ls", "get", "show", "create", "add", "update", "set", "delete", "del", "rm", "url":
 		return a.runAIGGateway(action, rest)
+	case "topup":
+		return a.runAIGTopup(rest)
 	default:
 		if isAIGBillingAction(action) {
 			return a.runAIGBilling(action, rest)
@@ -116,27 +110,6 @@ func isAIGBillingAction(action string) bool {
 	return false
 }
 
-func parseAIGDollars(value string) (uint64, error) {
-	if !aigDollarPattern.MatchString(value) {
-		return 0, failf("Invalid USD amount %q; use dollars with at most two decimal places, for example 10.00.", value)
-	}
-	dollars, fraction, _ := strings.Cut(value, ".")
-	whole, err := strconv.ParseUint(dollars, 10, 64)
-	if err != nil || whole > aigMaxCents/100 {
-		return 0, failf("USD amount %q is too large.", value)
-	}
-	fraction += strings.Repeat("0", 2-len(fraction))
-	minor, _ := strconv.ParseUint(fraction, 10, 64)
-	cents := whole*100 + minor
-	if cents > aigMaxCents {
-		return 0, failf("USD amount %q is too large.", value)
-	}
-	if cents < 1000 {
-		return 0, failf("AI Gateway top-ups require at least $10.00 (1000 cents).")
-	}
-	return cents, nil
-}
-
 func (a *App) aigAccountURL(account string) (string, accountRef, error) {
 	ref, err := a.resolveAccount(a.ctx, account)
 	if err != nil {
@@ -145,28 +118,48 @@ func (a *App) aigAccountURL(account string) (string, accountRef, error) {
 	return a.client.base + "/accounts/" + url.PathEscape(ref.ID) + "/ai-gateway", ref, nil
 }
 
+func (a *App) runAIGTopup(args []string) error {
+	// Accept the historical payment flags while checkout takes place in the dashboard.
+	o, err := parseAIGOptions(args, "--payment-method", "--yes -y")
+	if err != nil {
+		return err
+	}
+	if len(o.args) != 0 {
+		return failf("Run %s aig topup without positional arguments. Enter the amount on the AI Gateway credits page.", helpCommandName)
+	}
+	account, err := a.resolveAccount(a.ctx, o.account)
+	if err != nil {
+		return err
+	}
+	if !isHexID(account.ID) {
+		return failf("Cloudflare returned an invalid account ID for the AI Gateway dashboard.")
+	}
+	target := aigDashboardURL(account.ID) + "/credits"
+	const steps = "Select Top-up credits.\nEnter the amount, review the payment method and 5% fee, then select Confirm and pay."
+	if err := a.openDashboard(target); err != nil {
+		return failf("%v\n%s", err, steps)
+	}
+	// An opened browser does not confirm a purchase. Preserve the exit status for scripts.
+	return plainExitf(1, "Opened %s\n%s", target, steps)
+}
+
 func (a *App) runAIGBilling(action string, args []string) error {
 	flags := ""
-	confirmationFlags := ""
 	switch action {
-	case "topup":
-		flags = "--payment-method"
-		confirmationFlags = "--yes -y"
 	case "invoices":
 		flags = "--type"
 	case "usage":
 		flags = "--group --start --end"
 	}
-	o, err := parseAIGOptions(args, flags, confirmationFlags)
+	o, err := parseAIGOptions(args, flags, "")
 	if err != nil {
 		return err
 	}
 	method, path := http.MethodGet, ""
 	var body any
-	var cents uint64
 	query := url.Values{}
 	expected := 0
-	if action == "topup" || action == "topup-status" {
+	if action == "topup-status" {
 		expected = 1
 	}
 	if len(o.args) != expected {
@@ -175,16 +168,6 @@ func (a *App) runAIGBilling(action string, args []string) error {
 	switch action {
 	case "balance", "credits":
 		path = "/credit-balance"
-	case "topup":
-		cents, err = parseAIGDollars(o.args[0])
-		if err != nil {
-			return err
-		}
-		payload := map[string]any{"amount": cents}
-		if paymentMethod := o.values["--payment-method"]; paymentMethod != "" {
-			payload["payment_method_id"] = paymentMethod
-		}
-		method, path, body = http.MethodPost, "/topup", payload
 	case "topup-status":
 		if strings.TrimSpace(o.args[0]) == "" {
 			return failf("aig topup-status requires a non-empty payment intent ID.")
@@ -247,152 +230,26 @@ func (a *App) runAIGBilling(action string, args []string) error {
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
 	}
-	if action == "topup" && !o.yes {
-		if err := a.confirmAIGTopup(cents, account, o.values["--payment-method"]); err != nil {
-			return err
-		}
-	}
-	// requestJSON explicitly uses zero retries, including when CF_API_RETRIES
-	// is set. A lost payment response must never cause a duplicate charge.
 	envelope, err := a.client.requestJSON(a.ctx, method, endpoint, body)
 	if err != nil {
-		if action == "topup" {
-			fmt.Fprintln(a.err, "Top-up was not confirmed. Check AI Gateway billing before submitting another payment; this request was not retried.")
-		}
 		return err
 	}
 	result, err := envelopeResultMap(envelope)
 	if err != nil {
-		if action == "topup" {
-			fmt.Fprintln(a.err, "Top-up response could not be read. Check AI Gateway billing before submitting another payment.")
-		}
 		return err
 	}
-	if action == "topup" {
-		id := stringValue(result["payment_intent_id"])
-		if id == "" {
-			return failf("Top-up response has no payment_intent_id. Check AI Gateway billing before submitting another payment.")
-		}
-		if o.jsonOutput {
-			return writeJSON(a.out, result, a.terminal)
-		}
-		a.println("Top-up initiated: $%d.%02d (%d cents).", cents/100, cents%100, cents)
-		a.println("Payment intent: %s", safeProfileText(id))
-		a.println("Check status: %s aig topup-status %s --account %s", helpCommandName, safeProfileText(id), safeProfileText(account.ID))
-		if stringValue(result["client_secret"]) != "" {
-			a.println("Payment authentication may be required in the Cloudflare dashboard: https://dash.cloudflare.com/%s/ai/ai-gateway", url.PathEscape(account.ID))
-		}
-		return nil
-	}
 	if action == "auto-topup" && !o.jsonOutput {
-		fmt.Fprintf(a.err, "Change auto-top-up in the Cloudflare dashboard: https://dash.cloudflare.com/%s/ai/ai-gateway (API-token changes are not supported).\n", url.PathEscape(account.ID))
+		fmt.Fprintf(a.err, "Change auto-top-up in the Cloudflare dashboard: %s (API-token changes are not supported).\n", aigDashboardURL(account.ID))
 	}
 	return writeJSON(a.out, result, a.terminal)
 }
 
-func (a *App) confirmAIGTopup(cents uint64, account accountRef, paymentMethod string) error {
-	balanceLabel, cardLabel, err := a.aigTopupDetails(account.ID, paymentMethod)
-	if err != nil {
-		return err
-	}
-	accountLabel := account.ID
-	if account.Name != "" && account.Name != account.ID {
-		accountLabel = account.Name + " (" + account.ID + ")"
-	}
-	fmt.Fprintf(a.err, "Top up $%d.%02d (%d cents) of AI Gateway credits for account %s.\n", cents/100, cents%100, cents, safeProfileText(accountLabel))
-	fmt.Fprintf(a.err, "Current balance: %s\n", balanceLabel)
-	fmt.Fprintf(a.err, "Card to be charged: %s\n", cardLabel)
-	fmt.Fprintln(a.err, "Cloudflare adds a 5% credit-purchase fee.")
-	fmt.Fprint(a.err, "Are you sure? [y/N] ")
-	answer, err := bufio.NewReader(a.in).ReadString('\n')
-	if err != nil {
-		fmt.Fprintln(a.err)
-		return failf("Confirmation input is unavailable; rerun with --yes for non-interactive use.")
-	}
-	switch strings.ToLower(strings.TrimSpace(answer)) {
-	case "y", "yes":
-		return nil
-	default:
-		fmt.Fprintln(a.err, "Cancelled.")
-		return silentExit(1)
-	}
-}
-
-func (a *App) aigTopupDetails(accountID, paymentMethod string) (string, string, error) {
-	accountURL := a.client.base + "/accounts/" + url.PathEscape(accountID)
-	envelope, err := a.client.requestJSON(a.ctx, http.MethodGet, accountURL+"/ai-gateway/billing/credit-balance", nil)
-	if err != nil {
-		return "", "", failf("Could not load AI Gateway billing details; top-up was not sent: %v", err)
-	}
-	result, err := envelopeResultMap(envelope)
-	if err != nil {
-		return "", "", err
-	}
-	balanceLabel, err := formatAIGBalance(result["balance"])
-	if err != nil {
-		return "", "", err
-	}
-	card, _ := result["payment_method"].(map[string]any)
-	last4Key, methodLabel := "last4", "default payment method"
-	if paymentMethod == "" {
-		hasDefault, ok := result["has_default_payment_method"].(bool)
-		if !ok {
-			return "", "", failf("Could not determine the default payment method; top-up was not sent.")
-		}
-		if !hasDefault {
-			return "", "", failf("No default payment method is available; add one in the Cloudflare AI Gateway dashboard or select --payment-method. Top-up was not sent.")
-		}
-	} else {
-		// The credit-balance card is the default, never the explicitly selected
-		// method. Resolve that exact ID and never fall back to the default card.
-		envelope, err := a.client.requestJSON(a.ctx, http.MethodGet, accountURL+"/payment-methods/"+url.PathEscape(paymentMethod), nil)
-		if err != nil {
-			return "", "", failf("Could not load the selected payment method (requires Billing Read or Write); top-up was not sent: %v", err)
-		}
-		card, err = envelopeResultMap(envelope)
-		if err != nil {
-			return "", "", err
-		}
-		if id, ok := card["id"].(string); ok && id != paymentMethod {
-			return "", "", failf("Cloudflare returned a different payment method; top-up was not sent.")
-		}
-		if kind, ok := card["type"].(string); ok && kind != "CREDIT_CARD" {
-			return "", "", failf("The selected payment method is not a card; card details cannot be confirmed. Top-up was not sent.")
-		}
-		last4Key, methodLabel = "last_four", "payment method "+paymentMethod
-	}
-	last4, _ := card[last4Key].(string)
-	if !aigLast4Pattern.MatchString(last4) {
-		return "", "", failf("Cloudflare did not return the card's last four digits; top-up was not sent.")
-	}
-	brand, _ := card["brand"].(string)
-	if strings.TrimSpace(brand) == "" {
-		brand = "Card"
-	}
-	cardLabel := fmt.Sprintf("%s ending in %s (%s)", safeProfileText(brand), last4, safeProfileText(methodLabel))
-	return balanceLabel, cardLabel, nil
-}
-
-func formatAIGBalance(value any) (string, error) {
-	number, ok := value.(json.Number)
-	if !ok {
-		return "", failf("Cloudflare returned a missing or invalid credit balance; top-up was not sent.")
-	}
-	// Cloudflare reports cents. Use decimal arithmetic to display USD to the
-	// nearest cent, including negative balances, without binary rounding errors.
-	balance, ok := new(big.Rat).SetString(number.String())
-	if !ok {
-		return "", failf("Cloudflare returned an invalid credit balance; top-up was not sent.")
-	}
-	amount := balance.Quo(balance, big.NewRat(100, 1)).FloatString(2)
-	if strings.HasPrefix(amount, "-") {
-		return "-$" + strings.TrimPrefix(amount, "-") + " USD", nil
-	}
-	return "$" + amount + " USD", nil
+func aigDashboardURL(accountID string) string {
+	return cloudflareDashboardBase + "/" + url.PathEscape(accountID) + "/ai/ai-gateway"
 }
 
 func parseAIGTime(value string) (int64, error) {
-	if millis, err := strconv.ParseInt(value, 10, 64); err == nil && millis >= 0 && uint64(millis) <= aigMaxCents {
+	if millis, err := strconv.ParseInt(value, 10, 64); err == nil && millis >= 0 && millis <= aigMaxSafeInteger {
 		return millis, nil
 	}
 	if parsed, err := time.Parse(time.RFC3339, value); err == nil && parsed.UnixMilli() >= 0 {
@@ -629,7 +486,7 @@ func parseAIGSettings(args []string, creating bool) (map[string]any, error) {
 			number, err := strconv.ParseInt(raw, 10, 64)
 			maximum := field.maximum
 			if maximum == 0 {
-				maximum = int64(aigMaxCents)
+				maximum = aigMaxSafeInteger
 			}
 			valid, value = err == nil && number >= field.minimum && number <= maximum, number
 		case "object", "array":

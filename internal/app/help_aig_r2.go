@@ -5,8 +5,9 @@ import "strings"
 // These topics describe the flags accepted by the focused client, rather than
 // the separate Cloudflare CLI. Keep gateway assignments aligned with aigSettings.
 func aigR2CommandHelp() map[string]commandHelp {
+	accountOption := helpOption{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Cloudflare account; defaults to CF_ACCOUNT_ID or the only visible account."}
 	common := []helpOption{
-		{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Cloudflare account; defaults to CF_ACCOUNT_ID or the only visible account."},
+		accountOption,
 		{Forms: []string{"--json"}, Description: "Print the API result as JSON without its envelope or explanatory text."},
 	}
 	options := func(extra ...helpOption) []helpOption {
@@ -108,33 +109,29 @@ Cloudflare validates the nested JSON schema of advanced fields.
 			Examples: []string{"cf aig balance --account 'My Account'"},
 		},
 		"aig topup": {
-			Summary: "Purchase AI Gateway credits in USD using a saved payment card.",
-			Usage:   []string{"cf aig topup <dollars> [options]"},
-			Options: options(
-				helpOption{Forms: []string{"--payment-method"}, Value: "<id>", Description: "Use this saved payment method instead of the account default."},
-				helpOption{Forms: []string{"--yes", "-y"}, Description: "Skip the balance/card preview lookups and confirmation, and submit the payment."},
-			),
-			Details: `Amount is decimal USD with up to two decimal places; 10, 10.0, and 10.00 all
-send exactly 1000 cents. Minimum: $10.00. Cloudflare adds a 5% credit-purchase fee.
-The normal flow shows the account, current balance in USD, card, and amount,
-then asks "Are you sure? [y/N]". Only y or yes proceeds. Unavailable balance,
-card details, or confirmation input stops the command before payment.
---json still prompts, with the preview and prompt on stderr. Explicit
---payment-method previews additionally require Billing Read or Write permission.
+			Summary: "Open the selected account's AI Gateway credits page.",
+			Usage:   []string{"cf aig topup [options]"},
+			Options: []helpOption{
+				accountOption,
+				{Forms: []string{"--json"}, Description: "Dashboard instructions go to stderr. Standard output stays empty."},
+				{Forms: []string{"--payment-method"}, Value: "<id>", Description: "Accepted for compatibility. Review the payment method in the dashboard."},
+				{Forms: []string{"--yes", "-y"}, Description: "Accepted for compatibility. Confirm the purchase in the dashboard."},
+			},
+			Details: `The credits page opens in your default browser. Select Top-up credits,
+enter the amount, then select Confirm and pay.
+Cloudflare adds a 5% credit-purchase fee.
 
-Payment requests are never automatically retried. An initiated payment does
-not mean credits have arrived. Check the returned payment_intent_id with
-cf aig topup-status; complete any required authentication in the dashboard.
-If the response is lost, check billing before submitting another payment.
-Ordinary output omits payment client secrets; --json may include one.
+If the browser cannot open, use the printed link. Instructions go to stderr.
+The command exits nonzero because the purchase still requires dashboard confirmation.
 
-` + writeDetails + "\n\nCloudflare documentation:\n  https://developers.cloudflare.com/ai-gateway/features/unified-billing/",
-			Examples: []string{"cf aig topup 10.00", "cf aig topup 10.00 --payment-method pm_example --yes"},
+Cloudflare documentation:
+  https://developers.cloudflare.com/ai-gateway/features/unified-billing/#load-credits`,
+			Examples: []string{"cf aig topup", "cf aig topup --account 'My Account'"},
 		},
 		"aig topup-status": {
 			Summary: "Check a previously initiated credit purchase.",
 			Usage:   []string{"cf aig topup-status <payment-intent-id> [options]"},
-			Options: options(), Details: "Use the payment_intent_id returned by topup. Sends a status lookup, not another credit purchase.\nThe result is JSON. Complete any required payment authentication in the Cloudflare dashboard.\n" + readDetails,
+			Options: options(), Details: "Supply an existing payment intent ID to read its status as JSON.\nComplete any required payment authentication in the Cloudflare dashboard.\n" + readDetails,
 			Examples: []string{"cf aig topup-status in_123"},
 		},
 		"aig topup-limits": {

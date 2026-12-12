@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -19,14 +18,6 @@ func aigResponse(result any) response {
 	return response{Status: http.StatusOK, Body: compactJSON(map[string]any{"success": true, "result": result})}
 }
 
-func aigCreditBalance() map[string]any {
-	return map[string]any{
-		"balance": 1234, "has_default_payment_method": true,
-		"payment_method": map[string]any{"brand": "visa", "last4": "4242"},
-		"topup_config":   map[string]any{"amount": nil, "threshold": nil},
-	}
-}
-
 func newAIGTestApp(reply func(request) (response, error)) (*App, *bytes.Buffer, *bytes.Buffer, *[]request) {
 	var requests []request
 	application, output := newCompletionTestApp(map[string]string{
@@ -39,362 +30,77 @@ func newAIGTestApp(reply func(request) (response, error)) (*App, *bytes.Buffer, 
 	return application, output, application.err.(*bytes.Buffer), &requests
 }
 
-func TestAIGDollarConversionIsExact(t *testing.T) {
-	for input, want := range map[string]uint64{
-		"10": 1000, "10.0": 1000, "10.00": 1000, "0010.00": 1000,
-		"10.01": 1001, "19.99": 1999, "1000": 100000,
-		"1234567.89": 123456789, "90071992547409.91": aigMaxCents,
-	} {
-		t.Run(input, func(t *testing.T) {
-			got, err := parseAIGDollars(input)
-			if err != nil || got != want {
-				t.Fatalf("parseAIGDollars(%q) = %d, %v; want %d", input, got, err, want)
-			}
-		})
-	}
-	for _, input := range []string{"", "0", "-10", "+10", "9.99", "0.01", ".10", "10.", "10.001", "10.000", "1e2", "NaN", "Inf", "$10.00", "1,000", " 10", "10 ", "１０", "90071992547409.92", "90071992547410", "18446744073709551615", strings.Repeat("9", 100)} {
-		t.Run("reject "+input, func(t *testing.T) {
-			if _, err := parseAIGDollars(input); err == nil {
-				t.Fatalf("accepted invalid amount %q", input)
-			}
-		})
-	}
-}
-
-func TestAIGTopupSendsCentsAndReportsInitiatedPayment(t *testing.T) {
-	for _, jsonOutput := range []bool{false, true} {
-		t.Run(map[bool]string{false: "text", true: "json"}[jsonOutput], func(t *testing.T) {
-			result := map[string]any{"onboarding": true, "payment_intent_id": "in_test", "client_secret": "payment-secret"}
-			a, output, stderr, requests := newAIGTestApp(func(request) (response, error) { return aigResponse(result), nil })
-			args := []string{"aig", "topup", "10.00", "--payment-method", "pm_test", "--yes"}
-			if jsonOutput {
-				args = append(args, "--json")
-			}
-			if err := a.dispatch(args); err != nil {
-				t.Fatal(err)
-			}
-			if len(*requests) != 1 {
-				t.Fatalf("payment requests = %d", len(*requests))
-			}
-			r := (*requests)[0]
-			if r.Method != http.MethodPost || r.URL != cloudflareAPIBase+"/accounts/"+testAccountID+"/ai-gateway/billing/topup" || string(r.Body) != `{"amount":1000,"payment_method_id":"pm_test"}` {
-				t.Fatalf("unexpected payment request: %#v", r)
-			}
-			if len(r.Headers) < 1 || r.Headers[0].Name != "Authorization" || r.Headers[0].Value != "Bearer test-token" {
-				t.Fatalf("missing configured auth: %#v", r.Headers)
-			}
-			if stderr.Len() != 0 {
-				t.Fatalf("unexpected stderr: %s", stderr)
-			}
-			if jsonOutput {
-				var got map[string]any
-				if err := decodeJSON(output.Bytes(), &got); err != nil || !jsonEqual(got, result) {
-					t.Fatalf("JSON = %s (%v)", output, err)
-				}
-			} else {
-				for _, fragment := range []string{"Top-up initiated: $10.00 (1000 cents).", "topup-status in_test --account " + testAccountID, "Payment authentication may be required"} {
-					if !strings.Contains(output.String(), fragment) {
-						t.Fatalf("output missing %q: %s", fragment, output)
-					}
-				}
-				if strings.Contains(output.String(), "payment-secret") || strings.Contains(output.String(), "completed") {
-					t.Fatalf("unsafe or misleading output: %s", output)
-				}
-			}
-		})
-	}
-}
-
-func TestAIGTopupDoesNotRetryOrClaimSuccessOnFailure(t *testing.T) {
+func TestAIGTopupOpensDashboard(t *testing.T) {
+	dashboard := "https://dash.cloudflare.com/" + testAccountID + "/ai/ai-gateway/credits"
 	for _, test := range []struct {
-		name  string
-		reply response
-		err   error
+		args    []string
+		openErr error
 	}{
-		{"transport", response{}, errors.New("connection reset")},
-		{"server", response{Status: 503, Body: []byte(`{"success":false,"errors":[{"message":"unavailable"}]}`)}, nil},
-		{"rate limit", response{Status: 429, Body: []byte(`{"success":false}`)}, nil},
-		{"permission", response{Status: 403, Body: []byte(`{"success":false}`)}, nil},
-		{"logical", response{Status: 200, Body: []byte(`{"success":false}`)}, nil},
-		{"invalid JSON", response{Status: 200, Body: []byte(`{`)}, nil},
-		{"missing payment", aigResponse(map[string]any{}), nil},
+		{[]string{"aig", "topup"}, nil},
+		{[]string{"aig", "billing", "topup"}, nil},
+		{[]string{"aig", "topup", "--yes"}, nil},
+		{[]string{"aig", "billing", "topup", "-y", "--payment-method", "pm_test", "--json"}, nil},
+		{[]string{"aig", "topup", "--json"}, errors.New("no browser installed")},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			a, output, _, requests := newAIGTestApp(func(request) (response, error) { return test.reply, test.err })
-			if err := a.dispatch([]string{"aig", "topup", "10.00", "--yes"}); err == nil {
-				t.Fatal("expected payment failure")
-			}
-			if len(*requests) != 1 || output.Len() != 0 {
-				t.Fatalf("requests=%d output=%s", len(*requests), output)
-			}
-		})
-	}
-}
-
-func TestAIGTopupRequiresAffirmativeConfirmation(t *testing.T) {
-	for _, test := range []struct {
-		name, input string
-		confirmed   bool
-	}{
-		{"yes", "yes\n", true},
-		{"y", "y\n", true},
-		{"case and whitespace", " YES \r\n", true},
-		{"no", "no\n", false},
-		{"default no", "\n", false},
-		{"unknown answer", "sure\n", false},
-		{"unavailable input", "", false},
-		{"incomplete input", "y", false},
-	} {
-		for _, billingAlias := range []bool{false, true} {
-			t.Run(test.name+map[bool]string{false: " direct", true: " billing JSON"}[billingAlias], func(t *testing.T) {
-				a, output, stderr, requests := newAIGTestApp(func(r request) (response, error) {
-					if r.Method == http.MethodGet && r.URL == cloudflareAPIBase+"/accounts/"+testAccountID+"/ai-gateway/billing/credit-balance" {
-						return aigResponse(aigCreditBalance()), nil
-					}
-					if r.Method == http.MethodGet && r.URL == cloudflareAPIBase+"/accounts/"+testAccountID+"/payment-methods/pm_selected" {
-						return aigResponse(map[string]any{"id": "pm_selected", "type": "CREDIT_CARD", "last_four": "1111"}), nil
-					}
-					if r.Method != http.MethodPost || !strings.HasSuffix(r.URL, "/billing/topup") {
-						t.Fatalf("unexpected request: %#v", r)
-					}
-					return aigResponse(map[string]any{"payment_intent_id": "in_confirmed", "client_secret": nil}), nil
-				})
-				a.in = strings.NewReader(test.input)
-				args := []string{"aig", "topup", "10.00"}
-				if billingAlias {
-					args = []string{"aig", "billing", "topup", "10.00", "--json", "--payment-method", "pm_selected"}
-				}
-				err := a.dispatch(args)
-				for _, fragment := range []string{"$10.00 (1000 cents)", testAccountID, "Current balance: $12.34 USD", "Are you sure? [y/N]", "5% credit-purchase fee"} {
-					if !strings.Contains(stderr.String(), fragment) {
-						t.Fatalf("confirmation missing %q: %s", fragment, stderr)
-					}
-				}
-				paymentLabel := "Card to be charged: visa ending in 4242 (default payment method)"
-				reads := 1
-				if billingAlias {
-					paymentLabel = "Card to be charged: Card ending in 1111 (payment method pm_selected)"
-					reads++
-					if strings.Contains(stderr.String(), "4242") {
-						t.Fatalf("default card displayed for an explicit selection: %s", stderr)
-					}
-				}
-				if !strings.Contains(stderr.String(), paymentLabel) {
-					t.Fatalf("confirmation missing payment method: %s", stderr)
-				}
-				if test.confirmed {
-					if err != nil || len(*requests) != reads+1 {
-						t.Fatalf("confirmed top-up: %v requests=%#v", err, *requests)
-					}
-					if (*requests)[reads].Method != http.MethodPost || !strings.Contains(string((*requests)[reads].Body), `"amount":1000`) {
-						t.Fatalf("wrong payment: %#v", (*requests)[reads])
-					}
-					if billingAlias {
-						if _, err := decodeAny(output.Bytes()); err != nil {
-							t.Fatalf("confirmation polluted JSON output: %q (%v)", output.String(), err)
-						}
-					}
-				} else {
-					if err == nil || len(*requests) != reads || output.Len() != 0 {
-						t.Fatalf("unconfirmed top-up: %v requests=%#v output=%s", err, *requests, output)
-					}
-					if test.input == "" && !strings.Contains(err.Error(), "--yes") {
-						t.Fatalf("unavailable input error: %v", err)
-					}
-				}
-				for _, r := range (*requests)[:reads] {
-					if r.Method != http.MethodGet {
-						t.Fatalf("preview sent a payment: %#v", r)
-					}
-				}
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			a, output, stderr, _ := newAIGTestApp(func(r request) (response, error) {
+				t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
+				return response{}, nil
 			})
-		}
+			var opened []string
+			a.openURL = func(target string) error {
+				opened = append(opened, target)
+				return test.openErr
+			}
+			input := strings.NewReader("yes\n")
+			a.in = input
+			if code := a.report(a.dispatch(test.args)); code == 0 {
+				t.Fatal("top-up reported success")
+			}
+			if len(opened) != 1 || opened[0] != dashboard {
+				t.Fatalf("browser opened %q, want [%q]", opened, dashboard)
+			}
+			for _, fragment := range []string{dashboard, "Top-up credits", "amount", "Confirm and pay"} {
+				if !strings.Contains(stderr.String(), fragment) {
+					t.Errorf("dashboard guidance missing %q: %s", fragment, stderr)
+				}
+			}
+			if test.openErr != nil && !strings.Contains(stderr.String(), test.openErr.Error()) {
+				t.Errorf("browser failure missing from guidance: %s", stderr)
+			}
+			if output.Len() != 0 || strings.Contains(stderr.String(), "Are you sure?") || input.Len() != len("yes\n") {
+				t.Errorf("unexpected output or confirmation: stdout=%q stderr=%q unread=%d", output, stderr, input.Len())
+			}
+		})
 	}
 }
 
-func TestAIGTopupConfirmationNamesResolvedAccount(t *testing.T) {
-	a, _, stderr, requests := newAIGTestApp(func(r request) (response, error) {
-		if r.Method != http.MethodGet {
-			t.Fatalf("unconfirmed payment made a request: %#v", r)
+func TestAIGTopupOpensNamedAccount(t *testing.T) {
+	accountID := strings.Repeat("1", 32)
+	a, _, _, requests := newAIGTestApp(func(r request) (response, error) {
+		if r.Method != http.MethodGet || !strings.HasPrefix(r.URL, cloudflareAPIBase+"/accounts?") {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
 		}
-		if strings.Contains(r.URL, "/accounts?") {
-			return aigResponse([]any{map[string]any{"id": testAccountID, "name": "My account"}}), nil
-		}
-		if r.URL != cloudflareAPIBase+"/accounts/"+testAccountID+"/ai-gateway/billing/credit-balance" {
-			t.Fatalf("billing preview used the wrong account: %#v", r)
-		}
-		return aigResponse(aigCreditBalance()), nil
+		return aigResponse([]any{map[string]any{"id": accountID, "name": "Other account"}}), nil
 	})
-	a.in = strings.NewReader("n\n")
-	if err := a.dispatch([]string{"aig", "topup", "10.00", "--account", "My account"}); err == nil {
-		t.Fatal("cancelled top-up succeeded")
+	var opened []string
+	a.openURL = func(target string) error {
+		opened = append(opened, target)
+		return nil
 	}
-	if len(*requests) != 2 || !strings.Contains(stderr.String(), "My account ("+testAccountID+")") {
-		t.Fatalf("account confirmation: requests=%#v stderr=%s", *requests, stderr)
-	}
-}
-
-type aigInputFunc func([]byte) (int, error)
-
-func (f aigInputFunc) Read(p []byte) (int, error) { return f(p) }
-
-func TestAIGTopupShowsPreviewBeforeReadingConfirmation(t *testing.T) {
-	a, output, stderr, requests := newAIGTestApp(func(r request) (response, error) {
-		if r.Method == http.MethodGet {
-			return aigResponse(aigCreditBalance()), nil
-		}
-		return aigResponse(map[string]any{"payment_intent_id": "in_test"}), nil
-	})
-	a.in = aigInputFunc(func(p []byte) (int, error) {
-		if len(*requests) != 1 || (*requests)[0].Method != http.MethodGet || output.Len() != 0 {
-			t.Fatalf("payment or output before confirmation: requests=%#v stdout=%s", *requests, output)
-		}
-		previous := -1
-		for _, fragment := range []string{"Current balance: $12.34 USD", "Card to be charged: visa ending in 4242", "Are you sure? [y/N] "} {
-			position := strings.Index(stderr.String(), fragment)
-			if position <= previous {
-				t.Fatalf("preview absent or out of order before input: %s", stderr)
-			}
-			previous = position
-		}
-		return copy(p, "yes\n"), nil
-	})
-	if err := a.dispatch([]string{"aig", "topup", "10.00", "--json"}); err != nil {
-		t.Fatal(err)
-	}
-	if len(*requests) != 2 || (*requests)[1].Method != http.MethodPost {
-		t.Fatalf("confirmed requests: %#v", *requests)
-	}
-	if _, err := decodeAny(output.Bytes()); err != nil {
-		t.Fatalf("preview polluted JSON: %s (%v)", output, err)
-	}
-}
-
-func TestAIGTopupPreviewFailureDoesNotPromptOrPay(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		reply    response
-		err      error
-		mutation func(map[string]any)
-	}{
-		{name: "network failure", err: errors.New("connection reset")},
-		{name: "permission denied", reply: response{Status: 403, Body: []byte(`{"success":false}`)}},
-		{name: "invalid JSON", reply: response{Status: 200, Body: []byte(`{`)}},
-		{name: "missing balance", mutation: func(r map[string]any) { delete(r, "balance") }},
-		{name: "null balance", mutation: func(r map[string]any) { r["balance"] = nil }},
-		{name: "string balance", mutation: func(r map[string]any) { r["balance"] = "1234" }},
-		{name: "missing default flag", mutation: func(r map[string]any) { delete(r, "has_default_payment_method") }},
-		{name: "no default", mutation: func(r map[string]any) { r["has_default_payment_method"] = false }},
-		{name: "null card", mutation: func(r map[string]any) { r["payment_method"] = nil }},
-		{name: "missing last four", mutation: func(r map[string]any) { r["payment_method"] = map[string]any{"brand": "visa"} }},
-		{name: "invalid last four", mutation: func(r map[string]any) { r["payment_method"] = map[string]any{"last4": "4242\n"} }},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			a, output, stderr, requests := newAIGTestApp(func(request) (response, error) {
-				if test.mutation == nil {
-					return test.reply, test.err
-				}
-				result := aigCreditBalance()
-				test.mutation(result)
-				return aigResponse(result), nil
-			})
-			a.in = aigInputFunc(func([]byte) (int, error) {
-				t.Fatal("read confirmation after a failed preview")
-				return 0, nil
-			})
-			if err := a.dispatch([]string{"aig", "topup", "10.00"}); err == nil {
-				t.Fatal("failed preview succeeded")
-			}
-			if len(*requests) != 1 || (*requests)[0].Method != http.MethodGet || output.Len() != 0 || strings.Contains(stderr.String(), "Are you sure?") {
-				t.Fatalf("failed preview prompted or paid: requests=%#v stdout=%s stderr=%s", *requests, output, stderr)
-			}
-		})
-	}
-}
-
-func TestAIGTopupSelectedCardMustBeResolved(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		card  map[string]any
-		valid bool
-	}{
-		{"selected card without a default", map[string]any{"id": "pm_selected", "type": "CREDIT_CARD", "last_four": "1111", "address": "private address", "payment_email": "private@example.com"}, true},
-		{"wrong card", map[string]any{"id": "pm_other", "last_four": "9999"}, false},
-		{"missing last four", map[string]any{"id": "pm_selected", "type": "CREDIT_CARD"}, false},
-		{"non card", map[string]any{"id": "pm_selected", "type": "ACH_DIRECT_DEBIT", "last_four": "1111"}, false},
-		{"failed lookup", nil, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			a, _, stderr, requests := newAIGTestApp(func(r request) (response, error) {
-				if strings.HasSuffix(r.URL, "/credit-balance") {
-					result := aigCreditBalance()
-					result["has_default_payment_method"], result["payment_method"] = false, nil
-					return aigResponse(result), nil
-				}
-				if r.URL == cloudflareAPIBase+"/accounts/"+testAccountID+"/payment-methods/pm_selected" {
-					if test.card == nil {
-						return response{Status: 403, Body: []byte(`{"success":false}`)}, nil
-					}
-					return aigResponse(test.card), nil
-				}
-				return aigResponse(map[string]any{"payment_intent_id": "in_test"}), nil
-			})
-			a.in = strings.NewReader("yes\n")
-			err := a.dispatch([]string{"aig", "topup", "10.00", "--payment-method", "pm_selected"})
-			if test.valid {
-				if err != nil || len(*requests) != 3 || !strings.Contains(stderr.String(), "Card ending in 1111 (payment method pm_selected)") {
-					t.Fatalf("selected card: err=%v requests=%#v stderr=%s", err, *requests, stderr)
-				}
-			} else if err == nil || len(*requests) != 2 || strings.Contains(stderr.String(), "Are you sure?") {
-				t.Fatalf("unresolved card prompted or paid: err=%v requests=%#v stderr=%s", err, *requests, stderr)
-			}
-			for _, r := range (*requests)[:2] {
-				if r.Method != http.MethodGet {
-					t.Fatalf("card lookup sent payment: %#v", r)
-				}
-			}
-			if strings.Contains(stderr.String(), "private") {
-				t.Fatalf("card preview exposed unrelated billing details: %s", stderr)
-			}
-		})
-	}
-}
-
-func TestAIGBalanceFormatting(t *testing.T) {
-	for raw, want := range map[string]string{
-		"0": "$0.00 USD", "1234": "$12.34 USD", "-125": "-$1.25 USD",
-		"1234.5": "$12.35 USD", "-1234.5": "-$12.35 USD", "1.25e3": "$12.50 USD",
-		"9007199254740991": "$90071992547409.91 USD",
-	} {
-		got, err := formatAIGBalance(json.Number(raw))
-		if err != nil || got != want {
-			t.Errorf("balance %s: %q (%v); want %q", raw, got, err, want)
-		}
-	}
-}
-
-func TestAIGTopupYesFlagsSkipOnlyConfirmation(t *testing.T) {
-	for _, flag := range []string{"--yes", "-y"} {
-		t.Run(flag, func(t *testing.T) {
-			a, _, stderr, requests := newAIGTestApp(func(request) (response, error) {
-				return aigResponse(map[string]any{"payment_intent_id": "in_script"}), nil
-			})
-			if err := a.dispatch([]string{"aig", "topup", "10.00", flag}); err != nil || len(*requests) != 1 || stderr.Len() != 0 {
-				t.Fatalf("top-up with %s: %v requests=%#v stderr=%s", flag, err, *requests, stderr)
-			}
-			*requests = nil
-			if err := a.dispatch([]string{"aig", "topup", "9.99", flag}); err == nil || len(*requests) != 0 {
-				t.Fatalf("%s bypassed amount validation: %v requests=%#v", flag, err, *requests)
-			}
-		})
+	err := a.dispatch([]string{"aig", "topup", "--account", "Other account"})
+	target := "https://dash.cloudflare.com/" + accountID + "/ai/ai-gateway/credits"
+	if err == nil || len(*requests) != 1 || len(opened) != 1 || opened[0] != target {
+		t.Fatalf("named account handoff: err=%v requests=%#v opened=%q", err, *requests, opened)
 	}
 }
 
 func TestAIGInvalidInputMakesNoRequests(t *testing.T) {
 	for _, args := range [][]string{
-		{"topup"}, {"topup", "9.99"}, {"topup", "10.001"}, {"topup", "10", "20"},
-		{"topup", "10", "--retry", "2"}, {"topup", "10", "--account="}, {"topup", "10", "--account"},
-		{"topup", "10", "--force"}, {"topup", "10", "-f"}, {"balance", "--yes"}, {"topup-status", "in_test", "--yes"},
+		{"topup", ""}, {"topup", "50.00", "--account", "Other account"},
+		{"billing", "topup", "--account", "Other account", "50.00"}, {"topup", "10", "20"},
+		{"topup", "--retry", "2"}, {"topup", "--account="}, {"topup", "--account"},
+		{"topup", "--force"}, {"topup", "-f"}, {"balance", "--yes"}, {"topup-status", "in_test", "--yes"},
 		{"balance", "extra"}, {"balance", "--type", "all"}, {"topup-status", ""},
 		{"usage", "--group", "week"}, {"usage", "--start", "yesterday"}, {"usage", "--start", "20", "--end", "10"},
 		{"invoices", "--type", "bogus"}, {"auto-topup", "set", "10.00"},
@@ -409,8 +115,13 @@ func TestAIGInvalidInputMakesNoRequests(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			a, _, _, requests := newAIGTestApp(func(request) (response, error) { return aigResponse(map[string]any{}), nil })
-			if err := a.dispatch(append([]string{"aig"}, args...)); err == nil {
-				t.Fatal("invalid input succeeded")
+			a.openURL = func(target string) error {
+				t.Fatalf("invalid input opened %s", target)
+				return nil
+			}
+			err := a.dispatch(append([]string{"aig"}, args...))
+			if err == nil || strings.Contains(err.Error(), "https://dash.cloudflare.com/") {
+				t.Fatalf("expected validation error for invalid input, got %v", err)
 			}
 			if len(*requests) != 0 {
 				t.Fatalf("invalid input made requests: %#v", *requests)
@@ -429,7 +140,6 @@ func TestAIGBillingRoutesAndQueries(t *testing.T) {
 		{[]string{"billing"}, "GET", "credit-balance", ""},
 		{[]string{"billing", "--json"}, "GET", "credit-balance", ""},
 		{[]string{"billing", "balance"}, "GET", "credit-balance", ""},
-		{[]string{"billing", "topup", "10.01", "--json", "--yes"}, "POST", "topup", `{"amount":1001}`},
 		{[]string{"topup-status", "in_test"}, "POST", "topup/status", `{"payment_intent_id":"in_test"}`},
 		{[]string{"topup-limits"}, "GET", "topup/limits", ""},
 		{[]string{"auto-topup", "--json"}, "GET", "topup/config", ""},
@@ -487,7 +197,11 @@ func TestAIGAccountSelection(t *testing.T) {
 		return aigResponse([]any{map[string]any{"id": testAccountID, "name": "First"}, map[string]any{"id": otherID, "name": "Second"}}), nil
 	})
 	delete(a.env.values, "CF_ACCOUNT_ID")
-	if err := a.dispatch([]string{"aig", "topup", "10"}); err == nil || !strings.Contains(err.Error(), "Multiple Cloudflare accounts") {
+	a.openURL = func(target string) error {
+		t.Fatalf("ambiguous account opened %s", target)
+		return nil
+	}
+	if err := a.dispatch([]string{"aig", "topup"}); err == nil || !strings.Contains(err.Error(), "Multiple Cloudflare accounts") {
 		t.Fatalf("ambiguous accounts error = %v", err)
 	}
 	if len(*requests) != 1 || (*requests)[0].Method != "GET" {
@@ -603,14 +317,14 @@ func TestAIGGatewayReadsAndAliases(t *testing.T) {
 }
 
 func TestAIGHelpAndRenamedExecutable(t *testing.T) {
-	for _, args := range [][]string{{"aig", "--help"}, {"aig", "topup", "--help"}, {"aig", "topup", "10.00", "--help"}, {"aig", "billing", "topup", "--help"}} {
+	for _, args := range [][]string{{"aig", "--help"}, {"aig", "topup", "--help"}, {"aig", "topup", "--account", "Other account", "--help"}, {"aig", "billing", "topup", "--help"}} {
 		var output bytes.Buffer
 		a := &App{out: &output}
 		if handled, code := a.handleHelp(args); !handled || code != 0 || !strings.Contains(output.String(), "cf aig") || !strings.Contains(output.String(), "Options:") {
 			t.Fatalf("help failed: %v", args)
 		}
 	}
-	if got := mustHelpText("aig", "cg"); !strings.Contains(got, "cg aig topup <dollars>") || strings.Contains(got, "cf aig") {
+	if got := mustHelpText("aig", "cg"); !strings.Contains(got, "cg aig topup\n") || strings.Contains(got, "cf aig") {
 		t.Fatalf("renamed help: %s", got)
 	}
 	if !strings.Contains(usageText, "cf aig") || !isScopedUsageOnlyCommand([]string{"aig"}) {
