@@ -108,7 +108,7 @@ Permissions:
 Examples:
   cf profile
   cf profile show --json
-  cf profile set first_name=Klaus last_name=Dudas
+  cf profile set first_name=Jamie last_name=Smith
   cf profile set country=GB telephone='+44 20 7946 0000' zipcode='SW1A 1AA'
 
 Cloudflare API:
@@ -125,7 +125,7 @@ func addGoProfileUsage(text, command string) string {
 	}
 	exampleAnchor := "  " + command + " auth verify\n"
 	examples := "  " + command + " profile\n" +
-		"  " + command + " profile set first_name=Klaus last_name=Dudas\n"
+		"  " + command + " profile set first_name=Jamie last_name=Smith\n"
 	if strings.Contains(text, exampleAnchor) {
 		text = strings.Replace(text, exampleAnchor, exampleAnchor+examples, 1)
 	}
@@ -138,7 +138,7 @@ func addGoOpenUsage(text, command string) string {
 	if strings.Contains(text, usageAnchor) {
 		text = strings.Replace(text, usageAnchor, usageAnchor+usage, 1)
 	}
-	exampleAnchor := "  " + command + " profile set first_name=Klaus last_name=Dudas\n"
+	exampleAnchor := "  " + command + " profile set first_name=Jamie last_name=Smith\n"
 	example := "  " + command + " open example.com dns\n"
 	if strings.Contains(text, exampleAnchor) {
 		text = strings.Replace(text, exampleAnchor, exampleAnchor+example, 1)

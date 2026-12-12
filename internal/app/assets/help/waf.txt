@@ -73,7 +73,7 @@ Permissions and availability:
   zones. Exclude Free zones or choose a ruleset available on their plans.
 
 Examples:
-  cf waf managed get efb7b8c949ac4650a09736fc376e9aee --account GSMA
+  cf waf managed get efb7b8c949ac4650a09736fc376e9aee --account Example
   cf waf managed get cloudflare --exclude staging.example.com --exclude legacy.example.net --json
   cf waf managed add cloudflare --dry-run
   cf waf managed add cloudflare --account "My Account" --exclude staging.example.com --exclude legacy.example.net

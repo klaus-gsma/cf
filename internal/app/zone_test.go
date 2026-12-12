@@ -39,14 +39,14 @@ func zoneRateTestFailure(status int) response {
 func zoneRateTestZone(id, name, account string) map[string]any {
 	return map[string]any{
 		"id": id, "name": name, "status": "active",
-		"account": map[string]any{"id": account, "name": "GSMA"},
+		"account": map[string]any{"id": account, "name": "Example"},
 		"plan":    map[string]any{"id": "0feeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "name": "Free Website", "legacy_id": "free"},
 	}
 }
 
 func newZoneRateTestApp(t *testing.T) (*App, *bytes.Buffer, *bytes.Buffer, *zoneRateTestAPI) {
 	t.Helper()
-	zone := zoneRateTestZone(zoneRateTestZoneID, "gsmasignal.com", testAccountID)
+	zone := zoneRateTestZone(zoneRateTestZoneID, "example.com", testAccountID)
 	api := &zoneRateTestAPI{
 		t: t, zone: zone, pages: [][]any{{zone}},
 		subscription: map[string]any{
@@ -79,7 +79,7 @@ func (api *zoneRateTestAPI) respond(r request) (response, error) {
 	}
 	path := strings.TrimPrefix(u.Path, "/client/v4")
 	if path == "/accounts" && r.Method == http.MethodGet {
-		return zoneRateTestEnvelope([]any{map[string]any{"id": testAccountID, "name": "GSMA"}}), nil
+		return zoneRateTestEnvelope([]any{map[string]any{"id": testAccountID, "name": "Example"}}), nil
 	}
 	if path == "/zones" && r.Method == http.MethodGet {
 		if account := u.Query().Get("account.id"); account != "" && account != testAccountID {
@@ -169,7 +169,7 @@ func TestZoneRateUpdatesOnlyRequestedPlan(t *testing.T) {
 					t.Fatalf("explicit zone ID must not use CF_ZONE_ID or enumerate zones: %s", r.URL)
 				}
 			}
-			for _, fragment := range []string{"gsmasignal.com", "free", "enterprise"} {
+			for _, fragment := range []string{"example.com", "free", "enterprise"} {
 				if !strings.Contains(strings.ToLower(stderr.String()), fragment) {
 					t.Fatalf("preview missing %q: %s", fragment, stderr)
 				}
@@ -188,7 +188,7 @@ func TestZoneRateNameIsExactAndAccountScoped(t *testing.T) {
 			a, _, _, api := newZoneRateTestApp(t)
 			a.env.values["CF_ACCOUNT_ID"] = zoneRateTestOtherAccount
 			api.pages = [][]any{{zoneRateTestZone(zoneRateTestOtherZoneID, "unrelated.example", testAccountID)}, {api.zone}}
-			if err := a.dispatch([]string{"zone", "GSMASIGNAL.COM.", "set", "rate", "enterprise", flag, testAccountID, "--yes"}); err != nil {
+			if err := a.dispatch([]string{"zone", "EXAMPLE.COM.", "set", "rate", "enterprise", flag, testAccountID, "--yes"}); err != nil {
 				t.Fatal(err)
 			}
 			pages := 0
@@ -209,10 +209,10 @@ func TestZoneRateNameIsExactAndAccountScoped(t *testing.T) {
 	for _, test := range []string{"subdomain", "ambiguous", "wrong account"} {
 		t.Run(test, func(t *testing.T) {
 			a, _, _, api := newZoneRateTestApp(t)
-			name := "gsmasignal.com"
+			name := "example.com"
 			switch test {
 			case "subdomain":
-				name = "www.gsmasignal.com"
+				name = "www.example.com"
 			case "ambiguous":
 				api.pages[0] = append(api.pages[0], zoneRateTestZone(zoneRateTestOtherZoneID, name, testAccountID))
 			case "wrong account":
@@ -230,10 +230,10 @@ func TestZoneRateNameIsExactAndAccountScoped(t *testing.T) {
 }
 
 func TestZoneRateAccountNameAndDefaultScope(t *testing.T) {
-	for _, account := range []string{"", "GSMA"} {
+	for _, account := range []string{"", "Example"} {
 		t.Run(account, func(t *testing.T) {
 			a, _, _, api := newZoneRateTestApp(t)
-			args := []string{"zone", "gsmasignal.com", "set", "rate", "enterprise", "--yes"}
+			args := []string{"zone", "example.com", "set", "rate", "enterprise", "--yes"}
 			if account != "" {
 				args = append(args, "--account", account)
 			}
@@ -343,7 +343,7 @@ func TestZoneRatePreflightFailuresNeverWrite(t *testing.T) {
 				case test == "zone error" && path == base:
 					return zoneRateTestFailure(403), nil, true
 				case test == "zone mismatch" && path == base:
-					return zoneRateTestEnvelope(zoneRateTestZone(zoneRateTestOtherZoneID, "gsmasignal.com", testAccountID)), nil, true
+					return zoneRateTestEnvelope(zoneRateTestZone(zoneRateTestOtherZoneID, "example.com", testAccountID)), nil, true
 				case test == "subscription error" && path == base+"/subscription":
 					return zoneRateTestFailure(403), nil, true
 				case test == "subscription malformed" && path == base+"/subscription":
@@ -468,15 +468,15 @@ func TestZoneRateMalformedZoneListingNeverWrites(t *testing.T) {
 		row  any
 	}{
 		{"null row", nil},
-		{"non-object row", "gsmasignal.com"},
-		{"missing ID", map[string]any{"name": "gsmasignal.com", "account": map[string]any{"id": testAccountID}}},
-		{"invalid ID", zoneRateTestZone("not-a-zone-id", "gsmasignal.com", testAccountID)},
-		{"invalid account", zoneRateTestZone(zoneRateTestZoneID, "gsmasignal.com", "not-an-account-id")},
+		{"non-object row", "example.com"},
+		{"missing ID", map[string]any{"name": "example.com", "account": map[string]any{"id": testAccountID}}},
+		{"invalid ID", zoneRateTestZone("not-a-zone-id", "example.com", testAccountID)},
+		{"invalid account", zoneRateTestZone(zoneRateTestZoneID, "example.com", "not-an-account-id")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a, _, _, api := newZoneRateTestApp(t)
 			api.pages = [][]any{{api.zone, test.row}}
-			if err := a.dispatch([]string{"zone", "gsmasignal.com", "set", "rate", "enterprise", "--yes"}); err == nil {
+			if err := a.dispatch([]string{"zone", "example.com", "set", "rate", "enterprise", "--yes"}); err == nil {
 				t.Fatal("malformed listing was accepted")
 			}
 			for _, r := range api.requests {
@@ -490,16 +490,16 @@ func TestZoneRateMalformedZoneListingNeverWrites(t *testing.T) {
 
 func TestZoneRateInvalidArgumentsMakeNoRequests(t *testing.T) {
 	for _, args := range [][]string{
-		{"zone", "gsmasignal.com", "set"},
-		{"zone", "gsmasignal.com", "set", "rate"},
-		{"zone", "gsmasignal.com", "set", "rate", "enterprise", "extra"},
-		{"zone", "gsmasignal.com", "delete", "rate", "enterprise"},
-		{"zone", "gsmasignal.com", "set", "price", "enterprise"},
-		{"zone", "gsmasignal.com", "set", "rate", "enterprise", "--account"},
-		{"zone", "gsmasignal.com", "set", "rate", "enterprise", "--account="},
-		{"zone", "gsmasignal.com", "set", "rate", "enterprise", "--account", "GSMA", "--account", "GSMA"},
-		{"zone", "gsmasignal.com", "set", "rate", "enterprise", "--unknown"},
-		{"zone", "gsmasignal.com", "set", "rate", "../enterprise"},
+		{"zone", "example.com", "set"},
+		{"zone", "example.com", "set", "rate"},
+		{"zone", "example.com", "set", "rate", "enterprise", "extra"},
+		{"zone", "example.com", "delete", "rate", "enterprise"},
+		{"zone", "example.com", "set", "price", "enterprise"},
+		{"zone", "example.com", "set", "rate", "enterprise", "--account"},
+		{"zone", "example.com", "set", "rate", "enterprise", "--account="},
+		{"zone", "example.com", "set", "rate", "enterprise", "--account", "Example", "--account", "Example"},
+		{"zone", "example.com", "set", "rate", "enterprise", "--unknown"},
+		{"zone", "example.com", "set", "rate", "../enterprise"},
 	} {
 		t.Run(fmt.Sprint(args), func(t *testing.T) {
 			a, _, _, api := newZoneRateTestApp(t)
@@ -529,7 +529,7 @@ func TestZoneGetRateReadsCurrentSubscriptionWithoutPrompt(t *testing.T) {
 			if err := decodeJSON(output.Bytes(), &report); err != nil {
 				t.Fatalf("expected one JSON document: %s (%v)", output, err)
 			}
-			for key, expected := range map[string]string{"zone_id": zoneRateTestZoneID, "zone_name": "gsmasignal.com", "account_id": testAccountID, "account_name": "GSMA"} {
+			for key, expected := range map[string]string{"zone_id": zoneRateTestZoneID, "zone_name": "example.com", "account_id": testAccountID, "account_name": "Example"} {
 				if report[key] != expected {
 					t.Errorf("%s = %#v, want %s", key, report[key], expected)
 				}
@@ -556,10 +556,10 @@ func TestZoneGetRateUsesExactNameAndExplicitAccount(t *testing.T) {
 	a, output, stderr, api := newZoneRateTestApp(t)
 	a.in = zoneRateNoInput{}
 	a.env.values["CF_ACCOUNT_ID"] = zoneRateTestOtherAccount
-	if err := a.dispatch([]string{"zone", "GSMASIGNAL.COM.", "get", "rate", "--account-id", testAccountID}); err != nil {
+	if err := a.dispatch([]string{"zone", "EXAMPLE.COM.", "get", "rate", "--account-id", testAccountID}); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"gsmasignal.com", "GSMA", "free"} {
+	for _, expected := range []string{"example.com", "Example", "free"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("text output missing %q: %s", expected, output)
 		}
@@ -617,11 +617,11 @@ func TestZoneGetRatePropagatesReadErrors(t *testing.T) {
 
 func TestZoneHelpIsOfflineAndUsesExecutableName(t *testing.T) {
 	for _, args := range [][]string{
-		{"zone", "--help"}, {"zone", "gsmasignal.com", "--help"},
-		{"zone", "gsmasignal.com", "set", "rate", "--help"},
-		{"zone", "gsmasignal.com", "set", "rate", "enterprise", "--help"},
-		{"zone", "gsmasignal.com", "get", "rate", "--help"},
-		{"zone", "gsmasignal.com", "get", "plan", "--help"},
+		{"zone", "--help"}, {"zone", "example.com", "--help"},
+		{"zone", "example.com", "set", "rate", "--help"},
+		{"zone", "example.com", "set", "rate", "enterprise", "--help"},
+		{"zone", "example.com", "get", "rate", "--help"},
+		{"zone", "example.com", "get", "plan", "--help"},
 	} {
 		var output bytes.Buffer
 		a := &App{out: &output}

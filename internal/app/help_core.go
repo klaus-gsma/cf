@@ -90,7 +90,7 @@ containing spaces. telephone= sends an empty string. null is a literal value,
 not a deletion marker. Fields not supplied are left unchanged.
 Requires User Details Write; calls PATCH /user.`,
 			Options:  []helpOption{jsonOption},
-			Examples: []string{"cf profile set first_name=Klaus last_name=Dudas", "cf profile set country=GB telephone='+44 20 7946 0000' zipcode='SW1A 1AA'"},
+			Examples: []string{"cf profile set first_name=Jamie last_name=Smith", "cf profile set country=GB telephone='+44 20 7946 0000' zipcode='SW1A 1AA'"},
 		},
 		"open": {
 			Summary: "Open a Cloudflare zone in the system's default browser.",

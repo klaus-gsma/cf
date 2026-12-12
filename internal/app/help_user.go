@@ -36,7 +36,7 @@ func userCommandHelp() map[string]commandHelp {
 			Options: readOptions,
 			Details: "Shows email, membership status, 2FA status, and member ID. 2FA is Enabled or Disabled when Cloudflare returns a boolean value, and Unknown when the status is unavailable. JSON includes the API field at user.two_factor_authentication_enabled when provided.",
 			Examples: []string{
-				"cf user list --account GSMA",
+				"cf user list --account Example",
 				"cf user list --json",
 			},
 		},
@@ -47,7 +47,7 @@ func userCommandHelp() map[string]commandHelp {
 			Details: "Select a member by email in the selected account. The report includes direct policy assignments and policies inherited through groups, with their resource scopes.",
 			Examples: []string{
 				"cf user get existing@example.com",
-				"cf user get existing@example.com --account GSMA --json",
+				"cf user get existing@example.com --account Example --json",
 			},
 		},
 		"user compare": {

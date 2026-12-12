@@ -183,7 +183,7 @@ func TestGlobalHelpIncludesProfileSuite(t *testing.T) {
 	for _, fragment := range []string{
 		"cf profile [get|show] [--json]",
 		"cf profile set <field=value>... [--json]",
-		"cf profile set first_name=Klaus last_name=Dudas",
+		"cf profile set first_name=Jamie last_name=Smith",
 	} {
 		if !strings.Contains(usageText, fragment) {
 			t.Errorf("global help is missing %q", fragment)

@@ -29,6 +29,14 @@ func (a *App) runOpen(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := a.openDashboard(target); err != nil {
+		return err
+	}
+	a.println("Opened %s", target)
+	return nil
+}
+
+func (a *App) openDashboard(target string) error {
 	opener := a.openURL
 	if opener == nil {
 		opener = openDefaultBrowser
@@ -36,7 +44,6 @@ func (a *App) runOpen(args []string) error {
 	if err := opener(target); err != nil {
 		return failf("Unable to open the default browser: %v\nDashboard URL: %s", err, target)
 	}
-	a.println("Opened %s", target)
 	return nil
 }
 
@@ -56,7 +63,7 @@ func (a *App) resolveOpenZone(reference string) (zoneRef, error) {
 	if err := validateDNSBindResolvedName(name); err != nil {
 		return zoneRef{}, failf("Invalid zone name '%s': %v", reference, err)
 	}
-	accountID, err := a.openAccountFilter()
+	accountID, err := a.defaultAccountFilter()
 	if err != nil {
 		return zoneRef{}, err
 	}
@@ -90,24 +97,6 @@ func (a *App) resolveOpenZone(reference string) (zoneRef, error) {
 		sort.Strings(accounts)
 		return zoneRef{}, failf("Zone '%s' exists in more than one accessible account; select one with 'cf use <account-id>' and retry. Matches: %s", name, strings.Join(accounts, ", "))
 	}
-}
-
-func (a *App) openAccountFilter() (string, error) {
-	if a.env == nil {
-		return "", nil
-	}
-	hint := strings.TrimSpace(a.env.Get("CF_ACCOUNT_ID"))
-	if hint == "" {
-		return "", nil
-	}
-	if isHexID(hint) {
-		return strings.ToLower(hint), nil
-	}
-	account, err := a.resolveAccount(a.ctx, hint)
-	if err != nil {
-		return "", err
-	}
-	return strings.ToLower(account.ID), nil
 }
 
 func validateOpenZone(zone zoneRef) (zoneRef, error) {

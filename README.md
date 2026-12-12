@@ -5,6 +5,9 @@ for DNS, zone settings, Rules Lists, Cache Rules, WAF managed rules, WordPress c
 user profiles, dashboard navigation, AI Gateway and its billing, and R2, plus a generic client for every
 Cloudflare REST API endpoint below `https://api.cloudflare.com/client/v4`.
 
+The examples use a fictional account named `Example`. Substitute your own
+account, hostnames and email addresses before running the commands.
+
 ## Build and configuration
 
 Go 1.24 or newer is required to build the executable:
@@ -231,7 +234,7 @@ Inspect or deploy a managed ruleset across all accessible zones in the selected 
 with repeatable `--exclude` flags for zones to omit:
 
 ```bash
-cf waf managed get efb7b8c949ac4650a09736fc376e9aee --account GSMA
+cf waf managed get efb7b8c949ac4650a09736fc376e9aee --account Example
 cf waf managed get cloudflare --account "My Account" \
   --exclude staging.example.com --exclude legacy.example.net --json
 
@@ -308,10 +311,10 @@ View a zone's current plan with `cf zone <zone> get rate`, or change it with
 `cf zone <zone> set rate <plan>`:
 
 ```bash
-cf zone gsmasignal.com get rate --account GSMA
-cf zone gsmasignal.com get plan --json
-cf zone gsmasignal.com set rate enterprise --account GSMA --dry-run
-cf zone gsmasignal.com set rate enterprise --account GSMA
+cf zone example.com get rate --account Example
+cf zone example.com get plan --json
+cf zone example.com set rate enterprise --account Example --dry-run
+cf zone example.com set rate enterprise --account Example
 cf zone example.com set plan pro --yes --json
 ```
 
@@ -441,7 +444,7 @@ result will be consumed by another command:
 ```bash
 cf profile
 cf profile show --json
-cf profile set first_name=Klaus last_name=Dudas
+cf profile set first_name=Jamie last_name=Smith
 cf profile set country=GB telephone='+44 20 7946 0000' zipcode='SW1A 1AA'
 ```
 
@@ -462,7 +465,7 @@ List members, inspect one member's assignments, or compare two members in the
 selected account.
 
 ```bash
-cf user list --account GSMA
+cf user list --account Example
 cf user get existing@example.com
 cf user compare source@example.com destination@example.com --json
 ```
@@ -480,7 +483,7 @@ and Cloudflare-managed group memberships within the selected account.
 
 ```bash
 cf user create new@example.com --copy-permissions existing@example.com --dry-run
-cf user create new@example.com --copy-permissions existing@example.com --account GSMA
+cf user create new@example.com --copy-permissions existing@example.com --account Example
 cf user create new@example.com --copy-permissions existing@example.com --skip-email --json
 ```
 

@@ -140,8 +140,8 @@ func TestProfileGetJSONWritesCompleteResultObject(t *testing.T) {
 
 func TestProfileSetSendsOnlyAllowedFieldsAndPrintsUpdatedProfile(t *testing.T) {
 	updated := profileTestResult()
-	updated["first_name"] = "Klaus"
-	updated["last_name"] = "Dudas"
+	updated["first_name"] = "Jamie"
+	updated["last_name"] = "Smith"
 	updated["country"] = "DK"
 	updated["telephone"] = "+45 12 34 56 78"
 	updated["zipcode"] = "2100"
@@ -150,8 +150,8 @@ func TestProfileSetSendsOnlyAllowedFieldsAndPrintsUpdatedProfile(t *testing.T) {
 	)
 	args := []string{
 		"profile", "set",
-		"first_name=Klaus",
-		"last_name=Dudas",
+		"first_name=Jamie",
+		"last_name=Smith",
 		"country=DK",
 		"telephone=+45 12 34 56 78",
 		"zipcode=2100",
@@ -164,8 +164,8 @@ func TestProfileSetSendsOnlyAllowedFieldsAndPrintsUpdatedProfile(t *testing.T) {
 	}
 	gotRequest := requestTransport.requests[0]
 	wantBody := map[string]any{
-		"first_name": "Klaus",
-		"last_name":  "Dudas",
+		"first_name": "Jamie",
+		"last_name":  "Smith",
 		"country":    "DK",
 		"telephone":  "+45 12 34 56 78",
 		"zipcode":    "2100",
@@ -173,7 +173,7 @@ func TestProfileSetSendsOnlyAllowedFieldsAndPrintsUpdatedProfile(t *testing.T) {
 	if gotRequest.method != http.MethodPatch || gotRequest.url != "https://api.example.test/user" || !jsonEqual(gotRequest.body, wantBody) {
 		t.Fatalf("request = %#v, want PATCH /user with %#v", gotRequest, wantBody)
 	}
-	wantOutput := "Name: Klaus Dudas\n" +
+	wantOutput := "Name: Jamie Smith\n" +
 		"Email: ada@example.com\n" +
 		"Country: DK\n" +
 		"Telephone: +45 12 34 56 78\n" +
@@ -185,11 +185,11 @@ func TestProfileSetSendsOnlyAllowedFieldsAndPrintsUpdatedProfile(t *testing.T) {
 
 func TestProfileSetJSONWritesCompleteUpdatedResultObject(t *testing.T) {
 	updated := profileTestResult()
-	updated["first_name"] = "Klaus"
+	updated["first_name"] = "Jamie"
 	application, requestTransport, output, _ := newProfileTestApp(
 		profileTestResponse(http.StatusOK, true, updated, nil),
 	)
-	if err := application.dispatch([]string{"profile", "set", "--json", "first_name=Klaus"}); err != nil {
+	if err := application.dispatch([]string{"profile", "set", "--json", "first_name=Jamie"}); err != nil {
 		t.Fatalf("profile set --json failed: %v", err)
 	}
 	if len(requestTransport.requests) != 1 || requestTransport.requests[0].method != http.MethodPatch {
@@ -250,9 +250,9 @@ func TestProfileSetRejectsInvalidUpdatesBeforeRequest(t *testing.T) {
 		{name: "empty update", args: []string{"profile", "set"}, wantText: "at least one"},
 		{name: "only option is empty update", args: []string{"profile", "set", "--json"}, wantText: "at least one"},
 		{name: "missing equals", args: []string{"profile", "set", "first_name"}, wantText: "key=value"},
-		{name: "empty key", args: []string{"profile", "set", "=Klaus"}, wantText: "key=value"},
+		{name: "empty key", args: []string{"profile", "set", "=Jamie"}, wantText: "key=value"},
 		{name: "unknown field", args: []string{"profile", "set", "email=new@example.com"}, wantText: "email"},
-		{name: "duplicate field", args: []string{"profile", "set", "first_name=Klaus", "first_name=Ada"}, wantText: "first_name"},
+		{name: "duplicate field", args: []string{"profile", "set", "first_name=Jamie", "first_name=Ada"}, wantText: "first_name"},
 		{name: "first name too long", args: []string{"profile", "set", "first_name=" + strings.Repeat("x", 61)}, wantText: "60"},
 		{name: "unicode first name too long", args: []string{"profile", "set", "first_name=" + strings.Repeat("界", 61)}, wantText: "60"},
 		{name: "last name too long", args: []string{"profile", "set", "last_name=" + strings.Repeat("x", 61)}, wantText: "60"},
@@ -315,7 +315,7 @@ func TestProfileCommandsReturnCloudflareAPIErrorsVerbatim(t *testing.T) {
 		method string
 	}{
 		{name: "get", args: []string{"profile"}, method: http.MethodGet},
-		{name: "set", args: []string{"profile", "set", "first_name=Klaus"}, method: http.MethodPatch},
+		{name: "set", args: []string{"profile", "set", "first_name=Jamie"}, method: http.MethodPatch},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

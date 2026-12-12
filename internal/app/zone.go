@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -243,27 +242,11 @@ func (a *App) resolveZoneRateTarget(o zoneRateOptions) (zoneRef, error) {
 	}
 	id := o.zone
 	if !isHexID(id) {
-		zones, err := a.listZoneRateTargets(o.zone, accountID)
+		target, err := a.resolveNamedZone(o.zone, accountID)
 		if err != nil {
 			return zoneRef{}, err
 		}
-		matches := make(map[string]bool)
-		for _, zone := range zones {
-			if normalizeDNSName(zone.Name) != o.zone {
-				continue
-			}
-			if !isHexID(zone.ID) || accountID != "" && !strings.EqualFold(zone.AccountID, accountID) {
-				return zoneRef{}, failf("Cloudflare returned an invalid zone or a zone outside the selected account.")
-			}
-			id = strings.ToLower(zone.ID)
-			matches[id] = true
-		}
-		if len(matches) == 0 {
-			return zoneRef{}, failf("No zone exactly matches %q in the selected scope.", o.zone)
-		}
-		if len(matches) != 1 {
-			return zoneRef{}, failf("Multiple zones match %q; select --account or use a zone ID.", o.zone)
-		}
+		id = target.ID
 	}
 	envelope, err := a.client.requestJSON(a.ctx, http.MethodGet, a.client.base+"/zones/"+id, nil)
 	if err != nil {
@@ -285,59 +268,6 @@ func (a *App) resolveZoneRateTarget(o zoneRateOptions) (zoneRef, error) {
 		return zoneRef{}, failf("Zone %s does not belong to the selected account.", safeProfileText(name))
 	}
 	return zoneRef{ID: id, Name: name, AccountID: stringValue(account["id"]), AccountName: stringValue(account["name"])}, nil
-}
-
-func (a *App) listZoneRateTargets(name, accountID string) ([]zoneRef, error) {
-	var zones []zoneRef
-	for page, pages := 1, 1; page <= pages; page++ {
-		query := url.Values{"name": {name}, "per_page": {"50"}, "page": {strconv.Itoa(page)}}
-		if accountID != "" {
-			query.Set("account.id", accountID)
-		}
-		envelope, err := a.client.requestJSON(a.ctx, http.MethodGet, a.client.base+"/zones?"+query.Encode(), nil)
-		if err != nil {
-			return nil, err
-		}
-		items, err := envelopeResultArray(envelope)
-		if err != nil {
-			return nil, err
-		}
-		info, _ := envelope["result_info"].(map[string]any)
-		if info["total_pages"] == nil && len(items) >= 50 {
-			return nil, failf("Cloudflare omitted pagination information for a full zone page; cannot resolve the zone unambiguously.")
-		}
-		if raw, exists := info["total_count"]; exists && info["total_pages"] == nil {
-			count, valid := parseJSONNumber(raw)
-			if !valid || count != float64(len(items)) {
-				return nil, failf("Cloudflare returned an incomplete or inconsistent zone list; cannot resolve the zone unambiguously.")
-			}
-		}
-		totalPages, err := strictResultTotalPages(envelope)
-		if err != nil {
-			return nil, err
-		}
-		if raw, exists := info["page"]; exists {
-			got, valid := parseJSONNumber(raw)
-			if !valid || got != float64(page) {
-				return nil, failf("Cloudflare returned an unexpected zone page.")
-			}
-		}
-		if page > 1 && totalPages != pages {
-			return nil, failf("Zone pagination changed during lookup; rerun before changing the plan.")
-		}
-		pages = totalPages
-		for _, raw := range items {
-			item, ok := raw.(map[string]any)
-			id, idOK := item["id"].(string)
-			zoneName, nameOK := item["name"].(string)
-			account, _ := item["account"].(map[string]any)
-			if !ok || !idOK || !isHexID(id) || !nameOK || zoneName == "" || !isHexID(stringValue(account["id"])) {
-				return nil, failf("Cloudflare returned invalid zone listing data.")
-			}
-			zones = append(zones, zoneRef{ID: id, Name: zoneName, AccountID: stringValue(account["id"])})
-		}
-	}
-	return zones, nil
 }
 
 func zoneRateSubscriptionPlan(subscription map[string]any) (zoneRatePlan, error) {

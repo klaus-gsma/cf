@@ -162,6 +162,10 @@ func (c *Client) requestJSONRetries(ctx context.Context, method, url string, bod
 	if err != nil {
 		return nil, err
 	}
+	return c.decodeJSONResponse(result, method, url)
+}
+
+func (c *Client) decodeJSONResponse(result response, method, url string) (map[string]any, error) {
 	if result.Status < 200 || result.Status >= 300 {
 		return nil, cloudflareResponseError(result.Status, method, url, result.Body, false, c.auth.headers)
 	}
@@ -180,14 +184,8 @@ func (c *Client) getJSONOr404(ctx context.Context, url string) (map[string]any, 
 	if result.Status == http.StatusNotFound {
 		return nil, true, nil
 	}
-	if result.Status < 200 || result.Status >= 300 {
-		return nil, false, cloudflareResponseError(result.Status, http.MethodGet, url, result.Body, false, c.auth.headers)
-	}
-	envelope, err := decodeEnvelope(result.Body)
-	if err != nil {
-		return nil, false, diagnosticRequestError(err, url, c.auth.headers)
-	}
-	return envelope, false, nil
+	envelope, err := c.decodeJSONResponse(result, http.MethodGet, url)
+	return envelope, false, err
 }
 
 func decodeEnvelope(data []byte) (map[string]any, error) {

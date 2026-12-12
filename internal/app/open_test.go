@@ -118,20 +118,20 @@ func TestOpenZoneUsesExactDashboardOverviewAndDNSURLs(t *testing.T) {
 	}{
 		{
 			name:    "overview normalizes case and trailing dot",
-			args:    []string{"open", "DUDAS.IN."},
-			wantURL: "https://dash.cloudflare.com/" + openTestAccountID + "/dudas.in",
+			args:    []string{"open", "EXAMPLE.ORG."},
+			wantURL: "https://dash.cloudflare.com/" + openTestAccountID + "/example.org",
 		},
 		{
 			name:    "DNS records",
-			args:    []string{"open", "dudas.in", "dns"},
-			wantURL: "https://dash.cloudflare.com/" + openTestAccountID + "/dudas.in/dns/records",
+			args:    []string{"open", "example.org", "dns"},
+			wantURL: "https://dash.cloudflare.com/" + openTestAccountID + "/example.org/dns/records",
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			application, requestTransport, opened, output := newOpenTestApp(
-				openTestResponse(http.StatusOK, true, []any{openTestZone("dudas.in", openTestAccountID)}),
+				openTestResponse(http.StatusOK, true, []any{openTestZone("example.org", openTestAccountID)}),
 				nil,
 			)
 			if err := application.dispatch(test.args); err != nil {
@@ -151,7 +151,7 @@ func TestOpenZoneUsesExactDashboardOverviewAndDNSURLs(t *testing.T) {
 }
 
 func TestOpenZoneIDHydratesCanonicalNameAndAccountBeforeOpening(t *testing.T) {
-	zone := openTestZone("DuDaS.In.", openTestAccountID)
+	zone := openTestZone("ExAmPlE.OrG.", openTestAccountID)
 	application, requestTransport, opened, output := newOpenTestApp(
 		openTestResponse(http.StatusOK, true, zone), nil,
 	)
@@ -163,7 +163,7 @@ func TestOpenZoneIDHydratesCanonicalNameAndAccountBeforeOpening(t *testing.T) {
 	if len(requestTransport.requests) != 1 || requestTransport.requests[0] != (openTestRequest{method: http.MethodGet, url: wantLookup}) {
 		t.Fatalf("zone hydration requests = %#v, want GET %s", requestTransport.requests, wantLookup)
 	}
-	wantURL := "https://dash.cloudflare.com/" + openTestAccountID + "/dudas.in/dns/records"
+	wantURL := "https://dash.cloudflare.com/" + openTestAccountID + "/example.org/dns/records"
 	if len(*opened) != 1 || (*opened)[0] != wantURL {
 		t.Fatalf("opened URLs = %#v, want [%q]", *opened, wantURL)
 	}
@@ -175,16 +175,16 @@ func TestOpenZoneIDHydratesCanonicalNameAndAccountBeforeOpening(t *testing.T) {
 func TestOpenZonePaginatesAndRequiresAnExactNormalizedName(t *testing.T) {
 	requestTransport := &openTestSequenceTransport{replies: []response{
 		openTestPaginatedResponse(http.StatusOK, true, []any{
-			openTestZone("www.dudas.in", openTestAccountID),
-			openTestZone("dudas.in.example", openTestAccountID),
+			openTestZone("www.example.org", openTestAccountID),
+			openTestZone("example.org.example", openTestAccountID),
 		}, 1, 2),
 		openTestPaginatedResponse(http.StatusOK, true, []any{
-			openTestZone("DUDAS.IN.", openTestAccountID),
+			openTestZone("EXAMPLE.ORG.", openTestAccountID),
 		}, 2, 2),
 	}}
 	application, opened, _ := newOpenTestAppWithTransport(requestTransport, nil)
 
-	if err := application.dispatch([]string{"open", "dudas.in"}); err != nil {
+	if err := application.dispatch([]string{"open", "example.org"}); err != nil {
 		t.Fatalf("open paginated exact zone failed: %v", err)
 	}
 	if len(requestTransport.requests) != 2 {
@@ -199,7 +199,7 @@ func TestOpenZonePaginatesAndRequiresAnExactNormalizedName(t *testing.T) {
 			t.Fatalf("request %d page = %q, want %q", index+1, got, want)
 		}
 	}
-	wantURL := "https://dash.cloudflare.com/" + openTestAccountID + "/dudas.in"
+	wantURL := "https://dash.cloudflare.com/" + openTestAccountID + "/example.org"
 	if len(*opened) != 1 || (*opened)[0] != wantURL {
 		t.Fatalf("opened URLs = %#v, want exact normalized match %q", *opened, wantURL)
 	}
@@ -222,10 +222,10 @@ func TestOpenZoneUsesConfiguredAccountAsZoneListFilter(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			application, requestTransport, opened, _ := newOpenTestApp(
-				openTestResponse(http.StatusOK, true, []any{openTestZone("dudas.in", openTestAccountID)}),
+				openTestResponse(http.StatusOK, true, []any{openTestZone("example.org", openTestAccountID)}),
 				test.values,
 			)
-			if err := application.dispatch([]string{"open", "dudas.in"}); err != nil {
+			if err := application.dispatch([]string{"open", "example.org"}); err != nil {
 				t.Fatalf("open failed: %v", err)
 			}
 			if len(requestTransport.requests) != 1 {
@@ -254,20 +254,20 @@ func TestOpenZoneRejectsAmbiguousAndIncompleteZoneResultsBeforeOpening(t *testin
 		{
 			name: "same zone in two accounts",
 			result: []any{
-				openTestZone("dudas.in", openTestAccountID),
-				openTestZone("dudas.in", openTestOtherAccountID),
+				openTestZone("example.org", openTestAccountID),
+				openTestZone("example.org", openTestOtherAccountID),
 			},
 			wantText: []string{"more than one", "cf use"},
 		},
 		{
 			name:     "zone missing account id",
-			result:   []any{openTestZone("dudas.in", "")},
+			result:   []any{openTestZone("example.org", "")},
 			wantText: []string{"account", "id"},
 		},
 		{
 			name:     "zone not found",
 			result:   []any{openTestZone("example.com", openTestAccountID)},
-			wantText: []string{"dudas.in", "find"},
+			wantText: []string{"example.org", "find"},
 		},
 	}
 
@@ -276,7 +276,7 @@ func TestOpenZoneRejectsAmbiguousAndIncompleteZoneResultsBeforeOpening(t *testin
 			application, requestTransport, opened, output := newOpenTestApp(
 				openTestResponse(http.StatusOK, true, test.result), nil,
 			)
-			err := application.dispatch([]string{"open", "dudas.in"})
+			err := application.dispatch([]string{"open", "example.org"})
 			if err == nil {
 				t.Fatal("open unexpectedly succeeded")
 			}
@@ -304,14 +304,14 @@ func TestOpenZoneRejectsInvalidArgumentsWithoutLookupOrBrowser(t *testing.T) {
 	}{
 		{name: "missing zone", args: []string{"open"}, wantText: "zone"},
 		{name: "empty normalized zone", args: []string{"open", "."}, wantText: "zone"},
-		{name: "unknown destination", args: []string{"open", "dudas.in", "workers"}, wantText: "dns"},
-		{name: "too many arguments", args: []string{"open", "dudas.in", "dns", "extra"}, wantText: "usage"},
+		{name: "unknown destination", args: []string{"open", "example.org", "workers"}, wantText: "dns"},
+		{name: "too many arguments", args: []string{"open", "example.org", "dns", "extra"}, wantText: "usage"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			application, requestTransport, opened, output := newOpenTestApp(
-				openTestResponse(http.StatusOK, true, []any{openTestZone("dudas.in", openTestAccountID)}), nil,
+				openTestResponse(http.StatusOK, true, []any{openTestZone("example.org", openTestAccountID)}), nil,
 			)
 			err := application.dispatch(test.args)
 			if err == nil || !strings.Contains(strings.ToLower(err.Error()), test.wantText) {
@@ -349,7 +349,7 @@ func TestOpenZoneDoesNotOpenBrowserWhenZoneLookupFails(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			application, requestTransport, opened, output := newOpenTestApp(test.reply, nil)
 			requestTransport.err = test.transportError
-			err := application.dispatch([]string{"open", "dudas.in"})
+			err := application.dispatch([]string{"open", "example.org"})
 			if err == nil || !strings.Contains(err.Error(), test.wantText) {
 				t.Fatalf("error = %v, want text containing %q", err, test.wantText)
 			}
@@ -365,21 +365,21 @@ func TestOpenZoneDoesNotOpenBrowserWhenZoneLookupFails(t *testing.T) {
 
 func TestOpenZonePropagatesBrowserFailureWithoutSuccessOutput(t *testing.T) {
 	application, requestTransport, opened, output := newOpenTestApp(
-		openTestResponse(http.StatusOK, true, []any{openTestZone("dudas.in", openTestAccountID)}), nil,
+		openTestResponse(http.StatusOK, true, []any{openTestZone("example.org", openTestAccountID)}), nil,
 	)
 	application.openURL = func(target string) error {
 		*opened = append(*opened, target)
 		return errors.New("test browser unavailable")
 	}
 
-	err := application.dispatch([]string{"open", "dudas.in", "dns"})
+	err := application.dispatch([]string{"open", "example.org", "dns"})
 	if err == nil || !strings.Contains(err.Error(), "test browser unavailable") {
 		t.Fatalf("error = %v, want opener failure", err)
 	}
 	if len(requestTransport.requests) != 1 {
 		t.Fatalf("requests = %#v, want one successful lookup", requestTransport.requests)
 	}
-	wantURL := "https://dash.cloudflare.com/" + openTestAccountID + "/dudas.in/dns/records"
+	wantURL := "https://dash.cloudflare.com/" + openTestAccountID + "/example.org/dns/records"
 	if len(*opened) != 1 || (*opened)[0] != wantURL {
 		t.Fatalf("opener attempts = %#v, want [%q]", *opened, wantURL)
 	}

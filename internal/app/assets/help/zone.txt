@@ -46,10 +46,10 @@ Permissions:
   contact your Customer Success Manager.
 
 Examples:
-  cf zone gsmasignal.com get rate --account GSMA
-  cf zone gsmasignal.com get plan --json
-  cf zone gsmasignal.com set rate enterprise --account GSMA --dry-run
-  cf zone gsmasignal.com set rate enterprise --account GSMA
+  cf zone example.com get rate --account Example
+  cf zone example.com get plan --json
+  cf zone example.com set rate enterprise --account Example --dry-run
+  cf zone example.com set rate enterprise --account Example
   cf zone example.com set plan pro --yes --json
 
 Cloudflare documentation:

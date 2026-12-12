@@ -291,7 +291,7 @@ func TestWAFManagedGetResolvesAccountNameOrSoleAccount(t *testing.T) {
 					return response{}, nil, false
 				}
 				accountsRead++
-				accounts := []any{map[string]any{"id": testAccountID, "name": "GSMA"}}
+				accounts := []any{map[string]any{"id": testAccountID, "name": "Example"}}
 				if explicitName {
 					accounts = append(accounts, map[string]any{"id": "ffffffffffffffffffffffffffffffff", "name": "Other account"})
 				}
@@ -299,7 +299,7 @@ func TestWAFManagedGetResolvesAccountNameOrSoleAccount(t *testing.T) {
 			}
 			args := []string{"waf", "managed", "get", "cloudflare", "--json"}
 			if explicitName {
-				args = append(args, "--account", "GSMA")
+				args = append(args, "--account", "Example")
 			}
 			if err := a.dispatch(args); err != nil {
 				t.Fatal(err)
