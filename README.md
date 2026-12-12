@@ -453,6 +453,30 @@ are offline operations. See Cloudflare's
 
 ## Single Redirects
 
+Trace how a URL would pass through the zone's enabled rules, or check all
+rules for ordering problems, potential loops and missing proxied DNS records.
+
+```bash
+cf redirect test 'https://example.com/foo?bar=two'
+cf redirect audit example.com
+```
+
+The trace reads Cloudflare's configuration and evaluates recognized rules
+locally in [execution order](https://developers.cloudflare.com/rules/url-forwarding/#execution-order).
+It shows path and query handling and stops at unsupported expressions or the
+zone boundary. To compare the first response, `--live` sends an unauthenticated
+HEAD to the original URL without following redirects. The audit uses sample
+URLs for loops and overlaps. Both commands support `--json`.
+
+Use the rule's ID, reference or unique name to edit it or change its position.
+Moves accept `--first`, `--last`, `--before <rule>` or `--after <rule>`.
+
+```bash
+cf redirect move example.com 'Apex to www' --first --dry-run
+cf redirect update example.com Aliases --status-code 302 --preserve-query-string --dry-run
+cf redirect update example.com 'Old pricing' --destination https://example.com/plans --dry-run
+```
+
 ### Start from a template
 
 Run `cf redirect templates` to browse offline or inspect one example by name.

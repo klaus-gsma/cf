@@ -27,7 +27,13 @@ func (a *App) runRedirect(args []string) error {
 	if isRedirectTemplateCommand(args) {
 		return a.showRedirectTemplates(args[1:])
 	}
-	if args[0] != "add" {
+	switch args[0] {
+	case "test":
+		return a.runRedirectTest(args[1:])
+	case "audit":
+		return a.runRedirectAudit(args[1:])
+	case "add":
+	default:
 		return a.manageRedirect(args)
 	}
 	o, err := parseRedirectAdd(args[1:])
