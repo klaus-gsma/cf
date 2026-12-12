@@ -1212,16 +1212,48 @@ _cf() {
 			_describe -t commands 'CAA command' dns_caa_actions
 			return
 		  fi
-		  action="${words[4]}"
-		  if [[ "${words[CURRENT-1]}" == --bundle ]]; then
-			_values 'CAA bundle' $dns_caa_bundles
-			return
-		  fi
-		  case "$action" in
-			add|create) _describe -t options 'CAA add option' dns_caa_add_options;;
-			get|list|ls|show) _describe -t options 'CAA get option' dns_caa_get_options;;
-			delete|del|rm|remove) _describe -t options 'CAA deletion option' dns_caa_delete_options;;
-		  esac
+          (( CURRENT >= 6 )) || return 0
+          action="${words[4]}"
+          local -a caa_options
+          case "$action" in
+            add|create) caa_options=("${dns_caa_add_options[@]}");;
+            get|list|ls|show) caa_options=("${dns_caa_get_options[@]}");;
+            delete|del|rm|remove) caa_options=("${dns_caa_delete_options[@]}");;
+            *) return 0;;
+          esac
+          # A literal tuple, --bundle and --all are mutually exclusive.
+          local caa_mode=""
+          if [[ "$action" != (get|list|ls|show) ]]; then
+            if [[ "${words[6]}" == <-> ]]; then
+              (( CURRENT >= 9 )) || return 0
+              caa_mode=tuple
+            else
+              for (( index = 6; index < CURRENT; index++ )); do
+                case "${words[index]}" in
+                  --bundle|--bundle=*) caa_mode=bundle;;
+                  --all) caa_mode=all;;
+                esac
+              done
+            fi
+            if [[ "$caa_mode" == bundle && "${words[CURRENT-1]}" == --bundle ]]; then
+              _values 'CAA bundle' $dns_caa_bundles
+              return
+            fi
+            if [[ -z "$caa_mode" ]]; then
+              caa_options=("${(@M)caa_options:#--(bundle|all):*}")
+            else
+              caa_options=("${(@)caa_options:#--all:*}")
+              [[ "$caa_mode" == bundle ]] || caa_options=("${(@)caa_options:#--bundle:*}")
+            fi
+          fi
+          case "${words[CURRENT-1]}" in --zone|--comment|--tag|--tags|--requested-by|--bundle) return 0;; esac
+          for (( index = 6; index < CURRENT; index++ )); do
+            case "${words[index]}" in
+              --zone|--zone=*) caa_options=("${(@)caa_options:#--zone:*}");;
+              --rrset|--force) caa_options=("${(@)caa_options:#--(rrset|force):*}");;
+            esac
+          done
+          _describe -t options 'CAA option' caa_options
 		  return
 		fi
         case "$subcommand" in
@@ -1236,6 +1268,12 @@ _cf() {
             case "${words[dns_type_position]:u}" in
               DUMMY) dns_option_start=6;;
               MX) dns_option_start=$((dns_type_position + 3)); boolean_values=(false);;
+              CAA)
+                boolean_values=(false)
+                if [[ "${words[dns_type_position+1]}" == <-> ]]; then
+                  dns_option_start=$((dns_type_position + 4))
+                fi
+                ;;
               A|AAAA|CNAME) ;;
               *) boolean_values=(false);;
             esac
@@ -1266,7 +1304,16 @@ _cf() {
 			elif (( CURRENT == 7 )) && [[ "${words[5]}" == <-> && "${words[6]:u}" == "IN" ]]; then
 			  _values 'DNS record type' CAA
             elif (( CURRENT >= 5 )); then
-              if (( CURRENT == 6 )) || [[ "${words[6]}" == -* ]]; then
+              local caa_type=5
+              if [[ "${words[5]:u}" == IN ]]; then
+                caa_type=6
+              elif [[ "${words[5]}" == <-> && "${words[6]:u}" == IN ]]; then
+                caa_type=7
+              fi
+              if [[ "${words[caa_type]:u}" == CAA ]] && { (( caa_type > 5 )) || [[ "${words[caa_type+1]}" == <-> ]]; }; then
+                (( CURRENT >= caa_type + 4 )) || return 0
+                dns_delete_options=("${(@)dns_delete_options:#--include-subdomains:*}")
+              elif (( CURRENT == 6 )) || [[ "${words[6]}" == -* ]]; then
                 [[ "${words[CURRENT-1]}" != --content && "${words[CURRENT]}" != --content=* ]] || return 0
                 [[ "${words[CURRENT-1]}" != --priority && "${words[CURRENT]}" != --priority=* ]] || return 0
                 for (( index = 6; index < CURRENT; index++ )); do
@@ -1330,6 +1377,23 @@ _cf() {
         case "${words[CURRENT]}" in --prefix=*|--host=*|--tag=*|--url=*) return 0;; esac
         if (( CURRENT == 4 )) && [[ -n "${CF_ZONE_ID:-}" ]]; then
           compadd -- "$CF_ZONE_ID"
+        fi
+        local purge_selector="" purge_zone=""
+        for (( index = 4; index < CURRENT; index++ )); do
+          word="${words[index]}"
+          case "${word%%=*}" in
+            --prefix|--host|--tag|--url) purge_selector="${word%%=*}";;
+            --zone) purge_zone=1;;
+            -*) continue;;
+            *) purge_zone=1; continue;;
+          esac
+          [[ "$word" == *=* ]] || (( index++ ))
+        done
+        [[ -z "$purge_zone" ]] || cache_purge_options=("${(@)cache_purge_options:#--zone:*}")
+        if [[ -n "$purge_selector" ]]; then
+          for candidate in --prefix --host --tag --url; do
+            [[ "$candidate" == "$purge_selector" ]] || cache_purge_options=("${(@)cache_purge_options:#${candidate}:*}")
+          done
         fi
         _describe -t options 'cache purge option' cache_purge_options
       elif [[ "${words[3]}" == rules || "${words[3]}" == rule ]]; then

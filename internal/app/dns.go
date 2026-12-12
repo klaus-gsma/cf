@@ -859,7 +859,7 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 	}
 	args = normalizedArgs
 	if len(args) < 3 {
-		return options, failf("Usage: cf dns <add|set> <fqdn> [<ttl>] [IN] <type> <content> [options]")
+		return options, failf("Usage: cf dns <add|set> <fqdn> [[<ttl>] IN] <type> <content> [options]")
 	}
 	inlineTTL := ""
 	options.name, args = args[0], args[1:]

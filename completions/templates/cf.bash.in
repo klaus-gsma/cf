@@ -746,20 +746,49 @@ _cf() {
 		  _cf_complete_words "$dns_caa_actions" "$current"
 		  return
 		fi
-		action="${COMP_WORDS[3]:-}"
-		if [[ "$previous" == "--bundle" ]]; then
-		  _cf_complete_words "$dns_caa_bundles" "$current"
-		  return
-		fi
-		case "$action" in
-		  add|create) dns_flags="$dns_caa_add_flags";;
-		  get|list|ls|show) dns_flags="$dns_caa_get_flags";;
-		  delete|del|rm|remove) dns_flags="$dns_caa_delete_flags";;
-		  *) return;;
-		esac
-		if [[ "$current" == -* || "$COMP_CWORD" -ge 5 ]]; then
-		  _cf_complete_words "$dns_flags" "$current"
-		fi
+        # The owner must precede options. A literal CAA tuple, --bundle
+        # and --all are alternative ways to choose the records.
+        (( COMP_CWORD >= 5 )) || return 0
+        action="${COMP_WORDS[3]:-}"
+        case "$action" in
+          add|create) dns_flags="$dns_caa_add_flags";;
+          get|list|ls|show) dns_flags="$dns_caa_get_flags";;
+          delete|del|rm|remove) dns_flags="$dns_caa_delete_flags";;
+          *) return 0;;
+        esac
+        local caa_mode="" caa_word
+        if [[ "$dns_flags" != "$dns_caa_get_flags" ]]; then
+          if [[ "${COMP_WORDS[5]:-}" =~ ^[0-9]+$ ]]; then
+            (( COMP_CWORD >= 8 )) || return 0
+            caa_mode=tuple
+          else
+            for caa_word in "${COMP_WORDS[@]:5:COMP_CWORD-5}"; do
+              case "$caa_word" in
+                --bundle|--bundle=*) caa_mode=bundle;;
+                --all) caa_mode=all;;
+              esac
+            done
+          fi
+          if [[ "$caa_mode" == bundle && "$previous" == --bundle ]]; then
+            _cf_complete_words "$dns_caa_bundles" "$current"
+            return
+          fi
+          if [[ -z "$caa_mode" ]]; then
+            dns_flags="--bundle"
+            case "$action" in delete|del|rm|remove) dns_flags="$dns_flags --all";; esac
+          else
+            dns_flags="${dns_flags/ --all/}"
+            [[ "$caa_mode" == bundle ]] || dns_flags="${dns_flags/ --bundle/}"
+          fi
+        fi
+        case "$previous" in --zone|--comment|--tag|--tags|--requested-by|--bundle) return 0;; esac
+        for caa_word in "${COMP_WORDS[@]:5:COMP_CWORD-5}"; do
+          case "$caa_word" in
+            --zone|--zone=*) dns_flags="${dns_flags/--zone/}";;
+            --rrset|--force) dns_flags="${dns_flags/ --rrset/}"; dns_flags="${dns_flags/ --force/}";;
+          esac
+        done
+        _cf_complete_words "$dns_flags" "$current"
 		return
 	  fi
       if [[ "$COMP_CWORD" -eq 4 ]]; then
@@ -785,6 +814,13 @@ _cf() {
         case "$dns_write_type" in
           DUMMY) dns_option_start=5;;
           MX) dns_option_start=$((dns_type_position + 3)); boolean_values=false;;
+          CAA)
+            boolean_values=false
+            # A quoted presentation string is already a complete value.
+            if [[ "${COMP_WORDS[dns_type_position+1]:-}" =~ ^[0-9]+$ ]]; then
+              dns_option_start=$((dns_type_position + 4))
+            fi
+            ;;
           A|AAAA|CNAME) ;;
           *) boolean_values=false;;
         esac
@@ -813,7 +849,16 @@ _cf() {
         _cf_complete_words "$dns_get_flags" "$current"
       elif [[ ( "$subcommand" == "delete" || "$subcommand" == "del" || "$subcommand" == "rm" || "$subcommand" == "remove" ) \
         && ( "$current" == -* || "$COMP_CWORD" -ge 5 ) ]]; then
-        if [[ "$COMP_CWORD" -eq 5 || "${COMP_WORDS[5]:-}" == -* ]]; then
+        local caa_type=4
+        if [[ "${COMP_WORDS[4]:-}" == [Ii][Nn] ]]; then
+          caa_type=5
+        elif [[ "${COMP_WORDS[4]:-}" =~ ^[0-9]+$ && "${COMP_WORDS[5]:-}" == [Ii][Nn] ]]; then
+          caa_type=6
+        fi
+        if [[ "${COMP_WORDS[caa_type]:-}" == [Cc][Aa][Aa] ]] && { (( caa_type > 4 )) || [[ "${COMP_WORDS[caa_type+1]:-}" =~ ^[0-9]+$ ]]; }; then
+          (( COMP_CWORD >= caa_type + 4 )) || return 0
+          dns_delete_flags="${dns_delete_flags/ --include-subdomains/}"
+        elif [[ "$COMP_CWORD" -eq 5 || "${COMP_WORDS[5]:-}" == -* ]]; then
           local dns_delete_type i
           dns_delete_type="$(printf '%s' "${COMP_WORDS[4]:-}" | tr '[:lower:]' '[:upper:]')"
           [[ "$previous" != --content && "$current" != --content=* ]] || return 0
@@ -886,6 +931,29 @@ _cf() {
           zone_prefix="--zone="
           zone_value="${current#*=}"
         elif [[ "$previous" != --zone ]]; then
+          local purge_selector="" purge_zone="" purge_skip=0 purge_i purge_word
+          for ((purge_i = 3; purge_i < COMP_CWORD; purge_i++)); do
+            purge_word="${COMP_WORDS[purge_i]}"
+            if (( purge_skip )); then
+              [[ "$purge_word" == = ]] || purge_skip=0
+              continue
+            fi
+            # Readline can split a single URL at colons and equals signs.
+            case "$purge_word" in :|=|'@') purge_skip=1; continue;; esac
+            case "${purge_word%%=*}" in
+              --prefix|--host|--tag|--url) purge_selector="${purge_word%%=*}";;
+              --zone) purge_zone=1;;
+              -*) continue;;
+              *) purge_zone=1; continue;;
+            esac
+            [[ "$purge_word" == *=* ]] || purge_skip=1
+          done
+          [[ -z "$purge_zone" ]] || cache_purge_flags="${cache_purge_flags/--zone/}"
+          if [[ -n "$purge_selector" ]]; then
+            for candidate in --prefix --host --tag --url; do
+              [[ "$candidate" == "$purge_selector" ]] || cache_purge_flags="${cache_purge_flags/$candidate/}"
+            done
+          fi
           _cf_complete_words "$cache_purge_flags" "$current"
           [[ "$COMP_CWORD" -eq 3 ]] || return 0
         fi

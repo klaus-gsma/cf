@@ -301,7 +301,7 @@ func TestDNSCompletionIncludesAddAttributionAndImportExtensions(t *testing.T) {
 			"__cf_go_dns_caa_action_is add create delete del rm remove' -l dry-run",
 			"__cf_go_dns_delete_options_position' -l yes",
 			"__cf_go_dns_backup_options_position' -l file -r -F",
-			"__cf_go_dns_caa_action_is delete del rm remove' -l all",
+			"__cf_go_dns_caa_selector all delete del rm remove' -l all",
 		},
 	}
 	for kind, fragments := range checks {

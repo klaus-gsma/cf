@@ -1151,13 +1151,15 @@ cf dns caa list example.com
 cf dns caa remove example.com 0 issue amazontrust.com --yes
 ```
 
-The generic `dns add` and `dns remove` commands accept BIND zone-file field
-order. `IN` and an inline TTL are optional for direct additions:
+The generic `dns add`, `dns set` and `dns remove` commands accept CAA records
+in BIND field order. You can omit `IN` when there is no inline TTL.
+If you specify a TTL before the type, follow it with `IN`.
 
 ```bash
 cf dns add example.com. CAA 0 issue "amazontrust.com"
 cf dns add example.com. IN CAA 0 issuewild "awstrust.com"
 cf dns add example.com. 300 IN CAA 0 issue "amazonaws.com"
+cf dns set example.com. 300 IN CAA 0 issue "amazonaws.com" --dry-run
 cf dns remove example.com. CAA 0 issue "amazontrust.com" --yes
 ```
 

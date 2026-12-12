@@ -697,6 +697,11 @@ for purge_flag in --prefix --tag --host --url --dry-run --json; do
   [[ " ${COMPREPLY[*]} " == *" $purge_flag "* ]] || fail "missing cache purge completion: $purge_flag"
 done
 [[ " ${COMPREPLY[*]} " != *' --expression '* ]] || fail "cache purge offered cache rule flags"
+COMP_WORDS=(cf cache purge --url = https : //example.com/ --)
+COMP_CWORD=8
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --zone '* && " ${COMPREPLY[*]} " == *' --url '* && " ${COMPREPLY[*]} " != *' --host '* ]] \
+  || fail "cache purge mistook a split URL for a zone"
 for purge_flag in --prefix --tag; do
   COMP_WORDS=(cf cache purge example.com "$purge_flag" "")
   COMP_CWORD=5

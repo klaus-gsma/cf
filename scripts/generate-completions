@@ -771,11 +771,14 @@ def fish_completions(spec: dict[str, Any]) -> str:
                 description=resource["description"],
             )
         )
-    lines.extend(fish_options(
-        spec, "cache_purge", "__cf_cache_purge",
-        argument_forms={"--zone", "--host", "--prefix", "--tag", "--url"},
-        candidate_forms={"--zone": "$CF_ZONE_ID"},
-    ))
+    purge_values = {"--zone", "--host", "--prefix", "--tag", "--url"}
+    for option in spec["option_groups"]["cache_purge"]:
+        flag = option["forms"][0]
+        condition = "__cf_cache_purge" + (f" {flag}" if flag in purge_values else "")
+        lines.extend(fish_options(
+            spec, "cache_purge", condition, include_forms=set(option["forms"]),
+            argument_forms=purge_values, candidate_forms={"--zone": "$CF_ZONE_ID"},
+        ))
     lines.append(fish_complete_line(
         '__cf_cache_purge; and test (count (commandline -opc)) -eq 3; and set -q CF_ZONE_ID',
         candidates="$CF_ZONE_ID", description="Configured default zone",

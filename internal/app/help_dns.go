@@ -36,7 +36,7 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns add <fqdn> [<ttl>] IN <type> <content> [options]",
 				"cf dns add <fqdn> MX <priority> <mail-server> [options]",
 				"cf dns add <fqdn> [<ttl>] IN MX <priority> <mail-server> [options]",
-				"cf dns add <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [options]",
+				"cf dns add <fqdn> [[<ttl>] IN] CAA <flags> <tag> <value> [options]",
 			},
 			Options: []helpOption{proxy, ttl, comment, tag, tags, zone, requestedBy, rrset, force, dryRun},
 			Details: dnsWriteArgumentsHelp + "\n\n" +
@@ -75,7 +75,7 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns set <fqdn> [<ttl>] IN <type> <content> [options]",
 				"cf dns set <fqdn> MX <priority> <mail-server> [options]",
 				"cf dns set <fqdn> [<ttl>] IN MX <priority> <mail-server> [options]",
-				"cf dns set <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [options]",
+				"cf dns set <fqdn> [[<ttl>] IN] CAA <flags> <tag> <value> [options]",
 			},
 			Options: []helpOption{proxy, ttl, comment, tag, tags, zone, dryRun},
 			Details: dnsWriteArgumentsHelp + "\n\n" +
@@ -132,7 +132,7 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns delete <fqdn> TXT [--zone <zone>] [--dry-run]",
 				"cf dns delete <fqdn> <type> --content <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]",
 				"cf dns delete <fqdn> MX --content <mail-server> [--priority <0..65535>] [options]",
-				"cf dns delete <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]",
+				"cf dns delete <fqdn> [[<ttl>] IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]",
 			},
 			Options: []helpOption{
 				zone,

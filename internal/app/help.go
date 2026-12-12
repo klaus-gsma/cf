@@ -168,7 +168,7 @@ func addGoDNSUsage(text, command string) string {
 	if strings.Contains(text, sharedDeleteLine) {
 		text = strings.Replace(text, sharedDeleteLine, goDeleteLine, 1)
 	}
-	bindCAADeleteLine := "  " + command + " dns remove <fqdn> [<ttl>] [IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]\n"
+	bindCAADeleteLine := "  " + command + " dns remove <fqdn> [[<ttl>] IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]\n"
 	contentDeleteLines := "  " + command + " dns delete <fqdn> <type> --content <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]\n" +
 		"  " + command + " dns delete <fqdn> MX --content <mail-server> [--priority <0..65535>] [options]\n"
 	spfLine := "  " + command + " dns spf <add|remove> <fqdn> <term> [--zone <zone>] [--dry-run]\n"
@@ -178,7 +178,8 @@ func addGoDNSUsage(text, command string) string {
 	bindLine := "  " + command + " dns add <fqdn> [<ttl>] IN <type> <content> [options]\n"
 	mxLines := "  " + command + " dns add <fqdn> [[<ttl>] IN] MX <priority> <mail-server> [options]\n" +
 		"  " + command + " dns set <fqdn> [[<ttl>] IN] MX <priority> <mail-server> [options]\n"
-	bindCAALine := "  " + command + " dns add <fqdn> [<ttl>] [IN] CAA <flags> <tag> <value> [options]\n"
+	bindCAALine := "  " + command + " dns add <fqdn> [[<ttl>] IN] CAA <flags> <tag> <value> [options]\n" +
+		"  " + command + " dns set <fqdn> [[<ttl>] IN] CAA <flags> <tag> <value> [options]\n"
 	importLine := "  " + command + " dns import [file|-] [--zone <zone>] [--proxy|--no-proxy|--proxied true|false] [--comment <text>] [--requested-by 'Full Name <email>'] [--tag <tag>] [--tags <a,b,c>] [--rrset|--force|--replace-rrset] [--dry-run] [--yes]\n"
 	backupLine := "  " + command + " dns backup <zone-or-host> [--zone <zone>] [--file [path]]\n"
 	if strings.Contains(text, bindLine) {

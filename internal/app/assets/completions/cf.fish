@@ -27,7 +27,31 @@ end
 
 function __cf_cache_purge
     set -l tokens (commandline -opc)
-    test (count $tokens) -ge 3; and test "$tokens[2]" = cache; and test "$tokens[3]" = purge
+    test "$tokens[2]" = cache; and test "$tokens[3]" = purge; or return 1
+    test (count $argv) -gt 0; or return 0
+    set -l value 0
+    for word in $tokens[4..-1]
+        if test "$value" -eq 1
+            set value 0
+            continue
+        end
+        set -l flag (string split -m1 -- = "$word")[1]
+        switch "$flag"
+            case --prefix --host --tag --url
+                test "$argv[1]" = --zone; or test "$argv[1]" = "$flag"; or return 1
+            case --zone
+                if test "$argv[1]" = --zone; and test "$tokens[-1]" != --zone
+                    return 1
+                end
+            case '-*'
+                continue
+            case '*'
+                test "$argv[1]" != --zone; or return 1
+                continue
+        end
+        test "$word" != "$flag"; or set value 1
+    end
+    return 0
 end
 
 function __cf_api_target_position
@@ -329,12 +353,23 @@ function __cf_dns_options_position
             set -l last_content_position (math $type_position + 1)
             if test "$token_count" -ge "$type_position"; and test (string upper -- "$tokens[$type_position]") = MX
                 set last_content_position (math $type_position + 2)
+            else if test "$token_count" -ge "$last_content_position"; and test (string upper -- "$tokens[$type_position]") = CAA; and string match -qr '^[0-9]+$' -- "$tokens[$last_content_position]"
+                set last_content_position (math $type_position + 3)
             end
             test "$token_count" -ge "$last_content_position"
         case get
             test "$token_count" -ge 4
-		case delete del rm remove
-            test "$token_count" -ge 4
+        case delete del rm remove
+            test "$token_count" -ge 4; or return 1
+            set -l type_position (__cf_dns_write_type_position $tokens)
+            set -l first (math $type_position + 1)
+            if test "$token_count" -ge "$type_position"; and test (string upper -- "$tokens[$type_position]") = CAA
+                if test "$type_position" -gt 5; or string match -qr '^[0-9]+$' -- "$tokens[$first]"
+                    test "$argv[1]" != subdomains; and test "$token_count" -ge (math $type_position + 3)
+                    return
+                end
+            end
+            return 0
         case '*'
             return 1
     end
@@ -578,11 +613,11 @@ complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'rule' -d 'Alias for rules'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'wordpress' -d 'Manage WordPress HTML caching'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'wp' -d 'Alias for wordpress'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l zone -r -a '$CF_ZONE_ID' -d 'Zone ID or name'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l prefix -r -d 'Hostname and path prefix to purge (repeatable)'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l host -r -d 'Hostname to purge (repeatable)'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l tag -r -d 'Cache tag to purge (repeatable)'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l url -r -d 'Full URL to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge --zone' -l zone -r -a '$CF_ZONE_ID' -d 'Zone ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge --prefix' -l prefix -r -d 'Hostname and path prefix to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge --host' -l host -r -d 'Hostname to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge --tag' -l tag -r -d 'Cache tag to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge --url' -l url -r -d 'Full URL to purge (repeatable)'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -s n -l dry-run -d 'Preview the purge request'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l json -d 'JSON output'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -s h -l help -d 'Show purge help'
@@ -775,11 +810,11 @@ complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from ad
 
 function __cf_go_dns_delete_options_position
     set -l tokens (commandline -opc)
-    test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and contains -- "$tokens[3]" delete del rm remove
+    contains -- "$tokens[3]" delete del rm remove; and __cf_dns_options_position $argv
 end
 
 function __cf_dns_delete_subdomains_position
-    __cf_go_dns_delete_options_position; or return 1
+    __cf_go_dns_delete_options_position subdomains; or return 1
     not string match -qr '^--(content|priority)(=|$)' -- (commandline -opc)
 end
 
@@ -819,7 +854,23 @@ end
 
 function __cf_go_dns_caa_action_is
     set -l tokens (commandline -opc)
-    test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv
+    test (count $tokens) -ge 5; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv; or return 1
+    contains -- "$tokens[4]" get list ls show; and return 0
+    test (count $tokens) -gt 5; or return 1
+    if string match -qr '^[0-9]+$' -- "$tokens[6]"
+        test (count $tokens) -ge 8
+        return
+    end
+    string match -qr '^--(bundle(=|$)|all$)' -- $tokens[6..-1]
+end
+
+function __cf_go_dns_caa_selector
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 5; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv[2..-1]; or return 1
+    test (count $tokens) -gt 5; or return 0
+    string match -qr '^[0-9]+$' -- "$tokens[6]"; and return 1
+    contains -- --all $tokens[6..-1]; and return 1
+    test "$argv[1]" = bundle; or not string match -qr '^--bundle(=|$)' -- $tokens[6..-1]
 end
 
 function __cf_dns_spf_position
@@ -846,12 +897,12 @@ complete -c cf -n '__cf_go_dns_caa_action_is add create' -l comment -r -d 'Recor
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l tag -r -d 'Record metadata tag'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l tags -r -d 'Comma-separated record metadata tags'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l requested-by -r -d 'Requester as Full Name <email>'
-complete -c cf -n '__cf_go_dns_caa_action_is add create delete del rm remove' -l bundle -r -a 'aws digicert google letsencrypt sectigo' -d 'Built-in CAA issuer bundle'
+complete -c cf -n '__cf_go_dns_caa_selector bundle add create delete del rm remove' -l bundle -r -a 'aws digicert google letsencrypt sectigo' -d 'Built-in CAA issuer bundle'
 complete -c cf -n '__cf_go_dns_caa_action_is add create delete del rm remove' -l dry-run -d 'Preview DNS changes without writing'
-complete -c cf -n '__cf_go_dns_caa_action_is add create' -l rrset -d 'Add a distinct RRset member without prompting'
-complete -c cf -n '__cf_go_dns_caa_action_is add create' -l force -d 'Skip duplicate records'
+complete -c cf -n '__cf_go_dns_caa_action_is add create; and not __fish_seen_argument -l rrset -l force' -l rrset -d 'Add a distinct RRset member without prompting'
+complete -c cf -n '__cf_go_dns_caa_action_is add create; and not __fish_seen_argument -l rrset -l force' -l force -d 'Skip duplicate records'
 complete -c cf -n '__cf_go_dns_caa_action_is get list ls show delete del rm remove' -l zone -r -d 'Zone ID or name'
-complete -c cf -n '__cf_go_dns_caa_action_is delete del rm remove' -l all -d 'Delete every CAA record at the owner'
+complete -c cf -n '__cf_go_dns_caa_selector all delete del rm remove' -l all -d 'Delete every CAA record at the owner'
 complete -c cf -n '__cf_go_dns_caa_action_is delete del rm remove' -l yes -d 'Delete without confirmation'
 complete -c cf -n '__cf_go_dns_caa_action_is delete del rm remove' -s f -l force -d 'Delete without confirmation'
 complete -c cf -n '__cf_go_dns_import_file_position' -F -d 'Zone file'
