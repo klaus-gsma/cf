@@ -45,22 +45,16 @@ func parseAIGOptions(args []string, valueFlags, confirmationFlags string) (aigOp
 			o.yes = true
 			continue
 		}
-		name, value, hasValue := strings.Cut(arg, "=")
+		name, _, _ := strings.Cut(arg, "=")
 		if name == "--account-id" {
 			name = "--account"
 		}
 		if name != "--account" && !strings.Contains(allowed, " "+name+" ") {
 			return o, failf("Unknown aig option: %s", arg)
 		}
-		if !hasValue {
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
-				return o, failf("%s requires a value.", name)
-			}
-			i++
-			value = args[i]
-		}
-		if strings.TrimSpace(value) == "" {
-			return o, failf("%s requires a non-empty value.", name)
+		value, err := requiredOptionValue(args, &i)
+		if err != nil {
+			return o, err
 		}
 		if _, exists := o.values[name]; exists {
 			return o, failf("%s was specified more than once.", name)
@@ -127,12 +121,9 @@ func (a *App) runAIGTopup(args []string) error {
 	if len(o.args) != 0 {
 		return failf("Run %s aig topup without positional arguments. Enter the amount on the AI Gateway credits page.", helpCommandName)
 	}
-	account, err := a.resolveAccount(a.ctx, o.account)
+	account, err := a.resolveLocalAccount(o.account)
 	if err != nil {
 		return err
-	}
-	if !isHexID(account.ID) {
-		return failf("Cloudflare returned an invalid account ID for the AI Gateway dashboard.")
 	}
 	target := aigDashboardURL(account.ID) + "/credits"
 	const steps = "Select Top-up credits.\nEnter the amount, review the payment method and 5% fee, then select Confirm and pay."

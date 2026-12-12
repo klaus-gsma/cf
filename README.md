@@ -82,8 +82,9 @@ cf use
 cf use --clear
 ```
 
-Account names are resolved through `GET /accounts`; a 32-character account ID
-can be selected directly. `cf use` updates `CF_ACCOUNT_ID` in the configured
+You can show or clear the selection and save a 32-character account ID without
+API credentials. Selecting a name requires credentials for `GET /accounts`.
+`cf use` updates `CF_ACCOUNT_ID` in the configured
 dotenv file while preserving unrelated settings. An explicitly exported
 `CF_ACCOUNT_ID` takes precedence over the saved selection.
 
@@ -182,12 +183,15 @@ cf aig usage --group day --start 2026-09-01T00:00:00Z --end 2026-10-01T00:00:00Z
 cf aig auto-topup
 ```
 
-All commands accept `--account <name|id>` and `--json`, using the same saved
-account and credentials as other commands. The billing commands also work
+All commands accept `--account <name|id>` and `--json`. The billing commands also work
 under `cf aig billing`, which defaults to `balance`.
 
 Credit purchases require a Cloudflare dashboard session. Run `cf aig topup`
 to open the selected account's AI Gateway credits page in your default browser.
+You can open it without API credentials by passing `--account <account-id>`,
+setting `CF_ACCOUNT_ID`, or saving the ID with `cf use <account-id>`. Account
+names and automatic account discovery still require API credentials.
+
 Select **Top-up credits**, enter the amount, then select
 **Confirm and pay**. Cloudflare adds a 5% fee to the credit amount. [Cloudflare Unified Billing](https://developers.cloudflare.com/ai-gateway/features/unified-billing/#load-credits)
 

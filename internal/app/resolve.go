@@ -112,6 +112,30 @@ func (a *App) fetchAccounts(ctx context.Context) ([]accountRef, error) {
 	return accounts, nil
 }
 
+// Local commands can use an ID directly, but must authenticate before looking
+// up a name or discovering the only visible account.
+func (a *App) resolveLocalAccount(hint string) (accountRef, error) {
+	if hint == "" {
+		hint = a.env.Get("CF_ACCOUNT_ID")
+	}
+	if isHexID(hint) {
+		id := strings.ToLower(hint)
+		return accountRef{ID: id, Name: id}, nil
+	}
+	if a.auth.mode == authNone {
+		return accountRef{}, failf("Supply a 32-character Cloudflare account ID or save one with %s use <account-id>. Account names and automatic discovery require API credentials (CF_API_TOKEN or a Global API Key and email).", helpCommandName)
+	}
+	account, err := a.resolveAccount(a.ctx, hint)
+	if err != nil {
+		return accountRef{}, err
+	}
+	if !isHexID(account.ID) {
+		return accountRef{}, failf("Cloudflare returned an invalid account ID.")
+	}
+	account.ID = strings.ToLower(account.ID)
+	return account, nil
+}
+
 func (a *App) resolveAccount(ctx context.Context, hint string) (accountRef, error) {
 	if hint == "" {
 		hint = a.env.Get("CF_ACCOUNT_ID")
@@ -567,14 +591,13 @@ func (a *App) runUse(args []string) error {
 	if strings.HasPrefix(args[0], "--") {
 		return failf("Unknown use argument: %s", args[0])
 	}
-	if len(args) != 1 {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		return failf("Usage: cf use <account-id|account-name>")
 	}
-	account, err := a.resolveAccount(a.ctx, args[0])
+	account, err := a.resolveLocalAccount(args[0])
 	if err != nil {
 		return err
 	}
-	account.ID = strings.ToLower(account.ID)
 	if account.Name == account.ID {
 		if name := a.cachedAccountName(account.ID); name != "" {
 			account.Name = name

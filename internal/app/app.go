@@ -50,7 +50,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 
 	// R2's S3-compatible API uses separate SigV4 access credentials. Do not
 	// require or attach Cloudflare REST API authentication for that command.
-	required := !isOfflineCommand(args) && !isScopedUsageOnlyCommand(args) && args[0] != "r2" && !tokenFileVerificationRequested(args)
+	required := !allowsOptionalAuth(args) && !isScopedUsageOnlyCommand(args) && args[0] != "r2" && !tokenFileVerificationRequested(args)
 	auth, authErr := configureAuth(env, required)
 	if authErr != nil {
 		return a.report(authErr)
@@ -92,7 +92,14 @@ func (a *App) debugf(format string, args ...any) {
 	}
 }
 
-func isOfflineCommand(args []string) bool {
+func allowsOptionalAuth(args []string) bool {
+	// These commands need credentials only if they have to look up an account.
+	if len(args) > 0 && args[0] == "use" {
+		return true
+	}
+	if len(args) > 1 && args[0] == "aig" {
+		return args[1] == "topup" || (args[1] == "billing" && len(args) > 2 && args[2] == "topup")
+	}
 	if len(args) > 0 && (args[0] == "completion" || args[0] == "completions" || args[0] == "__complete") {
 		return true
 	}

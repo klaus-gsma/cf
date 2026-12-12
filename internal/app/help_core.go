@@ -162,8 +162,9 @@ Destinations:
 		"use": {
 			Summary: "Show, select, or clear the default Cloudflare account.",
 			Usage:   []string{"cf use", "cf use <account-id|account-name>", "cf use --clear"},
-			Details: `With no argument, prints the current selection. Names are resolved through
-GET /accounts; a 32-character account ID can be selected directly.
+			Details: `With no argument, prints the current selection. Showing or clearing it and
+selecting a 32-character account ID work without API credentials.
+Account names require credentials for GET /accounts.
 The selection is saved as CF_ACCOUNT_ID in the configured .env file, preserving
 other settings. CF_CONFIG_FILE selects another file. An explicitly exported
 CF_ACCOUNT_ID takes precedence over the saved value.`,

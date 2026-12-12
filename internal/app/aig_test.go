@@ -95,11 +95,57 @@ func TestAIGTopupOpensNamedAccount(t *testing.T) {
 	}
 }
 
+func TestLocalCommandsRequireAuthBeforeAccountLookup(t *testing.T) {
+	for _, test := range []struct {
+		args  []string
+		saved string
+	}{
+		{[]string{"aig", "topup"}, ""},
+		{[]string{"aig", "billing", "topup"}, "Saved name"},
+		{[]string{"aig", "topup", "--account", "Other account"}, testAccountID},
+		{[]string{"aig", "billing", "topup", "--account-id=not-an-id"}, testAccountID},
+		{[]string{"use", "Other account"}, testAccountID},
+	} {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
+			a, output, stderr, _ := newAIGTestApp(func(r request) (response, error) {
+				t.Fatalf("unauthenticated request to %s", r.URL)
+				return response{}, nil
+			})
+			a.auth, a.client.auth = authConfig{}, authConfig{}
+			a.env.values["CF_ACCOUNT_ID"] = test.saved
+			a.openURL = func(target string) error {
+				t.Fatalf("opened %s without resolving the requested account", target)
+				return nil
+			}
+			if code := a.report(a.dispatch(test.args)); code != 1 || output.Len() != 0 ||
+				!strings.Contains(stderr.String(), "32-character") || !strings.Contains(stderr.String(), "CF_API_TOKEN") {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, output, stderr)
+			}
+		})
+	}
+}
+
+func TestLocalCommandsRejectInvalidAccountIDsFromLookup(t *testing.T) {
+	for _, args := range [][]string{{"use", "Other"}, {"aig", "topup", "--account", "Other"}} {
+		a, _, _, _ := newAIGTestApp(func(request) (response, error) {
+			return aigResponse([]any{map[string]any{"id": "malformed", "name": "Other"}}), nil
+		})
+		a.openURL = func(target string) error {
+			t.Fatalf("opened %s with invalid ID", target)
+			return nil
+		}
+		if err := a.dispatch(args); err == nil || !strings.Contains(err.Error(), "invalid account ID") {
+			t.Fatalf("%v: expected invalid account ID, got %v", args, err)
+		}
+	}
+}
+
 func TestAIGInvalidInputMakesNoRequests(t *testing.T) {
 	for _, args := range [][]string{
 		{"topup", ""}, {"topup", "50.00", "--account", "Other account"},
 		{"billing", "topup", "--account", "Other account", "50.00"}, {"topup", "10", "20"},
 		{"topup", "--retry", "2"}, {"topup", "--account="}, {"topup", "--account"},
+		{"topup", "--account", "-y"}, {"topup", "--payment-method", "-y"},
 		{"topup", "--force"}, {"topup", "-f"}, {"balance", "--yes"}, {"topup-status", "in_test", "--yes"},
 		{"balance", "extra"}, {"balance", "--type", "all"}, {"topup-status", ""},
 		{"usage", "--group", "week"}, {"usage", "--start", "yesterday"}, {"usage", "--start", "20", "--end", "10"},

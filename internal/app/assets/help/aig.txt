@@ -21,6 +21,8 @@ account. Billing credits belong to the account, shared across its gateways.
 With no command, aig shows this help; aig billing defaults to balance.
 
 Top-ups:
+  With a 32-character account ID from --account, CF_ACCOUNT_ID or cf use,
+  topup needs no API credentials. Names and account discovery require them.
   topup opens the selected account's AI Gateway credits page in your default
   browser. Select Top-up credits, enter the amount, then select Confirm and pay.
   Cloudflare adds a 5% fee.

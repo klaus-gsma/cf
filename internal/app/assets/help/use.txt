@@ -5,6 +5,9 @@ Usage:
   cf use <account-id|account-name>
   cf use --clear
 
+Showing or clearing the selection and selecting a 32-character account ID
+work without API credentials. Account names require access to GET /accounts.
+
 The selection is stored as CF_ACCOUNT_ID in the configured .env file. Set
 CF_CONFIG_FILE to use another file. An explicitly exported CF_ACCOUNT_ID still
 takes precedence over the stored selection.

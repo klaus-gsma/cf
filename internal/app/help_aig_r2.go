@@ -117,7 +117,10 @@ Cloudflare validates the nested JSON schema of advanced fields.
 				{Forms: []string{"--payment-method"}, Value: "<id>", Description: "Accepted for compatibility. Review the payment method in the dashboard."},
 				{Forms: []string{"--yes", "-y"}, Description: "Accepted for compatibility. Confirm the purchase in the dashboard."},
 			},
-			Details: `The credits page opens in your default browser. Select Top-up credits,
+			Details: `With a 32-character account ID from --account, CF_ACCOUNT_ID or cf use,
+topup needs no API credentials. Names and account discovery require them.
+
+The credits page opens in your default browser. Select Top-up credits,
 enter the amount, then select Confirm and pay.
 Cloudflare adds a 5% credit-purchase fee.
 
