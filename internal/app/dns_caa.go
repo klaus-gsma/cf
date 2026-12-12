@@ -363,8 +363,9 @@ func normalizeDNSCAABindDeleteArguments(args []string) ([]string, bool) {
 		rdataStart = 4
 	}
 	if rdataStart >= 0 && len(args) > rdataStart {
-		firstRData := args[rdataStart]
-		if firstRData == "--zone" || strings.HasPrefix(firstRData, "--zone=") || firstRData == "--yes" || firstRData == "--force" || firstRData == "-f" || firstRData == "--include-subdomains" {
+		option, _, _ := strings.Cut(args[rdataStart], "=")
+		switch option {
+		case "--zone", "--yes", "--force", "-f", "--dry-run", "--include-subdomains", "--content", "--priority":
 			return nil, false
 		}
 	}

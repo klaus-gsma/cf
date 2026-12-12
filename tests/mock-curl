@@ -422,6 +422,36 @@ case "${MOCK_CURL_SCENARIO:-json}" in
       body="$(jq -cn --arg id "$record_id" '{success:true,errors:[],messages:[],result:{id:$id}}')"
     fi
     ;;
+  dns-delete-txt-picker)
+    if [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef/dns_records?'* && "$url" == *'type=TXT'* ]]; then
+      if [[ "$url" == *'&page=2&'* ]]; then
+        body='{"success":true,"result":[{"id":"txt-c","type":"TXT","name":"example.com","content":"verification=c","ttl":300}],"result_info":{"page":2,"per_page":100,"total_pages":2}}'
+      else
+        body='{"success":true,"result":[{"id":"txt-a","type":"TXT","name":"example.com","content":"verification=a","ttl":300},{"id":"txt-child","type":"TXT","name":"child.example.com","content":"child-value","ttl":300},{"id":"txt-b","type":"TXT","name":"example.com","content":"verification=b","ttl":300},{"id":"wrong-type","type":"A","name":"example.com","content":"192.0.2.1","ttl":300}],"result_info":{"page":1,"per_page":100,"total_pages":2}}'
+      fi
+    elif [[ "$method" == "DELETE" ]]; then
+      record_id="${url##*/}"
+      body="$(jq -cn --arg id "$record_id" '{success:true,result:{id:$id}}')"
+    else
+      echo "Unexpected TXT picker request: $method $url" >&2
+      exit 91
+    fi
+    ;;
+  dns-delete-mx-picker)
+    if [[ "$method" == "GET" && "$url" == *'/zones/0123456789abcdef0123456789abcdef/dns_records?'* && "$url" == *'type=MX'* ]]; then
+      if [[ "$url" == *'&page=2&'* ]]; then
+        body='{"success":true,"result":[{"id":"mx-secondary","type":"MX","name":"mail.example.com.","content":"mx.example.net","priority":20,"ttl":300},{"id":"mx-other","type":"MX","name":"other.example.com","content":"other-mx.example.net","priority":10,"ttl":300}],"result_info":{"page":2,"per_page":100,"total_pages":2}}'
+      else
+        body='{"success":true,"result":[{"id":"mx-primary","type":"MX","name":"MAIL.EXAMPLE.COM","content":"mx.example.net","priority":0,"ttl":300},{"id":"wrong-type","type":"A","name":"mail.example.com","content":"192.0.2.11","ttl":300}],"result_info":{"page":1,"per_page":100,"total_pages":2}}'
+      fi
+    elif [[ "$method" == "DELETE" ]]; then
+      record_id="${url##*/}"
+      body="$(jq -cn --arg id "$record_id" '{success:true,result:{id:$id}}')"
+    else
+      echo "Unexpected MX picker request: $method $url" >&2
+      exit 91
+    fi
+    ;;
   dns-cname-owned)
     if [[ "$method" == "GET" && "$url" == *'/zones?per_page=50&page=1'* ]]; then
       body='{"success":true,"errors":[],"messages":[],"result":[{"id":"0123456789abcdef0123456789abcdef","name":"example.com"},{"id":"abcdef0123456789abcdef0123456789","name":"other.test"}],"result_info":{"page":1,"total_pages":1}}'

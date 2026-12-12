@@ -902,20 +902,56 @@ Issuer identifiers follow the certificate authorities' current documentation:
 
 ## DNS deletion scope
 
-`dns delete NAME [NAME ...]` accepts multiple owner names. It checks every
-name before deleting any records, then prompts once for the combined set.
-If any name has no matching records, the command exits without deleting.
+`--dry-run` lists every matching record without opening the picker or
+deleting anything, even with `--yes`. Omit the type to match all types.
+An empty or whitespace-only owner or type (for example, an empty quoted
+shell variable) stops the command before lookup. Use `--content=--dry-run`
+to select a TXT record whose literal value is `--dry-run`.
+
+Use `dns delete NAME TYPE --content VALUE` to select one exact record and skip
+the picker. The selector requires one hostname, an explicit type, and a unique
+match. Add `--yes` for scripts that should skip the final confirmation.
+
+```bash
+cf dns delete www.example.com A --content 192.0.2.10 --yes
+cf dns delete example.com MX --content mx.example.net --priority 10 --yes
+cf dns delete example.com CAA --content '0 issue "letsencrypt.org"' --yes
+```
+
+For MX records, supply the mail server as `--content`. Use `--priority` (`0`
+through `65535`) to select a specific priority when several MX records use the
+same server. A selector that matches multiple records stops before deletion.
+Supply the full value for types with several fields, such as
+`--content '10 5 5223 chat.example.net'` for SRV. For a LOC record with no
+formatted content, supply the entire `data` object as JSON.
+[Cloudflare DNS record fields](https://developers.cloudflare.com/api/dns/records/methods/list/)
+
+When multiple matching records share a hostname and type, `dns delete` opens
+a picker in the terminal. For example, `cf dns delete example.com MX` shows
+the mail servers and their priorities, and `cf dns delete www.example.com A`
+shows the matching IPv4 addresses. Deleting by hostname without a type also
+opens the picker if any matched hostname has repeated records of one type.
+
+The picker lists the records in scope and starts with nothing selected. Use
+↑/↓ to move, Space to toggle, ←/→ to scroll long details, Enter to review,
+and Esc to cancel. Basic terminals use a numbered list. After confirmation,
+only selected records are deleted by ID.
+[Cloudflare DNS record fields](https://developers.cloudflare.com/api/dns/records/methods/list/) ·
+[Cloudflare Delete DNS Record API](https://developers.cloudflare.com/api/dns/records/methods/delete/)
+
+`dns delete NAME [NAME ...]` checks every requested owner before showing a
+picker or a confirmation prompt. If any owner has no matches, deletion stops.
 
 `dns delete NAME --include-subdomains` selects records at `NAME` and at every
 descendant owner name in the same zone. For example, deleting
 `a.example.com` this way includes `a.example.com` and
 `anything-else.a.example.com`, but not the sibling `b.example.com`. Supplying
 an optional record type applies that filter to both the requested owner and
-its descendants. The complete matched record set is shown by the normal
-confirmation prompt unless `--yes` is supplied; `--force` and its short form
-`-f` are equivalent aliases. `dns del` and `dns rm` are aliases for `dns delete`
-and accept the same confirmation options.
-Using the zone apex as `NAME` selects every DNS record in that zone.
+its descendants. When the picker is skipped, the confirmation shows the
+matches. Without `--content`, `--yes`, `--force`, and `-f` delete all matches
+without a prompt. `dns del` and `dns rm` accept the same options.
+Using the zone apex as `NAME` with `--include-subdomains` selects every DNS
+record in that zone that matches the optional type filter.
 DNS record pagination is fail-closed: page metadata must remain stable, each
 page is limited to the requested 100 records, and in-memory record operations
 stop at the documented default Enterprise account quota of one million records.

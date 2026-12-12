@@ -1,6 +1,7 @@
 package app
 
 func dnsCommandHelp() map[string]commandHelp {
+	dryRun := helpOption{Forms: []string{"--dry-run"}, Description: "Read the current records and show the proposed changes without writing or prompting."}
 	zone := helpOption{Forms: []string{"--zone"}, Value: "name|id", Description: "Select the zone explicitly; otherwise use CF_ZONE_ID or infer it from the owner name."}
 	proxy := helpOption{Forms: []string{"--proxied"}, Value: "true|false", Description: "Set proxy status for A, AAAA, or CNAME. Defaults to true except for the DNS-only defaults below."}
 	ttl := helpOption{Forms: []string{"--ttl"}, Value: "seconds|auto", Description: "Set the TTL (default: auto, API value 1); overrides an inline BIND TTL. Cloudflare validates numeric TTLs for the zone."}
@@ -98,31 +99,53 @@ func dnsCommandHelp() map[string]commandHelp {
 			},
 		},
 		"dns delete": {
-			Summary: "Delete DNS records at one or more owners, with optional type and descendant filters.",
+			Summary: "Delete DNS records by owner, type, or exact content.",
 			Aliases: []string{"del", "rm", "remove"},
 			Usage: []string{
 				"cf dns delete <fqdn> [<fqdn> ...] [<type>] [options]",
-				"cf dns delete <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f]",
+				"cf dns delete <fqdn> TXT [--zone <zone>] [--dry-run]",
+				"cf dns delete <fqdn> <type> --content <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]",
+				"cf dns delete <fqdn> MX --content <mail-server> [--priority <0..65535>] [options]",
+				"cf dns delete <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]",
 			},
 			Options: []helpOption{
 				zone,
 				{Forms: []string{"--include-subdomains"}, Description: "Include descendant owners in the same zone; the optional type filter applies to all matched owners."},
-				confirmDelete,
+				{Forms: []string{"--content"}, Value: "value", Description: "Match one record by its complete value at one owner and type. Also accepts --content=value."},
+				{Forms: []string{"--priority"}, Value: "0..65535", Description: "Match the MX priority as well as the mail server supplied with --content. Also accepts --priority=value."},
+				confirmDelete, dryRun,
 			},
 			Details: "Arguments:\n" +
 				"  fqdn  One or more exact owner hostnames to delete.\n" +
 				"  type  Optional record type; omit it to select every type at those owners.\n\n" +
-				"The complete matching record set is shown for confirmation before deletion.\n" +
+				"If the matches include multiple records of the same type at one hostname,\n" +
+				"a terminal picker lists all matches. One exact owner with an explicit\n" +
+				"TXT type also opens the picker for a single record. Use ↑/↓ to move,\n" +
+				"Space to toggle, Enter to review, and Esc to cancel. MX rows show their\n" +
+				"priorities. The final prompt confirms only the selected records.\n\n" +
+				"Without the picker, the confirmation shows all matching records.\n" +
 				"--include-subdomains matches the owner and its descendants, never siblings\n" +
 				"or another zone. Using the zone apex with this flag selects the whole zone.\n" +
 				"All names are checked before deletion; a missing match is an error.\n" +
-				"--yes, --force, and -f are equivalent.\n\n" +
+				"--yes, --force, and -f skip confirmation. Without --content, these flags\n" +
+				"delete every matching record. --dry-run skips the picker and lists all\n" +
+				"matches without deleting anything, even with --yes. Empty owner or type\n" +
+				"arguments are rejected.\n\n" +
+				"--content requires one exact owner and an explicit type. It skips the picker\n" +
+				"and requires a unique match. For MX, give the mail server as the value and\n" +
+				"add --priority to distinguish entries for the same server. For TXT, quoted\n" +
+				"chunks are joined before comparison, preserving case and spaces.\n\n" +
 				"The BIND-style CAA form deletes only the exact flags/tag/value tuple. It\n" +
 				"accepts an optional IN, or a TTL followed by IN. An inline TTL is ignored\n" +
 				"for matching; --include-subdomains is not supported for tuple deletion.\n\n" +
 				dnsRecordsDocsHelp,
 			Examples: []string{
 				"cf dns delete old.example.com A",
+				"cf dns delete example.com MX",
+				"cf dns delete old.example.com A --content 192.0.2.10 --yes",
+				"cf dns delete example.com MX --content mx.example.net --priority 10 --yes",
+				"cf dns delete example.com TXT",
+				"cf dns delete example.com TXT --content 'site-verification=old-token'",
 				"cf dns delete a.example.com b.example.com --yes",
 				"cf dns delete staging.example.com --include-subdomains --yes",
 				"cf dns remove example.com IN CAA 0 issue letsencrypt.org --yes",

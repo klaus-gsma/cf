@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -102,10 +103,8 @@ func normalizeDNSLookupName(value string) (string, error) {
 func canonicalDNSRecordContent(recordType, value string) string {
 	switch recordType {
 	case "A", "AAAA":
-		if address, err := netip.ParseAddr(value); err == nil {
-			if (recordType == "A" && address.Is4()) || (recordType == "AAAA" && address.Is6()) {
-				return address.String()
-			}
+		if address, err := canonicalDNSAddress(recordType, value); err == nil {
+			return address
 		}
 	case "CNAME":
 		return normalizeDNSName(value)
@@ -115,6 +114,14 @@ func canonicalDNSRecordContent(recordType, value string) string {
 		}
 	}
 	return value
+}
+
+func canonicalDNSAddress(recordType, value string) (string, error) {
+	address, err := netip.ParseAddr(value)
+	if err != nil || address.Zone() != "" || address.Is4() != (recordType == "A") {
+		return "", fmt.Errorf("invalid %s address %q", recordType, value)
+	}
+	return address.String(), nil
 }
 
 // Cloudflare may present a long TXT value as adjacent quoted character
@@ -312,6 +319,9 @@ func dnsRecordTotalPages(envelope map[string]any, requestedPage, itemCount int) 
 }
 
 func dnsTags(record map[string]any) string {
+	if tags, ok := record["tags"].([]string); ok {
+		return strings.Join(tags, ",")
+	}
 	raw, ok := record["tags"].([]any)
 	if !ok || len(raw) == 0 {
 		return ""
@@ -323,14 +333,50 @@ func dnsTags(record map[string]any) string {
 	return strings.Join(values, ",")
 }
 
+func dnsRecordPriority(record, data map[string]any) string {
+	if priority := stringValue(data["priority"]); priority != "" {
+		return priority
+	}
+	return stringValue(record["priority"])
+}
+
+func dnsMXRecordContent(record, data map[string]any) (target, priority string) {
+	content, _ := record["content"].(string)
+	target, _ = data["target"].(string)
+	priority = dnsRecordPriority(record, data)
+	if fields := strings.Fields(content); len(fields) == 2 {
+		if _, err := strconv.ParseUint(fields[0], 10, 16); err == nil {
+			content = fields[1]
+			if priority == "" && (target == "" || normalizeDNSName(target) == normalizeDNSName(content)) {
+				priority = fields[0]
+			}
+		}
+	}
+	if target == "" {
+		target = content
+	}
+	return target, priority
+}
+
 func dnsRecordLine(prefix string, record map[string]any) string {
 	line := ""
 	if prefix != "" {
 		line = prefix + " "
 	}
+	recordType, content := stringValue(record["type"]), stringValue(record["content"])
+	priority := ""
+	if strings.EqualFold(recordType, "MX") {
+		data, _ := mapValue(record["data"])
+		content, priority = dnsMXRecordContent(record, data)
+	} else if data, ok := mapValue(record["data"]); ok && len(data) > 0 && content == "" {
+		content = dnsDeletionRecordValue(record)
+	}
 	line += fmt.Sprintf("%s %s -> %s  id=%s  proxied=%s  ttl=%s",
-		stringValue(record["type"]), stringValue(record["name"]), stringValue(record["content"]),
+		recordType, stringValue(record["name"]), content,
 		stringValue(record["id"]), stringValue(record["proxied"]), stringValue(record["ttl"]))
+	if priority != "" {
+		line += "  priority=" + priority
+	}
 	if comment := stringValue(record["comment"]); comment != "" {
 		line += "  comment=" + comment
 	}
@@ -1355,42 +1401,121 @@ func (a *App) deleteDNSRecord(zoneID, recordID string) error {
 	return err
 }
 
+type dnsDeletion struct {
+	zoneID string
+	record map[string]any
+}
+
+func dnsDeletionHasRepeatedRRSet(planned []dnsDeletion) bool {
+	type rrset struct {
+		zoneID     string
+		owner      string
+		recordType string
+	}
+	seen := make(map[rrset]bool)
+	for _, item := range planned {
+		key := rrset{
+			zoneID:     item.zoneID,
+			owner:      normalizeDNSName(stringValue(item.record["name"])),
+			recordType: strings.ToUpper(stringValue(item.record["type"])),
+		}
+		if seen[key] {
+			return true
+		}
+		seen[key] = true
+	}
+	return false
+}
+
 func (a *App) runDNSDelete(args []string) error {
+	return a.runDNSDeleteMatching(args, true)
+}
+
+func (a *App) runDNSDeleteMatching(args []string, allowPicker bool) error {
 	if len(args) == 0 {
-		return failf("Usage: cf dns delete <fqdn> [<fqdn> ...] [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]")
+		return failf("Usage: cf dns delete <fqdn> [<fqdn> ...] [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f] [--dry-run]")
 	}
 	if caaArgs, ok := normalizeDNSCAABindDeleteArguments(args); ok {
 		return a.runDNSCAADelete(caaArgs)
 	}
 	var names []string
 	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		// A quoted empty shell variable must not turn a typed deletion into
+		// an untyped one. Validate before peeling off the optional type.
+		if strings.TrimSpace(normalizeDNSName(args[0])) == "" {
+			return failf("DNS record name or type cannot be empty.")
+		}
 		names = append(names, args[0])
 		args = args[1:]
 	}
 	recordType := ""
 	if len(names) > 1 && !strings.Contains(names[len(names)-1], ".") {
 		recordType = strings.ToUpper(names[len(names)-1])
+		if !dnsRecordTypePattern.MatchString(recordType) {
+			return failf("Invalid DNS record type %q.", recordType)
+		}
 		names = names[:len(names)-1]
 	}
 	zoneHint := a.env.Get("CF_ZONE_ID")
 	force := false
+	dryRun := false
 	includeSubdomains := false
+	content := ""
+	contentSpecified := false
+	var priority *uint16
 	var unknown []string
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
 		switch {
-		case arg == "--zone":
-			if len(args) == 0 {
-				return failf("--zone requires a value.")
+		case arg == "--dry-run":
+			dryRun = true
+		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
+			if arg == "--zone" {
+				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+					return failf("--zone requires a value.")
+				}
+				zoneHint, args = args[0], args[1:]
+			} else {
+				zoneHint = strings.TrimPrefix(arg, "--zone=")
 			}
-			zoneHint, args = args[0], args[1:]
-		case strings.HasPrefix(arg, "--zone="):
-			zoneHint = strings.TrimPrefix(arg, "--zone=")
+			if strings.TrimSpace(zoneHint) == "" {
+				return failf("--zone requires a non-empty zone name or ID.")
+			}
 		case arg == "--yes" || arg == "--force" || arg == "-f":
 			force = true
 		case arg == "--include-subdomains":
 			includeSubdomains = true
+		case arg == "--content" || strings.HasPrefix(arg, "--content="):
+			if contentSpecified {
+				return failf("--content may only be specified once.")
+			}
+			if arg == "--content" {
+				if len(args) == 0 || args[0] == "--dry-run" {
+					return failf("--content requires a value. Use --content=--dry-run to match the literal text.")
+				}
+				content, args = args[0], args[1:]
+			} else {
+				content = strings.TrimPrefix(arg, "--content=")
+			}
+			contentSpecified = true
+		case arg == "--priority" || strings.HasPrefix(arg, "--priority="):
+			if priority != nil {
+				return failf("--priority may only be specified once.")
+			}
+			value := strings.TrimPrefix(arg, "--priority=")
+			if arg == "--priority" {
+				if len(args) == 0 {
+					return failf("--priority requires a value from 0 to 65535.")
+				}
+				value, args = args[0], args[1:]
+			}
+			number, err := strconv.ParseUint(value, 10, 16)
+			if err != nil {
+				return failf("--priority must be an integer from 0 to 65535.")
+			}
+			parsed := uint16(number)
+			priority = &parsed
 		default:
 			unknown = append(unknown, arg)
 		}
@@ -1401,17 +1526,29 @@ func (a *App) runDNSDelete(args []string) error {
 	if len(names) == 0 {
 		return failf("At least one DNS record name is required.")
 	}
-	type deletion struct {
-		zoneID string
-		record map[string]any
+	if priority != nil && (!contentSpecified || recordType != "MX") {
+		return failf("--priority requires MX and --content.")
 	}
-	var planned []deletion
+	var selector dnsDeletionContentSelector
+	if contentSpecified {
+		if len(names) != 1 || !dnsRecordTypePattern.MatchString(recordType) {
+			return failf("--content requires exactly one DNS record name followed by an explicit record type.")
+		}
+		if includeSubdomains {
+			return failf("--content cannot be combined with --include-subdomains.")
+		}
+		var err error
+		selector, err = newDNSDeletionContentSelector(recordType, content, priority)
+		if err != nil {
+			return err
+		}
+	}
+	allowPicker = allowPicker && !contentSpecified && !force
+	pickTXT := allowPicker && len(names) == 1 && recordType == "TXT" && !includeSubdomains
+	var planned []dnsDeletion
 	seenIDs := make(map[string]bool)
 	for _, name := range names {
 		normalized := normalizeDNSName(name)
-		if normalized == "" {
-			return failf("DNS record name cannot be empty.")
-		}
 		zone, err := a.resolveZone(a.ctx, normalized, zoneHint)
 		if err != nil {
 			return err
@@ -1428,6 +1565,8 @@ func (a *App) runDNSDelete(args []string) error {
 		var records []map[string]any
 		if includeSubdomains {
 			records, err = a.fetchDNSRecordsByNameSuffix(a.ctx, zone.ID, normalized, recordType)
+		} else if contentSpecified || pickTXT {
+			records, err = a.fetchDNSRecordsByExactName(a.ctx, zone.ID, normalized, recordType)
 		} else {
 			records, err = a.fetchDNSRecords(a.ctx, zone.ID, normalized, recordType)
 		}
@@ -1447,11 +1586,19 @@ func (a *App) runDNSDelete(args []string) error {
 			if recordType != "" && !strings.EqualFold(stringValue(record["type"]), recordType) {
 				continue
 			}
+			if pickTXT {
+				if _, ok := record["content"].(string); !ok {
+					return failf("Cloudflare returned a TXT record without text content at %s.", normalized)
+				}
+			}
+			if contentSpecified && !selector.matches(record) {
+				continue
+			}
 			matched++
 			key := zone.ID + "/" + id
 			if !seenIDs[key] {
 				seenIDs[key] = true
-				planned = append(planned, deletion{zoneID: zone.ID, record: record})
+				planned = append(planned, dnsDeletion{zoneID: zone.ID, record: record})
 			}
 		}
 		if matched > 0 {
@@ -1461,23 +1608,56 @@ func (a *App) runDNSDelete(args []string) error {
 		if includeSubdomains {
 			scope += " or its subdomains"
 		}
+		if contentSpecified {
+			match := "content"
+			if priority != nil {
+				match = fmt.Sprintf("content and priority %d", *priority)
+			}
+			return failf("No %s record with matching %s found for %s in zone %s.", recordType, match, scope, zone.Name)
+		}
 		if recordType != "" {
 			return failf("No %s record(s) found for %s in zone %s.", recordType, scope, zone.Name)
 		}
 		return failf("No records found for %s in zone %s.", scope, zone.Name)
 	}
-	filtered := make([]map[string]any, 0, len(planned))
-	for _, item := range planned {
-		filtered = append(filtered, item.record)
+	if contentSpecified && len(planned) > 1 {
+		if recordType == "MX" && priority == nil {
+			return failf("Multiple MX records matched --content. Specify --priority to identify one record.")
+		}
+		return failf("Multiple %s records matched the selector. Run the command without the selector in a terminal to choose by record ID.", recordType)
+	}
+	if dryRun {
+		return a.previewDNSDeletes(planned)
+	}
+	pickRecords := allowPicker && (pickTXT || dnsDeletionHasRepeatedRRSet(planned))
+	if pickRecords {
+		candidates := make([]map[string]any, len(planned))
+		for index, item := range planned {
+			candidates[index] = item.record
+		}
+		selected, err := a.selectDNSRecordsForDeletion(candidates)
+		if err != nil {
+			return err
+		}
+		if len(selected) == 0 {
+			return plainExitf(1, "Cancelled.")
+		}
+		chosen := make([]dnsDeletion, len(selected))
+		for index, candidate := range selected {
+			chosen[index] = planned[candidate]
+		}
+		planned = chosen
 	}
 	if !force {
 		noun := "records"
-		if len(filtered) == 1 {
+		if len(planned) == 1 {
 			noun = "record"
 		}
 		fmt.Fprintf(a.err, "The following DNS %s will be permanently deleted:\n", noun)
-		printDNSRecords(a.err, filtered)
-		fmt.Fprintf(a.err, "Delete %d DNS %s? [y/N] ", len(filtered), noun)
+		for _, item := range planned {
+			fmt.Fprintln(a.err, dnsDeletionRecordDetails(item.record))
+		}
+		fmt.Fprintf(a.err, "Delete %d DNS %s? [y/N] ", len(planned), noun)
 		reader := bufio.NewReader(a.in)
 		answer, readErr := reader.ReadString('\n')
 		if readErr != nil {
@@ -1497,7 +1677,7 @@ func (a *App) runDNSDelete(args []string) error {
 		if err := a.deleteDNSRecord(item.zoneID, id); err != nil {
 			return err
 		}
-		a.println("deleted %s %s -> %s  id=%s", stringValue(record["type"]), stringValue(record["name"]), stringValue(record["content"]), id)
+		a.println("deleted %s", dnsDeletionRecordDetails(record))
 	}
 	return nil
 }

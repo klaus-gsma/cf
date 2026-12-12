@@ -5,18 +5,19 @@ output="$("$cf" dns get www.example.com A --zone "$zone_id")"
 [[ "$output" == *'A www.example.com -> 192.0.2.1'* ]] || fail "DNS get output"
 pass "DNS record lookup"
 
-reset_mock dns-delete
-if printf 'n\n' | "$cf" dns delete www.example.com A --zone "$zone_id" \
-  >"$test_dir/stdout" 2>"$test_dir/stderr"; then
-  fail "declined DNS deletion must return a failure"
-fi
-grep -Fq 'A www.example.com -> 192.0.2.1' "$test_dir/stderr" \
-  || fail "DNS deletion confirmation record list"
-grep -Fq 'Delete 2 DNS records? [y/N]' "$test_dir/stderr" \
-  || fail "DNS deletion confirmation prompt"
-grep -Fq 'Cancelled.' "$test_dir/stderr" || fail "DNS deletion cancellation output"
-! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "declined DNS deletion mutated records"
-pass "DNS deletion lists exact matches and requires confirmation"
+for picker_response in decline confirm; do
+  reset_mock dns-delete
+  TERM=xterm python3 "$repo_dir/tests/dns-delete-picker.py" address "$picker_response" "$cf" \
+    dns delete www.example.com A --zone "$zone_id" \
+    || fail "A record picker $picker_response"
+  if [[ "$picker_response" == confirm ]]; then
+    [[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 1 ]] || fail "A record picker deletion count"
+    grep -Fq '/dns_records/a-record-2' "$MOCK_CURL_LOG" || fail "A record picker missed the selected address"
+  else
+    ! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "declined DNS deletion mutated records"
+  fi
+done
+pass "A record deletion lets you select a specific address and requires confirmation"
 
 reset_mock dns-delete
 output="$("$cf" dns rm WWW.EXAMPLE.COM a --zone "$zone_id" -f 2>"$test_dir/stderr")"
@@ -31,15 +32,54 @@ grep -Fq '/dns_records/a-record-2' "$MOCK_CURL_LOG" || fail "second DNS record d
 pass "dns rm -f deletes every exact hostname and type match"
 
 reset_mock dns-delete
-output="$(printf 'yes\n' | "$cf" dns del www.example.com --zone "$zone_id" 2>"$test_dir/stderr")"
-[[ "$(printf '%s\n' "$output" | grep -c '^deleted ')" -eq 3 ]] \
-  || fail "untyped DNS deletion output count"
+TERM=xterm python3 "$repo_dir/tests/dns-delete-picker.py" mixed confirm "$cf" \
+  dns del www.example.com --zone "$zone_id" \
+  || fail "untyped DNS picker"
 [[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 3 ]] \
   || fail "untyped DNS deletion count"
 grep -Fq '/dns_records/txt-record' "$MOCK_CURL_LOG" || fail "untyped DNS deletion omitted TXT"
 ! grep -Fq '/dns_records/other-record' "$MOCK_CURL_LOG" || fail "untyped DNS deletion removed another hostname"
-pass "dns del confirmation can delete all records at an exact hostname"
+pass "untyped DNS deletion opens the picker for repeated records and can select multiple types"
 
+reset_mock dns-delete
+output="$(printf 'yes\n' | "$cf" dns delete other.example.com A --zone "$zone_id" 2>"$test_dir/stderr")"
+[[ "$output" == *'id=other-record'* ]] || fail "single A deletion result"
+grep -Fq 'Delete 1 DNS record? [y/N]' "$test_dir/stderr" || fail "single A record confirmation"
+[[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 1 ]] || fail "single A record deletion count"
+
+reset_mock dns-delete
+if printf 'n\n' | "$cf" dns delete child.www.example.com other.example.com A --zone "$zone_id" \
+  >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "declined deletion at distinct owners must fail"
+fi
+grep -Fq 'Delete 2 DNS records? [y/N]' "$test_dir/stderr" || fail "distinct owner records did not use confirmation"
+! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "declined distinct owner deletion mutated records"
+pass "single records and records of one type at separate owners use normal confirmation"
+
+reset_mock dns-delete-mx-picker
+TERM=xterm python3 "$repo_dir/tests/dns-delete-picker.py" mail confirm "$cf" \
+  dns delete mail.example.com MX --zone "$zone_id" \
+  || fail "MX record picker"
+[[ "$(grep -c '^METHOD=GET$' "$MOCK_CURL_LOG")" -eq 2 ]] || fail "MX picker did not fetch both pages"
+[[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 1 ]] || fail "MX picker deletion count"
+grep -Fq '/dns_records/mx-secondary' "$MOCK_CURL_LOG" || fail "MX picker missed the selected priority"
+pass "MX deletion distinguishes priorities and can select records on later pages"
+
+reset_mock dns-delete-mx-picker
+if printf 'yes\n' | "$cf" dns delete mail.example.com MX --zone "$zone_id" \
+  >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "MX deletion treated piped input as a selection"
+fi
+grep -Fq 'interactive terminal' "$test_dir/stderr" || fail "MX deletion missing non-interactive guidance"
+! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "piped MX deletion mutated records"
+
+reset_mock dns-delete-mx-picker
+"$cf" dns delete mail.example.com MX --zone "$zone_id" --yes >"$test_dir/stdout" 2>"$test_dir/stderr"
+[[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 2 ]] || fail "explicit bulk MX deletion count"
+grep -Fq 'priority=0 mx.example.net' "$test_dir/stdout" || fail "missing primary MX priority"
+grep -Fq 'priority=20 mx.example.net' "$test_dir/stdout" || fail "missing secondary MX priority"
+[[ ! -s "$test_dir/stderr" ]] || fail "explicit bulk MX deletion prompted"
+pass "repeated MX deletion uses a terminal picker or explicit bulk confirmation"
 reset_mock dns-delete
 output="$("$cf" dns delete www.example.com --zone "$zone_id" --include-subdomains --force)"
 [[ "$(printf '%s\n' "$output" | grep -c '^deleted ')" -eq 5 ]] \
@@ -66,6 +106,43 @@ fi
 grep -Fq 'No MX record(s) found' "$test_dir/stderr" || fail "DNS deletion no-match error"
 ! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "DNS no-match lookup mutated records"
 pass "DNS deletion fails safely when no exact records match"
+
+for picker_response in confirm decline escape; do
+  reset_mock dns-delete-txt-picker
+  TERM=xterm python3 "$repo_dir/tests/dns-delete-picker.py" txt "$picker_response" "$cf" \
+    dns delete example.com TXT --zone "$zone_id" \
+    || fail "TXT picker $picker_response"
+  grep -Fq 'name.exact=example.com' "$MOCK_CURL_LOG" || fail "TXT picker exact-owner lookup"
+  if [[ "$picker_response" == confirm ]]; then
+    [[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 2 ]] || fail "TXT picker deletion count"
+    grep -Fq '/dns_records/txt-a' "$MOCK_CURL_LOG" || fail "TXT picker skipped first selected record"
+    grep -Fq '/dns_records/txt-c' "$MOCK_CURL_LOG" || fail "TXT picker skipped third selected record"
+  else
+    ! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "cancelled TXT picker mutated records"
+  fi
+done
+pass "TXT deletion selects records interactively and confirms only those selected"
+
+reset_mock dns-delete-txt-picker
+if printf 'yes\n' | "$cf" dns delete example.com TXT --zone "$zone_id" \
+  >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "TXT deletion treated piped input as a selection"
+fi
+grep -Fq -- '--content' "$test_dir/stderr" || fail "TXT deletion missing targeted non-interactive guidance"
+! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "piped TXT deletion mutated records"
+
+reset_mock dns-delete-txt-picker
+"$cf" dns delete example.com TXT --zone "$zone_id" --content=verification=b --yes \
+  >"$test_dir/stdout" 2>"$test_dir/stderr"
+[[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 1 ]] || fail "targeted non-interactive TXT deletion count"
+grep -Fq '/dns_records/txt-b' "$MOCK_CURL_LOG" || fail "targeted non-interactive TXT deletion missed exact content"
+[[ ! -s "$test_dir/stderr" ]] || fail "exact-content TXT deletion prompted with --yes"
+
+reset_mock dns-delete-txt-picker
+"$cf" dns delete example.com TXT --zone "$zone_id" --yes >"$test_dir/stdout" 2>"$test_dir/stderr"
+[[ "$(grep -c '^METHOD=DELETE$' "$MOCK_CURL_LOG")" -eq 3 ]] || fail "explicit bulk TXT deletion count"
+[[ ! -s "$test_dir/stderr" ]] || fail "explicit bulk TXT deletion prompted"
+pass "TXT deletion requires explicit scope without an interactive terminal"
 
 reset_mock dns-cname-owned
 output="$("$cf" dns get www.example.com --zone "$zone_id")"

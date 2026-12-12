@@ -8,7 +8,7 @@ import (
 )
 
 func TestDNSGetAcceptsURLAsRecordName(t *testing.T) {
-	const host = "0c03f0b9-714f-4695-a4fa-bb36c68b4117-auth.gsma.app"
+	const host = "11111111-2222-4333-8444-555555555555-auth.example.com"
 	records := []map[string]any{{
 		"id": "url-record", "type": "A", "name": host, "content": "192.0.2.10",
 	}}

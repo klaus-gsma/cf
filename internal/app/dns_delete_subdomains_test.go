@@ -43,7 +43,7 @@ func (transport *dnsDeleteSubdomainsTransport) Do(_ context.Context, input reque
 			transport.t.Fatalf("parse DNS list URL: %v", err)
 		}
 		query := parsed.Query()
-		if query.Get("name.endswith") == "" && query.Get("name") == "" {
+		if query.Get("name.endswith") == "" && query.Get("name") == "" && query.Get("name.exact") == "" {
 			transport.t.Fatalf("DNS list request has neither exact nor suffix name filter: %s", input.URL)
 		}
 		pages := transport.pages
@@ -185,8 +185,8 @@ func TestDNSDeleteIncludeSubdomainsListsEveryPaginatedMatchBeforeOnePrompt(t *te
 	}
 	for _, fragment := range []string{
 		"A a.example.com -> 192.0.2.10",
-		"TXT a.example.com. -> base verification",
-		"TXT child.a.example.com -> child verification",
+		`TXT a.example.com. -> "base verification"`,
+		`TXT child.a.example.com -> "child verification"`,
 		"CNAME deep.child.a.example.com -> origin.example.net",
 		"AAAA Mixed.A.Example.Com. -> 2001:db8::10",
 	} {
@@ -310,6 +310,30 @@ func TestDNSDeleteIncludeSubdomainsDeclineListsMatchesWithoutDeleting(t *testing
 	}
 	if len(transport.deletes) != 0 || output.Len() != 0 {
 		t.Fatalf("declined hierarchy deletion mutated records or wrote stdout: deletes=%#v stdout=%q", transport.deletes, output.String())
+	}
+}
+
+func TestDNSDeleteIncludeSubdomainsRequiresSelectionForRepeatedDescendantRecords(t *testing.T) {
+	pages := [][]map[string]any{
+		{
+			dnsDeleteSubdomainsRecord("base-a", "A", "a.example.com", "192.0.2.10"),
+			dnsDeleteSubdomainsRecord("child-a", "A", "child.a.example.com", "192.0.2.11"),
+		},
+		{
+			dnsDeleteSubdomainsRecord("second-child-a", "a", "CHILD.a.example.com.", "192.0.2.12"),
+		},
+	}
+	application, transport, output, errors := newDNSDeleteSubdomainsTestApp(t, pages, dnsPanicReader{})
+
+	err := application.runDNSDelete(dnsDeleteSubdomainsArgs("a.example.com", "--include-subdomains"))
+	if err == nil || !strings.Contains(err.Error(), "interactive terminal") {
+		t.Fatalf("error = %v, want an interactive selection error", err)
+	}
+	if got := dnsDeleteSubdomainsListPages(t, transport.requests, "name.endswith"); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("descendant DNS list pages = %v, want [1 2]", got)
+	}
+	if len(transport.deletes) != 0 || output.Len() != 0 || errors.Len() != 0 {
+		t.Fatalf("unselected hierarchy deletion: deletes=%v stdout=%q stderr=%q", transport.deletes, output.String(), errors.String())
 	}
 }
 
