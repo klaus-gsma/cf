@@ -47,12 +47,35 @@ func (a *App) handleHelp(args []string) (bool, int) {
 	if len(args) == 0 {
 		return false, 0
 	}
-	// Preserve the existing leading-help behavior; command-first help is scoped.
+	// Leading help flags keep their global meaning. Only "help" takes a path.
+	if args[0] == "help" {
+		path := ""
+		for _, word := range args[1:] {
+			if isHelp(word) {
+				break
+			}
+			child, found := helpChild(path, word)
+			if !found {
+				parent := strings.TrimSpace(helpCommandName + " " + path)
+				topic, _, _ := strings.Cut(word, "=")
+				return true, a.report(failf("Unknown help topic %q. Try %s --help.", topic, parent))
+			}
+			path = child
+		}
+		if path != "" {
+			io.WriteString(a.out, renderCommandHelp(path, helpCommandName))
+			return true, 0
+		}
+	}
 	if isHelp(args[0]) {
 		io.WriteString(a.out, usageText)
 		return true, 0
 	}
 	path, requested := commandHelpRequest(args)
+	if path == "" && args[0] != "__complete" {
+		command, _, _ := strings.Cut(args[0], "=")
+		return true, a.report(failf("Unknown command %q. Try %s --help.", command, helpCommandName))
+	}
 	if !requested {
 		return false, 0
 	}

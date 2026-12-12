@@ -79,8 +79,8 @@ func (a *App) runLists(args []string) error {
 
 func (a *App) runRulesListItems(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.err, listsUsageText)
-		return failf("Unknown list items command '<missing>'.")
+		io.WriteString(a.err, renderCommandHelp("list items", helpCommandName))
+		return silentExit(1)
 	}
 	action := args[0]
 	rest := args[1:]

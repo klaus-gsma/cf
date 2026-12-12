@@ -44,8 +44,11 @@ type apiOptions struct {
 }
 
 func (a *App) runAuth(args []string) error {
-	if len(args) == 0 || args[0] != "verify" {
-		return failf("Unknown auth command '%s'.", firstOr(args, "<missing>"))
+	if len(args) == 0 {
+		return plainExitf(1, "%s", strings.TrimSuffix(authUsageText, "\n"))
+	}
+	if args[0] != "verify" {
+		return failf("Unknown auth command '%s'. Try %s auth --help.", args[0], helpCommandName)
 	}
 	o, err := parseAuthVerifyOptions(args[1:])
 	if err != nil {

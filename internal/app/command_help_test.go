@@ -158,8 +158,9 @@ func TestEveryCommandHelpIsOfflineAndIgnoresInvalidConfiguration(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	for path := range commandHelpTopics {
-		for _, flag := range []string{"--help", "-h"} {
-			args := append(strings.Fields(strings.ReplaceAll(path, "<zone>", "example.com")), flag)
+		topic := strings.ReplaceAll(path, "<zone>", "example.com")
+		for _, command := range []string{topic + " --help", topic + " -h", "help " + topic} {
+			args := strings.Fields(command)
 			var output, stderr bytes.Buffer
 			if code := Run(context.Background(), args, nil, &output, &stderr); code != 0 || stderr.Len() != 0 {
 				t.Fatalf("%v: code=%d stderr=%s", args, code, &stderr)
@@ -167,6 +168,67 @@ func TestEveryCommandHelpIsOfflineAndIgnoresInvalidConfiguration(t *testing.T) {
 			if !strings.HasPrefix(output.String(), "cf "+path+" — ") || !strings.Contains(output.String(), "Options:") {
 				t.Fatalf("wrong help for %v: %s", args, &output)
 			}
+		}
+	}
+}
+
+func TestHelpAliasesAndUnknownTopics(t *testing.T) {
+	t.Setenv("CF_CONFIG_FILE", t.TempDir())
+	for _, test := range []struct{ command, path string }{
+		{"help dns rm", "dns delete"},
+		{"help lists item add", "list items add"},
+		{"help r2 GET", "r2 get"},
+		{"help aig billing topup", "aig billing topup"},
+	} {
+		var output, stderr bytes.Buffer
+		code := Run(context.Background(), strings.Fields(test.command), nil, &output, &stderr)
+		if code != 0 || stderr.Len() != 0 || output.String() != renderCommandHelp(test.path, helpCommandName) {
+			t.Errorf("%s: code=%d stderr=%s, wanted help for %s", test.command, code, &stderr, test.path)
+		}
+	}
+	for _, test := range []struct{ command, diagnostic, hint string }{
+		{"dsn --help", "Unknown command", "cf --help"},
+		{"help unknown", "Unknown help topic", "cf --help"},
+		{"help dns typo private-value", "Unknown help topic", "cf dns --help"},
+		{"help lists item --bad=private-value", "Unknown help topic", "cf list items --help"},
+	} {
+		var output, stderr bytes.Buffer
+		code := Run(context.Background(), strings.Fields(test.command), nil, &output, &stderr)
+		if code != 1 || output.Len() != 0 || !strings.Contains(stderr.String(), test.diagnostic) ||
+			!strings.Contains(stderr.String(), test.hint) || strings.Contains(stderr.String(), "private-value") {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q", test.command, code, &output, &stderr)
+		}
+	}
+}
+
+func TestIncompleteCommandsShowUsageBeforeReadingConfiguration(t *testing.T) {
+	t.Setenv("CF_CONFIG_FILE", t.TempDir())
+	for _, test := range []struct{ command, want string }{
+		{"", "Usage:"}, {"api", "cf api"}, {"request", "cf api"}, {"api GET", "Missing API endpoint"},
+		{"open", "cf open"}, {"auth", "cf auth verify"}, {"dns get", "cf dns get"}, {"r2", "cf r2"},
+		{"dns add", "cf dns"}, {"dns set", "cf dns"}, {"dns rm", "cf dns delete"}, {"dns backup", "dns backup requires"},
+		{"cache wordpress", "cf cache wordpress"}, {"cache wp", "cf cache wordpress"},
+		{"list items", "cf list items"}, {"lists item", "cf list items"},
+		{"settings baseline", "cf settings baseline"}, {"setting baseline", "cf settings baseline"},
+	} {
+		var output, stderr bytes.Buffer
+		code := Run(context.Background(), strings.Fields(test.command), nil, &output, &stderr)
+		if code != 1 || !strings.Contains(output.String()+stderr.String(), test.want) {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q, want %q", test.command, code, &output, &stderr, test.want)
+		}
+	}
+}
+
+func TestCommandsWithDefaultActionsStillRequireAuthentication(t *testing.T) {
+	t.Setenv("CF_CONFIG_FILE", filepath.Join(t.TempDir(), "missing.env"))
+	for _, key := range []string{"CF_API_TOKEN", "CF_API_KEY", "CF_API_EMAIL"} {
+		t.Setenv(key, "")
+	}
+	for _, command := range []string{"list", "settings", "profile", "kv namespaces", "dns import", "aig billing", "aig topup-limits", "aig url gateway openai", "open example.com"} {
+		var output, stderr bytes.Buffer
+		code := Run(context.Background(), strings.Fields(command), nil, &output, &stderr)
+		if code != 1 || output.Len() != 0 || !strings.Contains(stderr.String(), "CF_API_TOKEN") {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q", command, code, &output, &stderr)
 		}
 	}
 }

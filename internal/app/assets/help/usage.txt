@@ -1,4 +1,5 @@
 Usage:
+  cf help [<command> ...]
   cf token create <name> --permission <name|id>... (--scope account | --resources-file <path>) [--secret-file <new-path>] [--expires <RFC3339>] [--not-before <RFC3339>] [--dry-run] [--account <name|id>] [--json]
   cf token list [--include-expired] [--account <name|id>] [--json]
   cf token get <token-id> [--account <name|id>] [--json]

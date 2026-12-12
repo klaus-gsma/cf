@@ -306,10 +306,10 @@ func TestR2HelpScanningStopsAtOptionTerminator(t *testing.T) {
 	}
 }
 
-func TestLeadingHelpIgnoresTrailingTopics(t *testing.T) {
+func TestGlobalHelpAndLeadingFlags(t *testing.T) {
 	for _, args := range [][]string{
-		{"help", "kv"},
-		{"help", "unknown"},
+		{"help"},
+		{"help", "--help"},
 		{"-h", "kv"},
 		{"--help", "kv"},
 	} {

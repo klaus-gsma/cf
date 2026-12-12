@@ -139,12 +139,13 @@ Omit the type to list all types at that name. Empty names and empty types are
 rejected. To override `CF_ZONE_ID`, pass `--zone <name-or-id>` or
 `--zone=<name-or-id>` once.
 
-Use `cf --help` for the complete command summary. Add `--help` (or `-h`) to
-any command for its arguments, all supported options, defaults, behavior, and
-examples. A parent command includes the full instructions for every descendant:
+Use `cf --help` for the complete command summary. Put `help` before a command
+or add `--help` (or `-h`) after it to see arguments, options, defaults and
+examples. Parent commands include help for all their subcommands.
 
 ```bash
 cf dns add --help              # Only DNS record creation
+cf help dns delete             # Same as cf dns delete --help
 cf dns --help                  # All DNS commands, including CAA and SPF
 cf dns caa --help              # Only the CAA command family
 cf dns spf --help              # Only the SPF command family

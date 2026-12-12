@@ -83,8 +83,8 @@ func (a *App) runSettings(args []string) error {
 		return a.runSettingsAudit(rest)
 	case "baseline":
 		if len(rest) == 0 {
-			io.WriteString(a.err, settingsUsageText)
-			return failf("Unknown settings baseline command '<missing>'.")
+			io.WriteString(a.err, renderCommandHelp("settings baseline", helpCommandName))
+			return silentExit(1)
 		}
 		action := rest[0]
 		rest = rest[1:]

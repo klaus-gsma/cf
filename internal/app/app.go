@@ -30,27 +30,32 @@ type App struct {
 
 func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
 	// Help is entirely local, even when configuration is missing or invalid.
-	if handled, code := (&App{out: out}).handleHelp(args); handled {
+	a := &App{
+		ctx: ctx, in: in, out: out, err: stderr,
+		now: time.Now, sleep: time.Sleep, r2Factory: newR2SDKStore,
+		openURL: openDefaultBrowser, openPromptInput: openControllingTerminal,
+	}
+	if len(args) == 0 {
+		io.WriteString(out, usageText)
+		return 1
+	}
+	if handled, code := a.handleHelp(args); handled {
 		return code
+	}
+	if isScopedUsageOnlyCommand(args) {
+		return a.report(a.dispatch(args))
 	}
 	env, err := loadEnvironment()
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: %v\n", err)
 		return 1
 	}
-	a := &App{
-		ctx: ctx, in: in, out: out, err: stderr, env: env,
-		terminal: isTerminal(out), inputTerminal: isInputTerminal(in), now: time.Now, sleep: time.Sleep,
-		r2Factory: newR2SDKStore, openURL: openDefaultBrowser, openPromptInput: openControllingTerminal,
-	}
-	if len(args) == 0 {
-		io.WriteString(out, usageText)
-		return 1
-	}
+	a.env = env
+	a.terminal, a.inputTerminal = isTerminal(out), isInputTerminal(in)
 
 	// R2's S3-compatible API uses separate SigV4 access credentials. Do not
 	// require or attach Cloudflare REST API authentication for that command.
-	required := !allowsOptionalAuth(args) && !isScopedUsageOnlyCommand(args) && args[0] != "r2" && !tokenFileVerificationRequested(args)
+	required := !allowsOptionalAuth(args) && args[0] != "r2" && !tokenFileVerificationRequested(args)
 	auth, authErr := configureAuth(env, required)
 	if authErr != nil {
 		return a.report(authErr)
@@ -109,19 +114,35 @@ func allowsOptionalAuth(args []string) bool {
 	return args[2] == "validate" || args[2] == "show"
 }
 
+// These invocations return usage or a missing-argument error without needing
+// an environment or client. Some bare commands perform reads or consume stdin.
 func isScopedUsageOnlyCommand(args []string) bool {
 	if len(args) == 1 {
 		switch args[0] {
-		case "dns", "kv", "cache", "aig", "waf", "zone", "user", "token", "redirect", "access":
+		case "auth", "api", "request", "open", "dns", "kv", "cache", "aig", "waf", "zone", "user", "token", "redirect", "access", "r2":
 			return true
 		}
 	}
 	if len(args) == 2 {
-		return (args[0] == "dns" && (args[1] == "caa" || args[1] == "spf")) ||
-			(args[0] == "user" && args[1] == "permissions") ||
-			(args[0] == "token" && args[1] == "permissions") ||
-			(args[0] == "cache" && (args[1] == "rules" || args[1] == "rule")) ||
-			(args[0] == "waf" && args[1] == "managed")
+		switch args[0] {
+		case "api", "request":
+			return isPositionalMethod(strings.ToUpper(args[1]))
+		case "dns":
+			switch args[1] {
+			case "caa", "spf", "get", "add", "set", "delete", "del", "rm", "remove", "backup":
+				return true
+			}
+		case "user", "token":
+			return args[1] == "permissions"
+		case "cache":
+			return args[1] == "rules" || args[1] == "rule" || args[1] == "wordpress" || args[1] == "wp"
+		case "list", "lists":
+			return args[1] == "items" || args[1] == "item"
+		case "settings", "setting":
+			return args[1] == "baseline"
+		case "waf":
+			return args[1] == "managed"
+		}
 	}
 	return false
 }
