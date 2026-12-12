@@ -2,25 +2,26 @@ package app
 
 func userCommandHelp() map[string]commandHelp {
 	readOptions := []helpOption{
-		{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Select an account. Defaults to CF_ACCOUNT_ID, the saved account, or the only visible account."},
+		{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Brief: "Override the default account.", Description: "Select an account. Defaults to CF_ACCOUNT_ID, the saved account, or the only visible account."},
 		{Forms: []string{"--json"}, Description: "Print a structured report."},
 		{Forms: []string{"--"}, Description: "End option parsing."},
 	}
 	writeOptions := append(append([]helpOption{}, readOptions...), helpOption{
-		Forms: []string{"--dry-run", "-n"}, Description: "Read the current assignments and display proposed changes.",
+		Forms: []string{"--dry-run", "-n"}, Brief: "Preview permission changes.", Description: "Read the current assignments and display proposed changes.",
 	})
 	copyOptions := append(append([]helpOption{}, writeOptions...), helpOption{
-		Forms: []string{"--replace"}, Description: "Make the destination's direct policies and Cloudflare-managed group memberships match the source, removing destination extras.",
+		Forms: []string{"--replace"}, Brief: "Remove extra permissions and groups.", Description: "Make the destination's direct policies and Cloudflare-managed group memberships match the source, removing destination extras.",
 	})
 	addOptions := append(append([]helpOption{}, writeOptions...),
-		helpOption{Forms: []string{"--permission"}, Value: "<name|id>", Description: "Permission group to grant. Required and repeatable."},
-		helpOption{Forms: []string{"--scope"}, Value: "account", Description: "Apply permissions across the selected account. Choose one scope form."},
-		helpOption{Forms: []string{"--zone"}, Value: "<name|id>", Description: "Apply permissions to these zones in the selected account. Repeat for multiple zones."},
-		helpOption{Forms: []string{"--resource-group"}, Value: "<id>", Description: "Apply permissions to existing IAM resource groups. Repeat for multiple resource groups."},
+		helpOption{Forms: []string{"--permission"}, Value: "<name|id>", Brief: "Required permission. Repeat for more.", Description: "Permission group to grant. Required and repeatable."},
+		helpOption{Forms: []string{"--scope"}, Value: "account", Brief: "Grant access across this account.", Description: "Apply permissions across the selected account. Choose one scope form."},
+		helpOption{Forms: []string{"--zone"}, Value: "<name|id>", Brief: "Limit to a zone. Repeat for more zones.", Description: "Apply permissions to these zones in the selected account. Repeat for multiple zones."},
+		helpOption{Forms: []string{"--resource-group"}, Value: "<id>", Brief: "Use an IAM resource group. Repeatable.", Description: "Apply permissions to existing IAM resource groups. Repeat for multiple resource groups."},
 	)
 	return map[string]commandHelp{
 		"user": {
-			Summary: "Inspect account members and manage their permission assignments.",
+			Summary:  "Manage account members and their permissions.",
+			Examples: []string{"cf user list", "cf user get jamie@example.com"},
 			Usage: []string{
 				"cf user list [options]",
 				"cf user get <email> [options]",
@@ -61,7 +62,11 @@ func userCommandHelp() map[string]commandHelp {
 			},
 		},
 		"user copy-permissions": {
-			Summary: "Copy policy and group assignments between existing account members.",
+			Summary: "Copy policies and groups between account members.",
+			Notes: []string{
+				"By default, the destination keeps its extra permissions and groups.",
+				"--replace removes those extras. Preview with --replace --dry-run.",
+			},
 			Usage:   []string{"cf user copy-permissions <src-email> <dst-email> [--replace] [--dry-run] [--account <name|id>] [--json]"},
 			Options: copyOptions,
 			Details: `Both members must already belong to the selected account. The default
@@ -85,13 +90,14 @@ assignments first because Cloudflare accepts one update format at a time.`,
 			},
 		},
 		"user permissions": {
-			Summary: "Find available permission groups and grant scoped permissions.",
+			Summary: "Find permission groups and grant scoped access.",
 			Usage: []string{
 				"cf user permissions list [search] [options]",
 				"cf user permissions get <name|id> [options]",
 				"cf user permissions add <email> --permission <name|id>... (--scope account | --zone <name|id>... | --resource-group <id>...) [options]",
 			},
-			Details: "The permission catalog comes from Cloudflare's IAM Permission Groups API and includes the descriptions and supported scopes returned by Cloudflare.",
+			Details:  "The permission catalog comes from Cloudflare's IAM Permission Groups API and includes the descriptions and supported scopes returned by Cloudflare.",
+			Examples: []string{"cf user permissions list DNS"},
 		},
 		"user permissions list": {
 			Summary: "List or search the available IAM permission groups.",
@@ -104,7 +110,7 @@ assignments first because Cloudflare accepts one update format at a time.`,
 			},
 		},
 		"user permissions get": {
-			Summary: "Show a permission group's description and supported scopes.",
+			Summary: "Show a permission group's purpose and scopes.",
 			Usage:   []string{"cf user permissions get <name|id> [--account <name|id>] [--json]"},
 			Options: readOptions,
 			Details: "Use a permission name or its IAM permission-group ID. Use the ID to resolve ambiguous names.",
@@ -113,7 +119,11 @@ assignments first because Cloudflare accepts one update format at a time.`,
 			},
 		},
 		"user permissions add": {
-			Summary: "Grant scoped permissions to an existing account member.",
+			Summary: "Grant scoped permissions to an account member.",
+			Notes: []string{
+				"Choose --zone, --resource-group or --scope account.",
+				"Grants apply immediately and preserve the member's existing permissions.",
+			},
 			Usage:   []string{"cf user permissions add <email> --permission <name|id>... (--scope account | --zone <name|id>... | --resource-group <id>...) [--dry-run] [--account <name|id>] [--json]"},
 			Options: addOptions,
 			Details: `Choose permissions from the IAM catalog. Repeat --permission for multiple
@@ -137,13 +147,17 @@ Cloudflare documentation:
 			},
 		},
 		"user create": {
-			Summary: "Create an account membership with copied policies and groups.",
-			Usage:   []string{"cf user create <email> --copy-permissions <src-email> [--account <name|id>] [--dry-run] [--skip-email] [--json]"},
+			Summary: "Add a member with copied policies and groups.",
+			Notes: []string{
+				"By default, the new member gets an email invitation.",
+				"Future policy changes in copied groups also affect this member.",
+			},
+			Usage: []string{"cf user create <email> --copy-permissions <src-email> [--account <name|id>] [--dry-run] [--skip-email] [--json]"},
 			Options: []helpOption{
-				{Forms: []string{"--copy-permissions"}, Value: "<src-email>", Description: "Required. Copy direct policies and Cloudflare-managed group memberships from this member in the selected account."},
-				{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Select an account. Defaults to CF_ACCOUNT_ID, the saved account, or the only visible account."},
-				{Forms: []string{"--dry-run", "-n"}, Description: "Read and display the proposed policies, scopes, groups, and invitation mode."},
-				{Forms: []string{"--skip-email"}, Description: "Request immediate membership with status accepted. Requires an Enterprise account and an existing Cloudflare user."},
+				{Forms: []string{"--copy-permissions"}, Value: "<src-email>", Brief: "Copy this member's policies and groups.", Description: "Required. Copy direct policies and Cloudflare-managed group memberships from this member in the selected account."},
+				{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Brief: "Override the default account.", Description: "Select an account. Defaults to CF_ACCOUNT_ID, the saved account, or the only visible account."},
+				{Forms: []string{"--dry-run", "-n"}, Brief: "Preview permissions and invitation mode.", Description: "Read and display the proposed policies, scopes, groups, and invitation mode."},
+				{Forms: []string{"--skip-email"}, Brief: "Add an existing user now (Enterprise).", Description: "Request immediate membership with status accepted. Requires an Enterprise account and an existing Cloudflare user."},
 				{Forms: []string{"--json"}, Description: "Print a structured report."},
 				{Forms: []string{"--"}, Description: "End option parsing."},
 			},

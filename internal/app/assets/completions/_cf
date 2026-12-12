@@ -44,7 +44,9 @@ _cf() {
   local -a settings_actions settings_baseline_actions settings_get_path_values settings_path_values settings_operator_values
   local -a cache_resources cache_rule_actions wordpress_actions kv_actions kv_namespace_actions
   local -a boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
-  local -a list_kind_values redirect_status_values redirect_actions redirect_add_options resource_dynamic
+  local -a list_kind_values redirect_status_values redirect_template_values redirect_actions resource_dynamic
+  local -a redirect_options redirect_zone_options redirect_write_options redirect_add_options redirect_match_options redirect_delete_options
+  local -a redirect_subdomain_options redirect_update_options
   local -a api_dynamic api_dynamic_continue api_dynamic_terminal
 
   commands=(
@@ -198,17 +200,46 @@ _cf() {
     '--zone:Zone ID or name'
     '--json:JSON output'
   )
-  redirect_add_options=(
-    '--zone:Source zone ID or name'
-    '--prefix:Match the source path and its descendants, with any query'
-    '--ignore-trailing-slash:Match the source path with or without a final slash'
-    '--ignore-query:Match the source URL with any query string'
-    '--preserve-query-string:Forward the incoming query string to the destination'
-    '--dry-run:Preview the redirect'
-    '-n:Preview the redirect'
+  redirect_options=(
     '--json:JSON output'
     '--help:Show redirect help'
     '-h:Show redirect help'
+  )
+  redirect_zone_options=(
+    '--zone:Source zone ID or name'
+  )
+  redirect_subdomain_options=(
+    '--subdomain:Select one subdomain or wildcard pattern (repeatable)'
+    '--subdomains:Select comma-separated subdomains (repeatable)'
+  )
+  redirect_match_options=(
+    '--template:Use a built-in redirect template'
+    '--wildcard:Match a wildcard pattern'
+    '--preserve-path:Forward the original request path'
+    '--prefix:Match the source path and its descendants, with any query'
+    '--ignore-trailing-slash:Match the source path with or without a final slash'
+    '--ignore-query:Match the source URL with any query string'
+  )
+  redirect_write_options=(
+    '--dry-run:Preview without changing redirects'
+    '-n:Preview without changing redirects'
+  )
+  redirect_add_options=(
+    '--name:Name the redirect rule'
+    '--disabled:Create a disabled redirect'
+    '--preserve-query-string:Forward the incoming query string to the destination'
+    '--no-preserve-query-string:Discard the incoming query string'
+  )
+  redirect_update_options=(
+    '--add-subdomain:Add one subdomain or wildcard pattern (repeatable)'
+    '--add-subdomains:Add comma-separated subdomains (repeatable)'
+    '--remove-subdomain:Remove one subdomain or wildcard pattern (repeatable)'
+    '--remove-subdomains:Remove comma-separated subdomains (repeatable)'
+  )
+  redirect_delete_options=(
+    '--yes:Delete without confirmation'
+    '--force:Delete without confirmation'
+    '-f:Delete without confirmation'
   )
   cache_purge_options=(
     '--zone:Zone ID or name'
@@ -494,6 +525,20 @@ _cf() {
   )
   redirect_actions=(
     'add'
+    'templates'
+    'template'
+    'list'
+    'ls'
+    'get'
+    'show'
+    'enable'
+    'disable'
+    'rename'
+    'update'
+    'delete'
+    'del'
+    'rm'
+    'remove'
   )
   cache_resources=(
     'purge'
@@ -630,6 +675,11 @@ _cf() {
     '302'
     '307'
     '308'
+  )
+  redirect_template_values=(
+    'apex-to-www'
+    'www-to-apex'
+    'subdomains-to-apex'
   )
   settings_path_values=(
     'always_use_https'
@@ -1350,25 +1400,67 @@ _cf() {
     redirect)
       if (( CURRENT == 3 )); then
         _values 'redirect command' $redirect_actions
-      elif [[ "${words[3]}" == add ]]; then
-        if [[ "${words[CURRENT-1]}" == --zone || "${words[CURRENT]}" == --zone=* ]]; then
-          [[ "${words[CURRENT]}" != --zone=* ]] || compset -P '--zone='
-          [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
-        else
-          local positional=0
+        return
+      fi
+      local positional=0 last="" redirect_template="" route=""
+      case "${words[3]}" in
+        templates|template)
           for (( index=4; index<CURRENT; index++ )); do
-            case "${words[index]}" in
-              --zone) (( index++ ));;
-              -*) ;;
-              *) (( positional++ ));;
-            esac
+            [[ "${words[index]}" == -* ]] || positional=1
           done
-          if (( positional == 2 )); then
-            _values 'HTTP redirect status' $redirect_status_values
+          if (( positional == 0 )) && [[ "${words[CURRENT]}" != -* ]]; then
+            _values 'redirect template' $redirect_template_values
+          else
+            _describe -t options 'redirect option' redirect_options
           fi
-          _describe -t options 'redirect option' redirect_add_options
+          return;;
+        add) redirect_options+=("${redirect_write_options[@]}" "${redirect_add_options[@]}");;
+        update) redirect_options+=("${redirect_write_options[@]}" "${redirect_update_options[@]}");;
+        list|ls|get|show) ;;
+        enable|disable|rename) redirect_options+=("${redirect_write_options[@]}");;
+        delete|del|rm|remove) redirect_options+=("${redirect_write_options[@]}" "${redirect_delete_options[@]}");;
+        *) return 0;;
+      esac
+      redirect_options+=("${redirect_zone_options[@]}")
+      if [[ "${words[CURRENT-1]}" == --zone || "${words[CURRENT]}" == --zone=* ]]; then
+        [[ "${words[CURRENT]}" != --zone=* ]] || compset -P '--zone='
+        [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
+        return
+      fi
+      case "${words[CURRENT-1]}" in
+        --name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+      esac
+      case "${words[CURRENT]}" in
+        --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
+      esac
+      if [[ "${words[3]}" == add ]]; then
+        if [[ "${words[CURRENT-1]}" == --template || "${words[CURRENT]}" == --template=* ]]; then
+          [[ "${words[CURRENT]}" != --template=* ]] || compset -P '--template='
+          _values 'redirect template' $redirect_template_values
+          return
+        fi
+        for (( index=4; index<CURRENT; index++ )); do
+          case "${words[index]}" in
+            --template=*) redirect_template="${words[index]#--template=}";;
+            --template) (( index++ )); redirect_template="${words[index]}";;
+            --zone|--name|--subdomain|--subdomains) (( index++ ));;
+            -*) ;;
+            *) (( positional++ )); last="${words[index]}"; route+=" $last";;
+          esac
+        done
+        case "${(Q)route} " in
+          *" @ to www "*|*" www to @ "*) redirect_template=www;;
+          *" * to @ "*) redirect_template=subdomains-to-apex;;
+        esac
+        case "${(Q)redirect_template}" in
+          "") redirect_options+=("${redirect_match_options[@]}");;
+          subdomains-to-apex|"* to @") redirect_options+=("${redirect_subdomain_options[@]}");;
+        esac
+        if [[ "${words[CURRENT]}" != -* && ( -n "$redirect_template" || "$positional" -ge 2 ) ]] && (( ! ${redirect_status_values[(Ie)$last]} )); then
+          _values 'HTTP redirect status' $redirect_status_values
         fi
       fi
+      _describe -t options 'redirect option' redirect_options
       ;;
     cache)
       if (( CURRENT == 3 )); then

@@ -22,7 +22,7 @@ func TestAccessHelpDescribesDefinitionsAndReplacement(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.action, func(t *testing.T) {
 			var output bytes.Buffer
-			if handled, code := (&App{out: &output}).handleHelp([]string{"access", test.action, "--help"}); !handled || code != 0 {
+			if handled, code := (&App{out: &output}).handleHelp([]string{"access", test.action, "--help=full"}); !handled || code != 0 {
 				t.Fatalf("handled=%v code=%d", handled, code)
 			}
 			for _, expected := range test.include {
@@ -37,11 +37,11 @@ func TestAccessHelpDescribesDefinitionsAndReplacement(t *testing.T) {
 			}
 		})
 	}
-	if !strings.Contains(usageText, "cf access add --file <path|->") || !strings.Contains(usageText, "cf access set <app-name|id>") {
-		t.Fatal("global usage lacks Access application commands")
+	if !strings.Contains(renderFullHelp("access", "cf"), "cf access add --file <path|->") || !strings.Contains(renderFullHelp("access", "cf"), "cf access set <app-name|id>") {
+		t.Fatal("expanded guide lacks Access application commands")
 	}
-	if !strings.Contains(usageText, "cf access wizard") || !strings.Contains(usageText, "cf access add <name> --hostname") {
-		t.Fatal("global usage lacks Access flags and wizard")
+	if !strings.Contains(renderFullHelp("access", "cf"), "cf access wizard") || !strings.Contains(renderFullHelp("access", "cf"), "cf access add [<name>] --hostname") {
+		t.Fatal("expanded guide lacks Access flags and wizard")
 	}
 }
 

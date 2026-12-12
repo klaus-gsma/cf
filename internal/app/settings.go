@@ -83,7 +83,7 @@ func (a *App) runSettings(args []string) error {
 		return a.runSettingsAudit(rest)
 	case "baseline":
 		if len(rest) == 0 {
-			io.WriteString(a.err, renderCommandHelp("settings baseline", helpCommandName))
+			io.WriteString(a.err, helpText(a.err, "settings baseline"))
 			return silentExit(1)
 		}
 		action := rest[0]
@@ -98,11 +98,11 @@ func (a *App) runSettings(args []string) error {
 		case "create":
 			return a.runSettingsBaselineCreate(rest)
 		default:
-			io.WriteString(a.err, settingsUsageText)
+			io.WriteString(a.err, helpText(a.err, "settings baseline"))
 			return failf("Unknown settings baseline command '%s'.", action)
 		}
 	default:
-		io.WriteString(a.err, settingsUsageText)
+		io.WriteString(a.err, helpText(a.err, "settings"))
 		return failf("Unknown settings command '%s'.", subcommand)
 	}
 }

@@ -114,7 +114,21 @@
       {"name": "remove", "description": "Delete a DNS record"}
     ],
     "redirect_actions": [
-      {"name": "add", "description": "Add a static URL redirect"}
+      {"name": "add", "description": "Add a static or dynamic redirect"},
+      {"name": "templates", "description": "Browse built-in redirect templates"},
+      {"name": "template", "description": "Alias for templates"},
+      {"name": "list", "description": "List redirects in evaluation order"},
+      {"name": "ls", "description": "Alias for list"},
+      {"name": "get", "description": "Inspect a redirect"},
+      {"name": "show", "description": "Alias for get"},
+      {"name": "enable", "description": "Enable a redirect"},
+      {"name": "disable", "description": "Disable a redirect"},
+      {"name": "rename", "description": "Rename a redirect"},
+      {"name": "update", "description": "Edit the subdomains redirected to the apex"},
+      {"name": "delete", "description": "Delete a redirect"},
+      {"name": "del", "description": "Alias for delete"},
+      {"name": "rm", "description": "Alias for delete"},
+      {"name": "remove", "description": "Alias for delete"}
     ],
     "cache_resources": [
       {"name": "purge", "description": "Purge all or selected cached content in a zone"},
@@ -333,15 +347,42 @@
       {"forms": ["--zone"], "description": "Zone ID or name"},
       {"forms": ["--json"], "description": "JSON output"}
     ],
-    "redirect_add": [
-      {"forms": ["--zone"], "description": "Source zone ID or name"},
-      {"forms": ["--prefix"], "description": "Match the source path and its descendants, with any query"},
-      {"forms": ["--ignore-trailing-slash"], "description": "Match the source path with or without a final slash"},
-      {"forms": ["--ignore-query"], "description": "Match the source URL with any query string"},
-      {"forms": ["--preserve-query-string"], "description": "Forward the incoming query string to the destination"},
-      {"forms": ["--dry-run", "-n"], "description": "Preview the redirect"},
+    "redirect_common": [
       {"forms": ["--json"], "description": "JSON output"},
       {"forms": ["--help", "-h"], "description": "Show redirect help"}
+    ],
+    "redirect_zone": [
+      {"forms": ["--zone"], "description": "Source zone ID or name"}
+    ],
+    "redirect_subdomains": [
+      {"forms": ["--subdomain"], "description": "Select one subdomain or wildcard pattern (repeatable)"},
+      {"forms": ["--subdomains"], "description": "Select comma-separated subdomains (repeatable)"}
+    ],
+    "redirect_update": [
+      {"forms": ["--add-subdomain"], "description": "Add one subdomain or wildcard pattern (repeatable)"},
+      {"forms": ["--add-subdomains"], "description": "Add comma-separated subdomains (repeatable)"},
+      {"forms": ["--remove-subdomain"], "description": "Remove one subdomain or wildcard pattern (repeatable)"},
+      {"forms": ["--remove-subdomains"], "description": "Remove comma-separated subdomains (repeatable)"}
+    ],
+    "redirect_write": [
+      {"forms": ["--dry-run", "-n"], "description": "Preview without changing redirects"}
+    ],
+    "redirect_delete": [
+      {"forms": ["--yes", "--force", "-f"], "description": "Delete without confirmation"}
+    ],
+    "redirect_add": [
+      {"forms": ["--name"], "description": "Name the redirect rule"},
+      {"forms": ["--disabled"], "description": "Create a disabled redirect"},
+      {"forms": ["--preserve-query-string"], "description": "Forward the incoming query string to the destination"},
+      {"forms": ["--no-preserve-query-string"], "description": "Discard the incoming query string"}
+    ],
+    "redirect_match": [
+      {"forms": ["--template"], "description": "Use a built-in redirect template"},
+      {"forms": ["--wildcard"], "description": "Match a wildcard pattern"},
+      {"forms": ["--preserve-path"], "description": "Forward the original request path"},
+      {"forms": ["--prefix"], "description": "Match the source path and its descendants, with any query"},
+      {"forms": ["--ignore-trailing-slash"], "description": "Match the source path with or without a final slash"},
+      {"forms": ["--ignore-query"], "description": "Match the source URL with any query string"}
     ],
     "cache_purge": [
       {"forms": ["--zone"], "description": "Zone ID or name"},
@@ -423,7 +464,8 @@
     "stale_while_revalidate": ["0", "30", "60", "300", "600"],
     "stale_if_error": ["0", "300", "3600", "86400"],
     "list_kind": ["ip", "hostname", "asn", "redirect"],
-    "redirect_status": ["301", "302", "307", "308"]
+    "redirect_status": ["301", "302", "307", "308"],
+    "redirect_template": ["apex-to-www", "www-to-apex", "subdomains-to-apex"]
     ,
     "settings_paths": [
       "always_use_https",

@@ -97,7 +97,7 @@ func stringsToAny(values []string) []any {
 
 func (a *App) runWordPress(args []string) error {
 	if len(args) == 0 {
-		return plainExitf(1, "%s", strings.TrimSuffix(wordpressUsageText, "\n"))
+		return plainExitf(1, "%s", strings.TrimSuffix(helpText(a.err, "cache wordpress"), "\n"))
 	}
 	action := args[0]
 	rest := args[1:]

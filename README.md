@@ -139,26 +139,39 @@ Omit the type to list all types at that name. Empty names and empty types are
 rejected. To override `CF_ZONE_ID`, pass `--zone <name-or-id>` or
 `--zone=<name-or-id>` once.
 
-Use `cf --help` for the complete command summary. Put `help` before a command
-or add `--help` (or `-h`) after it to see arguments, options, defaults and
-examples. Parent commands include help for all their subcommands.
+## Finding a command
+
+Run `cf --help` for an overview grouped by task. If you know what you want
+to do but don't know the command name, search by task or flag.
 
 ```bash
-cf dns add --help              # Only DNS record creation
-cf help dns delete             # Same as cf dns delete --help
-cf dns --help                  # All DNS commands, including CAA and SPF
-cf dns caa --help              # Only the CAA command family
-cf dns spf --help              # Only the SPF command family
-cf list items add --help       # One nested subcommand
-cf dns add www.example.com A 192.0.2.1 --help
+cf help search "delete mx"
+cf help search clear cache
+cf help search --priority
 ```
 
-Help works before supplying required arguments and without credentials, network
-access, or a valid configuration file. Aliases show the same help as their
-canonical commands. Use `--comment=--help` for a literal comment beginning
-with a dash. The `--` delimiter ends help-flag scanning. The help hierarchy follows
-Cloudflare's [command and product help guidance](https://developers.cloudflare.com/cf/get-started/resources/),
-while describing this client's own supported syntax.
+Search returns up to eight matches. A flag unique to one command takes you
+straight to its description. You can also go directly to a command or option.
+
+| To see | Run |
+| --- | --- |
+| DNS commands and common examples | `cf dns --help` |
+| Arguments, examples and all options for a command | `cf dns delete --help` |
+| One option and a matching example when available | `cf help dns delete --priority` |
+| All forms, defaults, caveats and examples | `cf dns delete --help=full` |
+| A complete group reference | `cf help --all dns` |
+| The index of every command | `cf help --all` |
+| Credentials, configuration and environment variables | `cf help config` |
+
+`cf help dns delete`, `cf --help dns delete` and `cf dns delete -h` show the
+same guide. Aliases resolve to their canonical commands. Help and search run
+locally without credentials, a valid configuration file or network access.
+Piped output is plain text. Set `NO_COLOR=1` to disable terminal styling.
+Use `--comment=--help` for a literal comment. The `--` delimiter ends help
+scanning.
+
+The hierarchy and task search follow Cloudflare's [CLI discovery guidance](https://developers.cloudflare.com/cf/get-started/resources/)
+using this client's own command names and options.
 
 The generic endpoint catalog is sourced from
 Cloudflare's [API reference](https://developers.cloudflare.com/api/) and
@@ -217,7 +230,7 @@ accept RFC3339 timestamps or Unix milliseconds.
 `auto-topup` displays the current configuration. Cloudflare restricts changes
 to automatic top-ups to dashboard sessions, so configure those under
 **AI Gateway > Credits Available > Manage**. Gateway changes require AI Gateway
-Write (Edit in the dashboard). See `cf aig --help` for gateway settings and aliases.
+Write (Edit in the dashboard). See `cf aig update --help=full` for writable settings.
 
 This implementation follows Cloudflare's official guidance for
 [gateway management](https://developers.cloudflare.com/ai-gateway/configuration/manage-gateway/),
@@ -294,7 +307,7 @@ ruleset definition at account scope and needs **Account WAF Read** or
 Whole-ruleset deployments do not need this additional account permission.
 The Cloudflare Managed and
 OWASP rulesets require Pro, Business, or Enterprise zones. Exclude Free zones
-or choose a ruleset their plans support. See `cf waf --help` for full syntax.
+or choose a ruleset their plans support. See `cf help --all waf` for full syntax.
 
 These commands follow Cloudflare's documentation for
 [reading phase entry points](https://developers.cloudflare.com/ruleset-engine/rulesets-api/view/#view-a-specific-ruleset),
@@ -426,18 +439,183 @@ are offline operations. See Cloudflare's
 
 ## Single Redirects
 
+### Start from a template
+
+Run `cf redirect templates` to browse offline or inspect one example by name.
+
+```bash
+cf redirect templates apex-to-www
+cf redirect add example.com --template apex-to-www --dry-run
+cf redirect add example.com @ to www --dry-run
+```
+
+The last two commands preview the same rule. Remove `--dry-run` to add it.
+Choose one direction for the apex and www to avoid a redirect loop.
+
+| Template | Requests matched | HTTPS destination |
+| --- | --- | --- |
+| `apex-to-www` | Apex (`@`) | `www.example.com` |
+| `www-to-apex` | `www.example.com` | `example.com` |
+| `subdomains-to-apex` | All subdomains by default, or those selected with `--subdomain` or `--subdomains` | `example.com` |
+
+Each template creates one Single Redirect. The default is 301 with the path
+and query string preserved. Use the usual status, `--name`, `--disabled` or
+`--no-preserve-query-string` options to change those defaults.
+
+```bash
+cf redirect add example.com --template www-to-apex 308 --name 'Prefer apex' --disabled --dry-run
+```
+
+For zone-wide HTTP to HTTPS redirects, Cloudflare offers
+[Always Use HTTPS](https://developers.cloudflare.com/ssl/edge-certificates/additional-options/always-use-https/)
+under **SSL/TLS → Edge Certificates**. Existing rules keep working. To upgrade
+only one host, use a custom redirect with `--preserve-path`.
+
+### Redirect selected subdomains to the apex
+
+Use one `--subdomain` per host or pattern, or pass a comma-separated list
+with `--subdomains`. These commands preview the same rule.
+
+```bash
+cf redirect add example.com --template subdomains-to-apex \
+  --subdomain www --subdomain blog \
+  --subdomain '*.old' --subdomain 'preview-*' --dry-run
+
+cf redirect add example.com --template subdomains-to-apex \
+  --subdomains 'www,blog,*.old,preview-*' --dry-run
+```
+
+For example, `news.old.example.com/foo?bar=two` goes to
+`https://example.com/foo?bar=two`.
+The pattern `*.old` matches hosts below `old.example.com`. Add `old` separately
+to include that host too. Quote wildcards because the shell can expand them.
+Cloudflare's [wildcard operator](https://developers.cloudflare.com/ruleset-engine/rules-language/operators/#wildcard-matching)
+can match across dots.
+
+Only `subdomains-to-apex` accepts these flags. You can repeat or mix them,
+as in `--subdomain=www --subdomains 'blog,*.old'`. For nested names, include
+the full hostname, such as `news.old.example.com`. Omit both flags to match
+all subdomains, including www. The apex is always excluded. A catch-all
+`*` cannot be combined with narrower entries.
+
+### Edit the subdomains on an existing redirect
+
+Use `cf redirect list` to find the rule ID, reference or exact, unique name.
+For a `subdomains-to-apex` rule named `Aliases`, preview adding `blog` and
+removing `shop` together.
+
+```bash
+cf redirect list example.com
+cf redirect update example.com Aliases \
+  --add-subdomain blog --remove-subdomain shop --dry-run
+```
+
+Remove `--dry-run` to apply the changes. You can repeat either flag or
+mix in lists such as `--add-subdomains 'www,*.old'` and
+`--remove-subdomains dev,test`. Use full hostnames for nested subdomains.
+
+If a wildcard covers `shop.example.com`, removing `shop` creates an exception
+for just that host. This also works on the default all-subdomains rule.
+Use `--add-subdomain shop` to clear the exception. To remove a wildcard
+entry itself, pass its exact pattern, such as `--remove-subdomain '*.old'`.
+Individual entries remain in place. At least one source must remain.
+Use `cf redirect disable` or `cf redirect delete` to stop the rule entirely.
+
+The CLI [updates the rule in place](https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/)
+and keeps its ID, reference, position, enabled state, status code and query
+settings. Generated names reflect the new selection. Custom names stay the
+same. If the selection is unchanged, the CLI skips the write.
+
+### Redirect the apex to www
+
+```bash
+cf redirect add example.com @ www --dry-run
+```
+
+This previews a single 301 rule for HTTP and HTTPS. Both
+`http://example.com/foo?bar=two` and `https://example.com/foo?bar=two` go to
+`https://www.example.com/foo?bar=two`. The path and query survive the redirect.
+Remove `--dry-run` to add the rule. A preview reads the zone and rules from
+Cloudflare without writing.
+
+`@` means the zone apex and `www` expands to `www.example.com`. You can also
+use `cf redirect add @ www --zone example.com` or specify both hostnames with
+`cf redirect add example.com www.example.com`. A bare target hostname uses
+HTTPS and keeps the path. To send all paths to the home page, use a target
+ending in `/`, such as `https://www.example.com/`. To match just one scheme
+and keep the path, use full origins and `--preserve-path`.
+
+```bash
+cf redirect add https://example.com https://www.example.com 308 --preserve-path --dry-run
+```
+
+Make sure the [apex is proxied and www has a DNS record](https://developers.cloudflare.com/fundamentals/manage-domains/manage-subdomains/#redirect-the-apex-domain-to-a-subdomain).
+Redirect commands leave DNS records unchanged.
+
+### Name and manage rules
+
+The default name includes the status, source and destination, for example
+`301: example.com/* -> https://www.example.com/*`. Use `--name` to set a
+custom name and `--disabled` to create a rule without activating it.
+
+```bash
+cf redirect add example.com @ www --name 'Apex to www' --disabled --dry-run
+cf redirect list example.com
+cf redirect get example.com 'Apex to www' --json
+cf redirect enable example.com 'Apex to www' --dry-run
+cf redirect disable example.com 'Apex to www' --dry-run
+cf redirect rename example.com 'Apex to www' 'Main site' --dry-run
+cf redirect delete example.com 'Apex to www' --dry-run
+```
+
+`list` includes disabled rules and shows the evaluation order. Select a rule
+by ID, reference or exact, case-sensitive name. If the name is ambiguous, use
+the ID. The name is the Cloudflare rule description. Renaming leaves its
+reference and position unchanged. Repeating an identical `add` leaves the rule
+in place. A conflicting rule needs review before you can add the same source.
+To delete, replace `--dry-run` with `--yes`. For a temporary pause, use
+`disable`. Every command supports `--json`.
+
+### Match wildcards and carry path segments
+
+```bash
+cf redirect add 'example.com/old/*' 'https://example.com/new/${1}' --dry-run
+cf redirect add 'example.com/*/posts/*' 'https://blog.example.com/${2}/${1}' 308 --dry-run
+cf redirect add '*.example.com' example.com --dry-run
+```
+
+The first example sends `example.com/old/a/b?lang=en` to
+`https://example.com/new/a/b?lang=en`. A source `*` selects wildcard mode
+automatically. [Wildcard matching](https://developers.cloudflare.com/ruleset-engine/rules-language/operators/#wildcard-matching)
+ignores case and can span slashes. A host like `*.example.com` matches
+subdomains and excludes the apex. With a zone supplied, the equivalent
+shorthand is `cf redirect add example.com '*' @ --dry-run`.
+
+Single-quote the patterns so the shell leaves `*` and `${1}` intact. Use
+[`${1}` through `${8}`](https://developers.cloudflare.com/ruleset-engine/rules-language/functions/#wildcard_replace)
+in the destination path to reuse source path matches by number, or use `*`
+to reuse them in order. Only path wildcards count towards these numbers.
+Use up to eight path wildcards with no adjacent asterisks. Omit the source
+query because wildcard and host rules match any incoming query.
+
+Host and wildcard redirects keep the incoming query by default unless the
+destination has its own query. Use `--no-preserve-query-string` to drop the
+incoming query or `--preserve-query-string` to replace the destination query.
+
+### Redirect a page or prefix to a fixed URL
+
 Preview a permanent redirect for both `/coverage` and `/coverage/`, carrying
-the incoming query string to the destination:
+the incoming query string to the destination.
 
 ```bash
 cf redirect add https://www.example.com/coverage/ https://www.example.net/coverage-maps 308 \
   --ignore-trailing-slash --ignore-query --preserve-query-string --dry-run
 ```
 
-Remove `--dry-run` to add the rule. Use `301` or `308` for a permanent redirect
-and `302` or `307` for a temporary one. Codes `307` and `308` preserve the HTTP
-method. By default the source matches the full request URL after the zone's URL
-normalization, including its scheme, trailing slash, and query string.
+Static redirects require a status code. Use `301` or `308` for a permanent
+redirect and `302` or `307` for a temporary one. Codes `307` and `308` preserve
+the HTTP method. By default the source matches the full request URL after the
+zone's URL normalization, including its scheme, trailing slash and query string.
 
 Use an unambiguous source path. If a path contains repeated slashes, dot
 segments or an escape such as `/co%76erage`, the CLI suggests a normalized
@@ -457,7 +635,7 @@ For example, `--prefix` on `https://www.example.com/coverage/` includes
 sibling `/coverage-old`. Supply a source without a query string when using
 `--prefix` or `--ignore-query`.
 
-By default, every match redirects to the destination URL exactly as supplied.
+By default, every static match goes to the destination URL exactly as supplied.
 `--preserve-query-string` forwards the incoming
 query string to the destination, replacing any query already in that URL.
 An incoming request with no query produces a redirect with no query.
@@ -466,10 +644,15 @@ In the example above,
 sends the visitor to `https://www.example.net/coverage-maps?ref=email`.
 [Cloudflare Single Redirects settings](https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/#static-url-redirect)
 
-`cf` uses `--zone <name|id>`, then `CF_ZONE_ID`, then the most specific zone
-containing the source hostname in the selected account. The token needs
-`Zone Read` for lookup and `Dynamic URL Redirects Write` for the rule. The
-source hostname must be proxied by Cloudflare. New rules are appended, and
+### Zone selection, permissions and rule order
+
+Supply a zone name or ID as the first argument after the action, use
+`--zone <name|id>`, or configure `CF_ZONE_ID`. An explicit zone overrides
+the default. When adding a fully qualified source with no configured zone,
+`cf` selects the most specific enclosing zone in the selected account.
+The token needs `Zone Read` for lookup and `Dynamic URL Redirects Read` or
+`Dynamic URL Redirects Write` to inspect rules. Changes require write access.
+New rules are appended and
 [the first matching redirect wins](https://developers.cloudflare.com/rules/url-forwarding/#execution-order).
 Preview and apply warn on stderr when an earlier enabled rule with a
 recognized expression covers every URL in the requested redirect. The warning
@@ -478,11 +661,10 @@ adds the new rule on apply. For example, a prefix rule for `/coverage`
 already handles an exact redirect for `/coverage/maps` on the same origin.
 [Cloudflare Single Redirects API](https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-api/)
 
-Preview and apply both check for loops through enabled static redirects in
-the selected ruleset, including chains longer than two hops. The check
-recognizes full-URL comparisons and prefixes generated by this CLI. It
-cannot evaluate arbitrary custom conditions, dynamic destinations, redirects
-in other zones or redirects issued by an origin.
+Preview and apply check for loops through recognized enabled redirects in
+the selected ruleset, including chains longer than two hops. These checks
+cannot detect every possible loop through wildcard captures, custom rules,
+other zones or redirects issued by an origin.
 
 ## Rules Lists, Cache Rules, and Workers KV
 

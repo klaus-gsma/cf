@@ -625,7 +625,7 @@ func TestZoneHelpIsOfflineAndUsesExecutableName(t *testing.T) {
 	} {
 		var output bytes.Buffer
 		a := &App{out: &output}
-		if handled, code := a.handleHelp(args); !handled || code != 0 || !strings.Contains(output.String(), "zone") || !strings.Contains(output.String(), "Options:") {
+		if handled, code := a.handleHelp(args); !handled || code != 0 || !strings.Contains(output.String(), "zone") || !strings.Contains(output.String(), "Full guide") {
 			t.Fatalf("offline help failed for %v: handled=%t code=%d output=%s", args, handled, code, &output)
 		}
 	}
@@ -637,7 +637,7 @@ func TestZoneHelpIsOfflineAndUsesExecutableName(t *testing.T) {
 	if err := a.dispatch([]string{"zone"}); err != nil || !strings.Contains(output.String(), "set rate") {
 		t.Fatalf("bare zone help failed: %v %s", err, &output)
 	}
-	if got := mustHelpText("zone", "renamed-cf"); !strings.Contains(got, "renamed-cf zone") || strings.Contains(got, " cf zone") {
+	if got := renderFullHelp("zone", "renamed-cf"); !strings.Contains(got, "renamed-cf zone") || strings.Contains(got, " cf zone") {
 		t.Fatalf("help does not use executable name: %s", got)
 	}
 }

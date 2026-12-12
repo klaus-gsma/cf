@@ -8,18 +8,6 @@ import (
 	"strings"
 )
 
-const dnsCAAUsageText = `Usage:
-  cf dns caa add <fqdn> <flags> <tag> <value> [--ttl <seconds|auto>] [--comment <text>] [--tag <metadata-tag>] [--tags <a,b,c>] [--requested-by 'Full Name <email>'] [--zone <zone>] [--force] [--dry-run]
-  cf dns caa add <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [options]
-  cf dns caa get <fqdn> [--zone <zone>]
-  cf dns caa delete <fqdn> <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]
-  cf dns caa delete <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [--zone <zone>] [--yes|--force|-f] [--dry-run]
-  cf dns caa delete <fqdn> --all [--zone <zone>] [--yes|--force|-f] [--dry-run]
-
-Aliases:
-  create (add); list, ls, show (get); del, rm, remove (delete)
-`
-
 type dnsCAAFields struct {
 	flags int
 	tag   string
@@ -336,7 +324,7 @@ func normalizeDNSCAABindDeleteArguments(args []string) ([]string, bool) {
 
 func (a *App) runDNSCAA(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.out, dnsCAAUsageText)
+		io.WriteString(a.out, helpText(a.out, "dns caa"))
 		return silentExit(1)
 	}
 	action := args[0]
@@ -349,7 +337,7 @@ func (a *App) runDNSCAA(args []string) error {
 	case "delete", "del", "rm", "remove":
 		return a.runDNSCAADelete(rest)
 	default:
-		io.WriteString(a.out, dnsCAAUsageText)
+		io.WriteString(a.out, helpText(a.out, "dns caa"))
 		return silentExit(1)
 	}
 }

@@ -45,7 +45,7 @@ type apiOptions struct {
 
 func (a *App) runAuth(args []string) error {
 	if len(args) == 0 {
-		return plainExitf(1, "%s", strings.TrimSuffix(authUsageText, "\n"))
+		return plainExitf(1, "%s", strings.TrimSuffix(helpText(a.err, "auth"), "\n"))
 	}
 	if args[0] != "verify" {
 		return failf("Unknown auth command '%s'. Try %s auth --help.", args[0], helpCommandName)
@@ -153,7 +153,7 @@ func (a *App) parseAPIOptions(args []string) (apiOptions, error) {
 	// placeholders the endpoint uses.
 	options := apiOptions{maxPages: 1000}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return options, plainExitf(1, "%s", strings.TrimSuffix(apiUsageText, "\n"))
+		return options, plainExitf(1, "%s", strings.TrimSuffix(helpText(a.err, "api"), "\n"))
 	}
 	first := strings.ToUpper(args[0])
 	if isPositionalMethod(first) {

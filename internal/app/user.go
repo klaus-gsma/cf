@@ -110,12 +110,12 @@ func parseUserCreateOptions(args []string) (userCreateOptions, error) {
 
 func (a *App) runUser(args []string) error {
 	if len(args) == 0 {
-		_, err := io.WriteString(a.out, userUsageText)
+		_, err := io.WriteString(a.out, helpText(a.out, "user"))
 		return err
 	}
 	if args[0] != "create" {
 		if len(args) == 1 && args[0] == "permissions" {
-			_, err := io.WriteString(a.out, renderCommandHelp("user permissions", helpCommandName))
+			_, err := io.WriteString(a.out, helpText(a.out, "user permissions"))
 			return err
 		}
 		return a.runUserAccess(args)

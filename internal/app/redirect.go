@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -11,18 +12,23 @@ import (
 )
 
 type redirectOptions struct {
-	staticRedirect
-	host, zone   string
-	dryRun, json bool
+	redirectSpec
+	host, zone                       string
+	subdomains                       []string
+	dryRun, json                     bool
+	pattern, preservePath, dropQuery bool
 }
 
 func (a *App) runRedirect(args []string) error {
 	if len(args) == 0 {
-		_, err := io.WriteString(a.out, renderCommandHelp("redirect", helpCommandName))
+		_, err := io.WriteString(a.out, helpText(a.out, "redirect"))
 		return err
 	}
+	if isRedirectTemplateCommand(args) {
+		return a.showRedirectTemplates(args[1:])
+	}
 	if args[0] != "add" {
-		return failf("Unknown redirect command %q; use cf redirect add.", args[0])
+		return a.manageRedirect(args)
 	}
 	o, err := parseRedirectAdd(args[1:])
 	if err != nil {
@@ -31,22 +37,50 @@ func (a *App) runRedirect(args []string) error {
 	if o.zone == "" {
 		o.zone = a.env.Get("CF_ZONE_ID")
 	}
-	zone, err := a.resolveRedirectZone(o.host, o.zone)
-	if err != nil {
-		return err
+	// A zone ID must be resolved before expanding relative hosts like @.
+	// Names and fully qualified patterns can be validated without a lookup.
+	var zone zoneRef
+	if o.pattern {
+		name := normalizeDNSName(o.zone)
+		if isHexID(o.zone) {
+			zone, err = a.resolveRedirectScope(o.zone)
+			if err != nil {
+				return err
+			}
+			name = zone.Name
+		}
+		if err := o.buildPattern(name); err != nil {
+			return err
+		}
 	}
-	return a.addRedirectRule(zone, o.staticRedirect, o.dryRun, o.json)
+	if zone.ID == "" {
+		zone, err = a.resolveRedirectZone(o.host, o.zone)
+		if err != nil {
+			return err
+		}
+	} else if !dnsNameInZone(o.host, zone.Name) {
+		return failf("Source host %s is outside zone %s.", o.host, zone.Name)
+	}
+	return a.addRedirectRule(zone, o.redirectSpec, o.dryRun, o.json)
 }
 
 func parseRedirectAdd(args []string) (redirectOptions, error) {
 	var o redirectOptions
 	var matchOptions redirectMatchOptions
+	var template string
 	var positional []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		flag, _, _ := strings.Cut(arg, "=")
 		switch {
-		case arg == "--dry-run" || arg == "-n":
+		case isDryRunFlag(arg):
 			o.dryRun = true
+		case arg == "--disabled":
+			o.disabled = true
+		case arg == "--wildcard":
+			o.pattern = true
+		case arg == "--preserve-path":
+			o.preservePath = true
 		case arg == "--prefix":
 			matchOptions.prefix = true
 		case arg == "--ignore-trailing-slash":
@@ -55,51 +89,140 @@ func parseRedirectAdd(args []string) (redirectOptions, error) {
 			matchOptions.ignoreQuery = true
 		case arg == "--preserve-query-string":
 			o.preserveQuery = true
+		case arg == "--no-preserve-query-string":
+			o.dropQuery = true
 		case arg == "--json":
 			o.json = true
-		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
+		case flag == "--subdomain" || flag == "--subdomains":
+			names, err := redirectSubdomainValues(args, &i, flag)
+			if err != nil {
+				return o, err
+			}
+			o.subdomains = append(o.subdomains, names...)
+		case flag == "--template":
+			if template != "" {
+				return o, failf("Specify --template only once.")
+			}
+			value, err := requiredOptionValue(args, &i)
+			if err != nil {
+				return o, err
+			}
+			template = value
+		case flag == "--name":
+			if o.name != "" {
+				return o, failf("Specify --name only once.")
+			}
+			name, err := requiredOptionValue(args, &i)
+			if err != nil {
+				return o, err
+			}
+			if err := validateRedirectName(name); err != nil {
+				return o, err
+			}
+			o.name = name
+		case flag == "--zone":
 			if o.zone != "" {
 				return o, failf("Specify --zone only once.")
 			}
-			_, value, inline := strings.Cut(arg, "=")
-			if !inline {
-				i++
-				if i == len(args) || strings.HasPrefix(args[i], "-") {
-					return o, failf("--zone requires a zone name or ID.")
-				}
-				value = args[i]
+			value, err := requiredOptionValue(args, &i)
+			if err != nil {
+				return o, err
 			}
 			o.zone = strings.TrimSpace(value)
-			if o.zone == "" {
-				return o, failf("--zone requires a zone name or ID.")
-			}
 		case strings.HasPrefix(arg, "-"):
 			return o, failf("Unknown redirect add option %q.", arg)
 		default:
 			positional = append(positional, arg)
 		}
 	}
-	if len(positional) != 3 {
-		return o, failf("Usage: cf redirect add <source-url> <destination-url> <301|302|307|308> (separate arguments with ordinary spaces).")
+	if o.preserveQuery && o.dropQuery {
+		return o, failf("Choose either --preserve-query-string or --no-preserve-query-string.")
 	}
-	switch positional[2] {
-	case "301", "302", "307", "308":
-		o.status, _ = strconv.Atoi(positional[2])
-	default:
-		return o, failf("Redirect type must be an HTTP status code: 301, 302, 307, or 308.")
+	if template == "" {
+		template, positional = redirectTemplatePhrase(positional)
 	}
-	src, err := parseRedirectURL(positional[0], true)
+	if template != "" {
+		if o.pattern || matchOptions != (redirectMatchOptions{}) {
+			return o, failf("A template defines its own match. Omit --wildcard, --prefix, --ignore-query and --ignore-trailing-slash.")
+		}
+		t, err := lookupRedirectTemplate(template)
+		if err != nil {
+			return o, err
+		}
+		template = t.Name
+		if len(positional) > 2 {
+			return o, failf("A template replaces the source and destination. Supply only a zone and optional status.")
+		}
+		// Expand before the normal zone and status checks so named and
+		// hand-written redirects share validation, identity and loop checks.
+		at := 0
+		if len(positional) > 0 {
+			if _, err := strconv.Atoi(positional[0]); err != nil {
+				at = 1
+			}
+		}
+		positional = slices.Insert(positional, at, t.Source, t.Destination)
+		o.pattern = true
+	}
+	if len(o.subdomains) > 0 && template != "subdomains-to-apex" {
+		return o, failf("--subdomain and --subdomains are only available with --template subdomains-to-apex.")
+	}
+	if n := len(positional); n >= 3 {
+		last := positional[n-1]
+		if _, err := strconv.Atoi(last); err == nil || n == 4 || strings.Contains(positional[0], "://") {
+			switch last {
+			case "301", "302", "307", "308":
+				o.status, _ = strconv.Atoi(last)
+			default:
+				return o, failf("Redirect type must be an HTTP status code: 301, 302, 307, or 308.")
+			}
+			positional = positional[:n-1]
+		}
+	}
+	if len(positional) == 3 {
+		if o.zone != "" || positional[0] == "" {
+			return o, failf("Supply one zone, either before the source or with --zone.")
+		}
+		// Never turn a mistyped status after two hostnames into a redirect
+		// from the second hostname to a relative label in the first zone.
+		if o.status == 0 && !isHexID(positional[0]) {
+			if _, err := normalizeCacheHost(positional[1]); err == nil {
+				return o, failf("Expected a status code after the two hostnames. To give a zone separately, use --zone <name|id>.")
+			}
+		}
+		o.zone, positional = positional[0], positional[1:]
+	}
+	if len(positional) != 2 {
+		return o, failf("Usage: cf redirect add [<zone>] <source> <destination> [301|302|307|308] [options].")
+	}
+	o.source, o.destination = positional[0], positional[1]
+	sourcePath, _, _ := strings.Cut(o.source, "?")
+	o.pattern = o.pattern || o.preservePath || !strings.Contains(o.source, "://") || strings.Contains(sourcePath, "*")
+	if o.pattern {
+		if matchOptions.prefix || matchOptions.ignoreTrailingSlash {
+			return o, failf("Use a wildcard path instead of combining a pattern with --prefix or --ignore-trailing-slash.")
+		}
+		if o.status == 0 {
+			o.status = 301
+		}
+		return o, nil
+	}
+	if o.status == 0 {
+		return o, failf("Supply a status code after the destination URL: 301, 302, 307, or 308.")
+	}
+	src, err := parseRedirectURL(o.source, true)
 	if err != nil {
 		return o, err
 	}
-	// A full_uri rule compares a literal after the zone's URL normalization.
-	// Don't silently change which path the operator asked us to redirect.
-	if canonical := normalizedRedirectURL(*src, true).EscapedPath(); canonical != src.EscapedPath() {
-		return o, failf("Source path %q is ambiguous under URL normalization. Use %q.", src.EscapedPath(), canonical)
+	if err := checkRedirectPath(src); err != nil {
+		return o, err
 	}
-	dst, err := parseRedirectURL(positional[1], false)
+	dst, err := parseRedirectURL(o.destination, false)
 	if err != nil {
 		return o, err
+	}
+	if strings.Contains(o.destination, "${") || strings.Contains(dst.EscapedPath(), "*") {
+		return o, failf("A destination capture needs a source wildcard. Use a source ending in /* or use --preserve-path with two origins.")
 	}
 	if (matchOptions.prefix || matchOptions.ignoreQuery) && (src.RawQuery != "" || src.ForceQuery) {
 		return o, failf("Use a source URL without a query string with --prefix or --ignore-query.")
@@ -108,7 +231,6 @@ func parseRedirectAdd(args []string) (redirectOptions, error) {
 	if utf8.RuneCountInString(o.match.expression()) > 4096 {
 		return o, failf("The redirect match exceeds Cloudflare's 4096-character rule expression limit.")
 	}
-
 	// Check the URL the browser will request after Cloudflare applies the action.
 	if o.preserveQuery {
 		dst.RawQuery, dst.ForceQuery = src.RawQuery, src.ForceQuery
@@ -118,8 +240,16 @@ func parseRedirectAdd(args []string) (redirectOptions, error) {
 			return o, failf("The destination matches the redirect source and would cause a loop.")
 		}
 	}
-	o.source, o.destination, o.host = src.String(), positional[1], src.Hostname()
+	o.source, o.host = src.String(), src.Hostname()
 	return o, nil
+}
+
+func checkRedirectPath(src *url.URL) error {
+	// Don't silently change which path the operator asked us to redirect.
+	if canonical := normalizedRedirectURL(*src, true).EscapedPath(); canonical != src.EscapedPath() {
+		return failf("Source path %q is ambiguous under URL normalization. Use %q.", src.EscapedPath(), canonical)
+	}
+	return nil
 }
 
 // A zone can use no optional normalization, RFC 3986, or Cloudflare
@@ -219,32 +349,45 @@ func parseRedirectURL(raw string, source bool) (*url.URL, error) {
 	return u, nil
 }
 
-func (a *App) resolveRedirectZone(host, hint string) (zoneRef, error) {
+func (a *App) resolveRedirectScope(hint string) (zoneRef, error) {
+	if !isHexID(hint) {
+		if _, err := normalizeCacheHost(hint); err != nil || strings.TrimSpace(hint) != hint {
+			return zoneRef{}, failf("Supply a valid zone name or ID.")
+		}
+	}
 	accountID, err := a.defaultAccountFilter()
 	if err != nil {
 		return zoneRef{}, err
 	}
-	if hint != "" {
-		var zone zoneRef
-		if isHexID(hint) {
-			id := strings.ToLower(hint)
-			zone, err = a.hydrateZoneRef(a.ctx, zoneRef{ID: id, Name: id})
-		} else {
-			name := normalizeDNSName(hint)
-			if !dnsNameInZone(host, name) {
-				return zoneRef{}, failf("Source host %s is outside zone %s.", host, hint)
-			}
-			zone, err = a.resolveNamedZone(name, accountID)
-		}
-		if err != nil {
-			return zoneRef{}, err
-		}
-		if !dnsNameInZone(host, zone.Name) || accountID != "" && !strings.EqualFold(zone.AccountID, accountID) {
-			return zoneRef{}, failf("Zone %s does not match the source hostname and selected account.", zone.Name)
-		}
-		return zone, nil
+	if !isHexID(hint) {
+		return a.resolveNamedZone(normalizeDNSName(hint), accountID)
 	}
+	id := strings.ToLower(hint)
+	zone, err := a.hydrateZoneRef(a.ctx, zoneRef{ID: id, Name: id})
+	if err != nil {
+		return zoneRef{}, err
+	}
+	if _, err := normalizeCacheHost(zone.Name); err != nil || accountID != "" && !strings.EqualFold(zone.AccountID, accountID) {
+		return zoneRef{}, failf("Zone %s does not match the selected account or has an invalid name.", id)
+	}
+	return zone, nil
+}
 
+func (a *App) resolveRedirectZone(host, hint string) (zoneRef, error) {
+	if hint != "" {
+		if !isHexID(hint) && !dnsNameInZone(host, hint) {
+			return zoneRef{}, failf("Source host %s is outside zone %s.", host, hint)
+		}
+		zone, err := a.resolveRedirectScope(hint)
+		if err == nil && !dnsNameInZone(host, zone.Name) {
+			return zoneRef{}, failf("Source host %s is outside zone %s.", host, zone.Name)
+		}
+		return zone, err
+	}
+	accountID, err := a.defaultAccountFilter()
+	if err != nil {
+		return zoneRef{}, err
+	}
 	zones, err := a.listZoneCandidates("", accountID)
 	if err != nil {
 		return zoneRef{}, err

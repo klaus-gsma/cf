@@ -152,7 +152,7 @@ func (a *App) runToken(args []string) error {
 		if len(args) != 0 {
 			path += " permissions"
 		}
-		_, err := io.WriteString(a.out, renderCommandHelp(path, helpCommandName))
+		_, err := io.WriteString(a.out, helpText(a.out, path))
 		return err
 	}
 	o, err := parseTokenOptions(args)

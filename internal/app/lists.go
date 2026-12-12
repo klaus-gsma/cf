@@ -72,14 +72,14 @@ func (a *App) runLists(args []string) error {
 	case "status", "operation":
 		return a.runRulesListStatus(rest)
 	default:
-		io.WriteString(a.err, listsUsageText)
+		io.WriteString(a.err, helpText(a.err, "list"))
 		return failf("Unknown list command '%s'.", firstOr(args, "<missing>"))
 	}
 }
 
 func (a *App) runRulesListItems(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.err, renderCommandHelp("list items", helpCommandName))
+		io.WriteString(a.err, helpText(a.err, "list items"))
 		return silentExit(1)
 	}
 	action := args[0]
@@ -98,7 +98,7 @@ func (a *App) runRulesListItems(args []string) error {
 	case "clear":
 		return a.runRulesListItemsClear(rest)
 	default:
-		io.WriteString(a.err, listsUsageText)
+		io.WriteString(a.err, helpText(a.err, "list items"))
 		return failf("Unknown list items command '%s'.", firstOr(args, "<missing>"))
 	}
 }
@@ -198,7 +198,7 @@ func (options rulesListOptions) hasItemOptions() bool {
 }
 
 func (a *App) listUsageError() error {
-	io.WriteString(a.out, listsUsageText)
+	io.WriteString(a.out, helpText(a.out, "list"))
 	return silentExit(1)
 }
 

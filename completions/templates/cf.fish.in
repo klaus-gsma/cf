@@ -7,22 +7,50 @@ function __cf_redirect_position
         test (count $tokens) -eq 2
         return
     end
-    test "$tokens[3]" = add; or return 1
-    if test "$argv[1]" = add
+    if test "$argv[1]" = catalog
+        contains -- "$tokens[3]" templates template; or return 1
+        for word in $tokens[4..-1]
+            string match -q -- '-*' "$word"; or return 1
+        end
         return 0
     end
-    set -l positional 0
-    set -l zone_value 0
+    if not contains -- "$argv[1]" status match subdomains
+        contains -- "$tokens[3]" $argv
+        return
+    end
+    test "$tokens[3]" = add; or return 1
+    set -l positional
+    set -l value ''
+    set -l template ''
     for word in $tokens[4..-1]
-        if test "$zone_value" -eq 1
-            set zone_value 0
-        else if test "$word" = --zone
-            set zone_value 1
+        if test -n "$value"
+            test "$value" != --template; or set template "$word"
+            set value ''
+        else if string match -q -- '--template=*' "$word"
+            set template (string split -m1 -- = "$word")[2]
+        else if contains -- "$word" --zone --name --template --subdomain --subdomains
+            set value "$word"
         else if not string match -q -- '-*' "$word"
-            set positional (math $positional + 1)
+            set -a positional "$word"
         end
     end
-    test "$zone_value" -eq 0; and test "$positional" -eq 2
+    set -l route (string join ' ' -- $positional)
+    if string match -qr -- '(^| )\* to @( |$)' "$route"
+        set template subdomains-to-apex
+    else if string match -qr -- '(^| )(@ to www|www to @)( |$)' "$route"
+        set template www
+    end
+    if test "$argv[1]" = subdomains
+        contains -- "$template" subdomains-to-apex '* to @'
+        return
+    end
+    if test "$argv[1]" = match
+        test -z "$template"
+        return
+    end
+    test -z "$value"; or return 1
+    test -n "$template"; or test (count $positional) -ge 2; or return 1
+    not contains -- "$positional[-1]" $argv[2..-1]
 end
 
 function __cf_cache_purge

@@ -36,13 +36,14 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 		openURL: openDefaultBrowser, openPromptInput: openControllingTerminal,
 	}
 	if len(args) == 0 {
-		io.WriteString(out, usageText)
+		io.WriteString(out, helpText(out, ""))
 		return 1
 	}
 	if handled, code := a.handleHelp(args); handled {
 		return code
 	}
-	if isScopedUsageOnlyCommand(args) {
+	// The template catalogue is built into the executable, like help.
+	if isScopedUsageOnlyCommand(args) || args[0] == "redirect" && isRedirectTemplateCommand(args[1:]) {
 		return a.report(a.dispatch(args))
 	}
 	env, err := loadEnvironment()
@@ -196,7 +197,7 @@ func (a *App) dispatch(args []string) error {
 	case "__complete":
 		return a.runHiddenCompletion(rest)
 	default:
-		io.WriteString(a.err, usageText)
+		io.WriteString(a.err, helpText(a.err, ""))
 		return silentExit(1)
 	}
 }

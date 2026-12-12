@@ -59,7 +59,7 @@ const (
 
 func (a *App) runDNS(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.out, dnsUsageText)
+		io.WriteString(a.out, helpText(a.out, "dns"))
 		return silentExit(1)
 	}
 	action := args[0]
@@ -73,7 +73,7 @@ func (a *App) runDNS(args []string) error {
 		return a.runDNSCAA(rest)
 	case "spf":
 		if len(rest) == 0 {
-			io.WriteString(a.out, renderCommandHelp("dns spf", helpCommandName))
+			io.WriteString(a.out, helpText(a.out, "dns spf"))
 			return silentExit(1)
 		}
 		return a.runDNSSPF(rest)
@@ -84,7 +84,7 @@ func (a *App) runDNS(args []string) error {
 	case "delete", "del", "rm", "remove":
 		return a.runDNSDelete(rest)
 	default:
-		io.WriteString(a.out, dnsUsageText)
+		io.WriteString(a.out, helpText(a.out, "dns"))
 		return silentExit(1)
 	}
 }
@@ -402,7 +402,7 @@ func printDNSRecords(writer io.Writer, records []map[string]any) {
 
 func (a *App) runDNSGet(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.out, dnsUsageText)
+		io.WriteString(a.out, helpText(a.out, "dns get"))
 		return silentExit(1)
 	}
 	name, err := normalizeDNSLookupName(args[0])

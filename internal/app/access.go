@@ -158,7 +158,7 @@ func parseAccessOptions(args []string) (accessOptions, error) {
 
 func (a *App) runAccess(args []string) error {
 	if len(args) == 0 {
-		_, err := io.WriteString(a.out, renderCommandHelp("access", helpCommandName))
+		_, err := io.WriteString(a.out, helpText(a.out, "access"))
 		return err
 	}
 	o, err := parseAccessOptions(args)

@@ -103,7 +103,14 @@ def bash_declarations(spec: dict[str, Any]) -> str:
         "dns_delete_mx_flags": option_forms(spec, "dns_delete_mx"),
         "cache_flags": option_forms(spec, "cache"),
         "cache_read_flags": option_forms(spec, "cache_read"),
+        "redirect_flags": option_forms(spec, "redirect_common"),
+        "redirect_zone_flags": option_forms(spec, "redirect_zone"),
+        "redirect_subdomain_flags": option_forms(spec, "redirect_subdomains"),
+        "redirect_match_flags": option_forms(spec, "redirect_match"),
+        "redirect_write_flags": option_forms(spec, "redirect_write"),
         "redirect_add_flags": option_forms(spec, "redirect_add"),
+        "redirect_update_flags": option_forms(spec, "redirect_update"),
+        "redirect_delete_flags": option_forms(spec, "redirect_delete"),
         "cache_purge_flags": option_forms(spec, "cache_purge"),
         "cache_delete_flags": option_forms(spec, "cache_delete"),
         "list_common_flags": option_forms(spec, "list_common"),
@@ -150,6 +157,7 @@ def bash_declarations(spec: dict[str, Any]) -> str:
         "wordpress_seconds_values": values["wordpress_seconds"],
         "list_kind_values": values["list_kind"],
         "redirect_status_values": values["redirect_status"],
+        "redirect_template_values": values["redirect_template"],
         "settings_get_path_values": (
             values["settings_paths"] + values["settings_descendant_selectors"]
         ),
@@ -213,7 +221,14 @@ def zsh_declarations(spec: dict[str, Any]) -> str:
         "dns_delete_mx_options": "dns_delete_mx",
         "cache_options": "cache",
         "cache_read_options": "cache_read",
+        "redirect_options": "redirect_common",
+        "redirect_zone_options": "redirect_zone",
+        "redirect_subdomain_options": "redirect_subdomains",
+        "redirect_match_options": "redirect_match",
+        "redirect_write_options": "redirect_write",
         "redirect_add_options": "redirect_add",
+        "redirect_update_options": "redirect_update",
+        "redirect_delete_options": "redirect_delete",
         "cache_purge_options": "cache_purge",
         "cache_delete_options": "cache_delete",
         "list_common_options": "list_common",
@@ -269,6 +284,7 @@ def zsh_declarations(spec: dict[str, Any]) -> str:
         "wordpress_seconds_values": "wordpress_seconds",
         "list_kind_values": "list_kind",
         "redirect_status_values": "redirect_status",
+        "redirect_template_values": "redirect_template",
         "settings_path_values": "settings_paths",
         "settings_operator_values": "settings_operators",
     }
@@ -753,11 +769,30 @@ def fish_completions(spec: dict[str, Any]) -> str:
     lines.append("")
     for action in groups["redirect_actions"]:
         lines.append(fish_complete_line("__cf_redirect_position action", candidates=action["name"], description=action["description"]))
+    redirect_actions = names(groups["redirect_actions"])
+    zone_actions = [name for name in redirect_actions if name not in {"templates", "template"}]
+    templates = words(values["redirect_template"])
+    lines.append(fish_complete_line("__cf_redirect_position catalog", candidates=templates, description="Redirect template"))
+    lines.extend(fish_options(spec, "redirect_common", "__cf_redirect_position " + words(redirect_actions)))
     lines.extend(fish_options(
-        spec, "redirect_add", "__cf_redirect_position add",
+        spec, "redirect_zone", "__cf_redirect_position " + words(zone_actions),
         argument_forms={"--zone"}, candidate_forms={"--zone": "$CF_ZONE_ID"},
     ))
-    lines.append(fish_complete_line("__cf_redirect_position status", candidates=words(values["redirect_status"]), description="HTTP redirect status"))
+    delete_actions = "delete del rm remove"
+    lines.extend(fish_options(spec, "redirect_write", "__cf_redirect_position add enable disable rename update " + delete_actions))
+    lines.extend(fish_options(
+        spec, "redirect_update", "__cf_redirect_position update",
+        argument_forms=set(option_forms(spec, "redirect_update")),
+    ))
+    lines.extend(fish_options(spec, "redirect_delete", "__cf_redirect_position " + delete_actions))
+    lines.extend(fish_options(spec, "redirect_add", "__cf_redirect_position add", argument_forms={"--name"}))
+    lines.extend(fish_options(spec, "redirect_subdomains", "__cf_redirect_position subdomains", argument_forms={"--subdomain", "--subdomains"}))
+    lines.extend(fish_options(
+        spec, "redirect_match", "__cf_redirect_position match",
+        argument_forms={"--template"}, value_forms={"--template": templates},
+    ))
+    statuses = words(values["redirect_status"])
+    lines.append(fish_complete_line("__cf_redirect_position status " + statuses, candidates=statuses, description="HTTP redirect status"))
     lines.append("")
     cache_resources = names(groups["cache_resources"])
     cache_resource_condition = (

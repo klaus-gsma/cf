@@ -7,22 +7,50 @@ function __cf_redirect_position
         test (count $tokens) -eq 2
         return
     end
-    test "$tokens[3]" = add; or return 1
-    if test "$argv[1]" = add
+    if test "$argv[1]" = catalog
+        contains -- "$tokens[3]" templates template; or return 1
+        for word in $tokens[4..-1]
+            string match -q -- '-*' "$word"; or return 1
+        end
         return 0
     end
-    set -l positional 0
-    set -l zone_value 0
+    if not contains -- "$argv[1]" status match subdomains
+        contains -- "$tokens[3]" $argv
+        return
+    end
+    test "$tokens[3]" = add; or return 1
+    set -l positional
+    set -l value ''
+    set -l template ''
     for word in $tokens[4..-1]
-        if test "$zone_value" -eq 1
-            set zone_value 0
-        else if test "$word" = --zone
-            set zone_value 1
+        if test -n "$value"
+            test "$value" != --template; or set template "$word"
+            set value ''
+        else if string match -q -- '--template=*' "$word"
+            set template (string split -m1 -- = "$word")[2]
+        else if contains -- "$word" --zone --name --template --subdomain --subdomains
+            set value "$word"
         else if not string match -q -- '-*' "$word"
-            set positional (math $positional + 1)
+            set -a positional "$word"
         end
     end
-    test "$zone_value" -eq 0; and test "$positional" -eq 2
+    set -l route (string join ' ' -- $positional)
+    if string match -qr -- '(^| )\* to @( |$)' "$route"
+        set template subdomains-to-apex
+    else if string match -qr -- '(^| )(@ to www|www to @)( |$)' "$route"
+        set template www
+    end
+    if test "$argv[1]" = subdomains
+        contains -- "$template" subdomains-to-apex '* to @'
+        return
+    end
+    if test "$argv[1]" = match
+        test -z "$template"
+        return
+    end
+    test -z "$value"; or return 1
+    test -n "$template"; or test (count $positional) -ge 2; or return 1
+    not contains -- "$positional[-1]" $argv[2..-1]
 end
 
 function __cf_cache_purge
@@ -598,16 +626,46 @@ complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -s f -l force -d 'Delete without confirmation'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -l dry-run -d 'Preview DNS changes without writing'
 
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'add' -d 'Add a static URL redirect'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l zone -r -a '$CF_ZONE_ID' -d 'Source zone ID or name'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l prefix -d 'Match the source path and its descendants, with any query'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l ignore-trailing-slash -d 'Match the source path with or without a final slash'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l ignore-query -d 'Match the source URL with any query string'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'add' -d 'Add a static or dynamic redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'templates' -d 'Browse built-in redirect templates'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'template' -d 'Alias for templates'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'list' -d 'List redirects in evaluation order'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'ls' -d 'Alias for list'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'get' -d 'Inspect a redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'show' -d 'Alias for get'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'enable' -d 'Enable a redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'disable' -d 'Disable a redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'rename' -d 'Rename a redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'update' -d 'Edit the subdomains redirected to the apex'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'delete' -d 'Delete a redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'del' -d 'Alias for delete'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'rm' -d 'Alias for delete'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'remove' -d 'Alias for delete'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position catalog' -a 'apex-to-www www-to-apex subdomains-to-apex' -d 'Redirect template'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add templates template list ls get show enable disable rename update delete del rm remove' -l json -d 'JSON output'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add templates template list ls get show enable disable rename update delete del rm remove' -s h -l help -d 'Show redirect help'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add list ls get show enable disable rename update delete del rm remove' -l zone -r -a '$CF_ZONE_ID' -d 'Source zone ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add enable disable rename update delete del rm remove' -s n -l dry-run -d 'Preview without changing redirects'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position update' -l add-subdomain -r -d 'Add one subdomain or wildcard pattern (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position update' -l add-subdomains -r -d 'Add comma-separated subdomains (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position update' -l remove-subdomain -r -d 'Remove one subdomain or wildcard pattern (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position update' -l remove-subdomains -r -d 'Remove comma-separated subdomains (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position delete del rm remove' -l yes -d 'Delete without confirmation'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position delete del rm remove' -l force -d 'Delete without confirmation'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position delete del rm remove' -s f -d 'Delete without confirmation'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l name -r -d 'Name the redirect rule'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l disabled -d 'Create a disabled redirect'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l preserve-query-string -d 'Forward the incoming query string to the destination'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -s n -l dry-run -d 'Preview the redirect'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l json -d 'JSON output'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -s h -l help -d 'Show redirect help'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position status' -a '301 302 307 308' -d 'HTTP redirect status'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l no-preserve-query-string -d 'Discard the incoming query string'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position subdomains' -l subdomain -r -d 'Select one subdomain or wildcard pattern (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position subdomains' -l subdomains -r -d 'Select comma-separated subdomains (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position match' -l template -r -a 'apex-to-www www-to-apex subdomains-to-apex' -d 'Use a built-in redirect template'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position match' -l wildcard -d 'Match a wildcard pattern'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position match' -l preserve-path -d 'Forward the original request path'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position match' -l prefix -d 'Match the source path and its descendants, with any query'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position match' -l ignore-trailing-slash -d 'Match the source path with or without a final slash'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position match' -l ignore-query -d 'Match the source URL with any query string'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position status 301 302 307 308' -a '301 302 307 308' -d 'HTTP redirect status'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'purge' -d 'Purge all or selected cached content in a zone'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'rules' -d 'Manage cache rules'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'rule' -d 'Alias for rules'

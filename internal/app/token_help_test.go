@@ -13,42 +13,42 @@ func TestTokenCommandHelpDescribesScopeAndSecretHandling(t *testing.T) {
 		exclude []string
 	}{
 		{
-			args:    []string{"token", "create", "--help"},
+			args:    []string{"token", "create", "--help=full"},
 			include: []string{"--permission", "--scope", "--resources-file", "--secret-file", "--expires", "--not-before", "--dry-run", "--account-id", "explicit scope", "0600", "sent unchanged", "does not establish support", "never", "Account API Tokens Write"},
 			exclude: []string{"--access-policy", "--show-secret", "cf token revoke"},
 		},
 		{
-			args:    []string{"token", "list", "--help"},
+			args:    []string{"token", "list", "--help=full"},
 			include: []string{"--include-expired", "--account", "--json"},
 			exclude: []string{"--dry-run", "--secret-file", "--permission", "--resources-file"},
 		},
 		{
-			args:    []string{"token", "get", "--help"},
+			args:    []string{"token", "get", "--help=full"},
 			include: []string{"<token-id>", "--account-id", "secrets cannot be retrieved"},
 			exclude: []string{"--dry-run", "--include-expired", "--secret-file"},
 		},
 		{
-			args:    []string{"token", "revoke", "--help"},
+			args:    []string{"token", "revoke", "--help=full"},
 			include: []string{"<token-id>", "--dry-run", "immediately deletes", "not retried"},
 			exclude: []string{"--secret-file", "--permission", "--scope"},
 		},
 		{
-			args:    []string{"token", "rotate", "--help"},
+			args:    []string{"token", "rotate", "--help=full"},
 			include: []string{"--secret-file", "--dry-run", "0600", "changes the token secret immediately", "never retried", "cf token get <token-id>"},
 			exclude: []string{"--resources-file", "--expires", "--show-secret"},
 		},
 		{
-			args:    []string{"token", "verify", "--help"},
+			args:    []string{"token", "verify", "--help=full"},
 			include: []string{"--token-file", "32-character account ID", "/accounts/{account_id}/tokens/verify", "does not prove", "does not change saved credentials"},
 			exclude: []string{"--dry-run", "--secret-file", "--permission"},
 		},
 		{
-			args:    []string{"token", "permissions", "list", "--help"},
+			args:    []string{"token", "permissions", "list", "--help=full"},
 			include: []string{"[search]", "selectability", "Account API Tokens Read"},
 			exclude: []string{"--scope", "--permission ", "--dry-run"},
 		},
 		{
-			args:    []string{"token", "permissions", "get", "--help"},
+			args:    []string{"token", "permissions", "get", "--help=full"},
 			include: []string{"<name|id>", "is_selectable", "authoritative permission check"},
 			exclude: []string{"--scope", "--resources-file", "--dry-run"},
 		},

@@ -103,7 +103,7 @@ func parseZoneRateOptions(args []string) (zoneRateOptions, error) {
 
 func (a *App) runZone(args []string) error {
 	if len(args) == 0 {
-		_, err := io.WriteString(a.out, zoneUsageText)
+		_, err := io.WriteString(a.out, helpText(a.out, "zone"))
 		return err
 	}
 	o, err := parseZoneRateOptions(args)

@@ -2,10 +2,10 @@ package app
 
 func wafZoneCommandHelp() map[string]commandHelp {
 	wafCommon := []helpOption{
-		{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Select an account; defaults to CF_ACCOUNT_ID (including the saved account), or the only visible account."},
-		{Forms: []string{"--exclude"}, Value: "<zone-name|id>", Description: "Exclude one exact zone name or ID. Repeat for multiple zones; no globs or comma-separated lists."},
-		{Forms: []string{"--json"}, Description: "Print a structured report; any preview and confirmation prompt go to stderr."},
-		{Forms: []string{"--"}, Description: "End option parsing; subsequent arguments are positional values."},
+		{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Brief: "Override the default account.", Description: "Select an account; defaults to CF_ACCOUNT_ID (including the saved account), or the only visible account."},
+		{Forms: []string{"--exclude"}, Value: "<zone-name|id>", Brief: "Skip an exact zone. Repeat for more.", Description: "Exclude one exact zone name or ID. Repeat for multiple zones; no globs or comma-separated lists."},
+		{Forms: []string{"--json"}, Brief: "Print the report as JSON.", Description: "Print a structured report; any preview and confirmation prompt go to stderr."},
+		{Forms: []string{"--"}, Brief: "Treat remaining arguments as literals.", Description: "End option parsing; subsequent arguments are positional values."},
 	}
 	wafScope := `Arguments and scope:
   <ruleset-id|cloudflare|owasp> selects one managed ruleset.
@@ -20,19 +20,19 @@ func wafZoneCommandHelp() map[string]commandHelp {
 `
 	wafAdd := append([]helpOption{}, wafCommon...)
 	wafAdd = append(wafAdd,
-		helpOption{Forms: []string{"--rule"}, Value: "<rule-id>", Description: "Enable this managed rule; repeat for multiple 32-character hexadecimal rule IDs."},
-		helpOption{Forms: []string{"--dry-run", "-n"}, Description: "Validate every selected zone and print the complete plan without writing, even with --yes."},
-		helpOption{Forms: []string{"--yes", "-y"}, Description: "Skip the confirmation prompt; validation and preview still run."},
+		helpOption{Forms: []string{"--rule"}, Value: "<rule-id>", Brief: "Enable one rule by ID. Repeat for more.", Description: "Enable this managed rule; repeat for multiple 32-character hexadecimal rule IDs."},
+		helpOption{Forms: []string{"--dry-run", "-n"}, Brief: "Check all zones and preview changes.", Description: "Validate every selected zone and print the complete plan without writing, even with --yes."},
+		helpOption{Forms: []string{"--yes", "-y"}, Brief: "Skip the prompt but keep the preview.", Description: "Skip the confirmation prompt; validation and preview still run."},
 	)
 	zoneCommon := []helpOption{
-		{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Restrict the zone to this account; defaults to CF_ACCOUNT_ID when configured. May be supplied only once."},
-		{Forms: []string{"--json"}, Description: "Print structured results, including the subscription when returned; prompts go to stderr."},
-		{Forms: []string{"--"}, Description: "End option parsing; subsequent arguments are positional values."},
+		{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Brief: "Restrict lookup to this account.", Description: "Restrict the zone to this account; defaults to CF_ACCOUNT_ID when configured. May be supplied only once."},
+		{Forms: []string{"--json"}, Brief: "Print subscription details as JSON.", Description: "Print structured results, including the subscription when returned; prompts go to stderr."},
+		{Forms: []string{"--"}, Brief: "Treat remaining arguments as literals.", Description: "End option parsing; subsequent arguments are positional values."},
 	}
 	zoneSet := append([]helpOption{}, zoneCommon...)
 	zoneSet = append(zoneSet,
-		helpOption{Forms: []string{"--dry-run", "-n"}, Description: "Resolve the zone and check plan availability, then preview without submitting a change."},
-		helpOption{Forms: []string{"--yes", "-y"}, Description: "Skip confirmation; still preview the change and recheck the subscription before writing."},
+		helpOption{Forms: []string{"--dry-run", "-n"}, Brief: "Check availability and preview the plan.", Description: "Resolve the zone and check plan availability, then preview without submitting a change."},
+		helpOption{Forms: []string{"--yes", "-y"}, Brief: "Skip the prompt but recheck the plan.", Description: "Skip confirmation; still preview the change and recheck the subscription before writing."},
 	)
 	zoneSelection := `Zone selection:
   <zone-name|id> must be an exact zone name or ID, not a URL or wildcard.
@@ -43,17 +43,19 @@ func wafZoneCommandHelp() map[string]commandHelp {
 `
 	return map[string]commandHelp{
 		"waf": {
-			Summary: "Inspect or deploy WAF managed rules across the zones in an account.",
-			Usage:   []string{"cf waf managed <get|add> <ruleset-id|cloudflare|owasp> [options]"},
-			Details: "With no subcommand, show WAF help. All operations in this family target zone-level deployments.",
+			Summary:  "Inspect or deploy managed WAF rules across zones.",
+			Examples: []string{"cf waf managed get cloudflare", "cf waf managed add owasp --dry-run"},
+			Usage:    []string{"cf waf managed <get|add> <ruleset-id|cloudflare|owasp> [options]"},
+			Details:  "With no subcommand, show WAF help. All operations in this family target zone-level deployments.",
 		},
 		"waf managed": {
-			Summary: "Inspect or enable one managed ruleset in every selected zone.",
-			Usage:   []string{"cf waf managed <get|add> <ruleset-id|cloudflare|owasp> [options]"},
-			Details: "With no action, show managed-rules help. Use repeated --exclude flags to omit individual zones.",
+			Summary:  "Check or enable a ruleset across selected zones.",
+			Examples: []string{"cf waf managed get owasp", "cf waf managed add cloudflare --dry-run"},
+			Usage:    []string{"cf waf managed <get|add> <ruleset-id|cloudflare|owasp> [options]"},
+			Details:  "With no action, show managed-rules help. Use repeated --exclude flags to omit individual zones.",
 		},
 		"waf managed get": {
-			Summary: "Read the zone-level deployment status of a managed ruleset across an account.",
+			Summary: "Show managed ruleset status by zone.",
 			Usage:   []string{"cf waf managed get <ruleset-id|cloudflare|owasp> [options]"},
 			Options: wafCommon,
 			Details: wafScope + `
@@ -79,7 +81,11 @@ Cloudflare documentation:
 			},
 		},
 		"waf managed add": {
-			Summary: "Deploy or enable a managed ruleset across an account after checking every selected zone.",
+			Summary: "Deploy or enable a ruleset across selected zones.",
+			Notes: []string{
+				"Targets every accessible zone in the account unless you use --exclude.",
+				"Preview with --dry-run. Earlier changes can remain if a later zone fails.",
+			},
 			Usage:   []string{"cf waf managed add <ruleset-id|cloudflare|owasp> [options]"},
 			Options: wafAdd,
 			Details: wafScope + `
@@ -121,7 +127,8 @@ Cloudflare documentation:
 			},
 		},
 		"zone": {
-			Summary: "View or change an exact zone's Cloudflare subscription plan.",
+			Summary:  "View or change a zone's subscription plan.",
+			Examples: []string{"cf zone example.com get plan", "cf zone example.com set rate pro --dry-run"},
 			Usage: []string{
 				"cf zone <zone-name|id> get rate [options]",
 				"cf zone <zone-name|id> set rate <plan-id> [options]",
@@ -129,7 +136,8 @@ Cloudflare documentation:
 			Details: "The zone name or ID comes before the action. With no arguments, show zone help. plan is an alias for rate.",
 		},
 		"zone <zone>": {
-			Summary: "Select a zone, then read or change its subscription plan.",
+			Summary:  "Choose a zone to view or change its plan.",
+			Examples: []string{"cf zone example.com get rate", "cf zone example.com set plan pro --dry-run"},
 			Usage: []string{
 				"cf zone <zone-name|id> get rate [options]",
 				"cf zone <zone-name|id> set rate <plan-id> [options]",
@@ -141,7 +149,7 @@ Cloudflare documentation:
 			Usage:   []string{"cf zone <zone-name|id> get rate [options]"},
 		},
 		"zone <zone> get rate": {
-			Summary: "Display the current Cloudflare subscription plan for one zone.",
+			Summary: "Show a zone's current Cloudflare plan.",
 			Usage:   []string{"cf zone <zone-name|id> get rate [options]"},
 			Aliases: []string{"plan"},
 			Options: zoneCommon,
@@ -163,11 +171,15 @@ Cloudflare documentation:
 			},
 		},
 		"zone <zone> set": {
-			Summary: "Change the selected zone's subscription plan after reviewing the proposed change.",
+			Summary: "Review and change the zone's subscription plan.",
 			Usage:   []string{"cf zone <zone-name|id> set rate <plan-id> [options]"},
 		},
 		"zone <zone> set rate": {
-			Summary: "Request a subscription plan change for one Cloudflare zone.",
+			Summary: "Request a new subscription plan for one zone.",
+			Notes: []string{
+				"Plan changes require Super Administrator access.",
+				"Upgrades can incur charges. Downgrades apply at the billing period's end.",
+			},
 			Usage:   []string{"cf zone <zone-name|id> set rate <plan-id> [options]"},
 			Aliases: []string{"plan"},
 			Options: zoneSet,

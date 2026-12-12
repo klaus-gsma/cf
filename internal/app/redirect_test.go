@@ -29,7 +29,10 @@ func newRedirectFixture(t *testing.T, selectedZoneID string) (*App, *bytes.Buffe
 	zones.pages = [][]any{{zones.zone}}
 	f := &redirectFixture{zoneAPI: zones, ruleset: map[string]any{
 		"id": cacheTestRulesetID, "kind": "zone", "phase": redirectTestPhase,
-		"rules": []any{map[string]any{"id": cacheTestAlphaID, "ref": "other", "action": "redirect", "expression": "false", "enabled": true}},
+		"rules": []any{map[string]any{
+			"id": cacheTestAlphaID, "ref": "other", "action": "redirect", "expression": "false", "enabled": true,
+			"action_parameters": map[string]any{"from_value": map[string]any{"target_url": map[string]any{"value": "/other"}}},
+		}},
 	}}
 	base := cloudflareAPIBase + "/zones/" + selectedZoneID + "/rulesets"
 	zones.hook = func(r request) (response, error, bool) {
@@ -74,6 +77,9 @@ func newRedirectFixture(t *testing.T, selectedZoneID string) (*App, *bytes.Buffe
 			t.Fatalf("unexpected POST %s", r.URL)
 		}
 		rule["id"] = cacheTestNewID
+		if n := len(zones.writes()); n > 1 {
+			rule["id"] = fmt.Sprintf("%032x", n)
+		}
 		return zoneRateTestEnvelope(f.ruleset), nil, true
 	}
 	return a, out, f

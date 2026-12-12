@@ -237,7 +237,9 @@ _cf() {
   local settings_actions settings_baseline_actions settings_get_path_values settings_path_values settings_operator_values
   local cache_resources cache_rule_actions wordpress_actions kv_actions kv_namespace_actions
   local boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
-  local list_kind_values redirect_status_values redirect_actions redirect_add_flags
+  local list_kind_values redirect_status_values redirect_template_values redirect_actions
+  local redirect_flags redirect_zone_flags redirect_write_flags redirect_add_flags redirect_match_flags redirect_delete_flags
+  local redirect_subdomain_flags redirect_update_flags
 
   COMPREPLY=()
   current="${COMP_WORDS[COMP_CWORD]:-}"
@@ -331,7 +333,14 @@ _cf() {
   dns_delete_mx_flags="--priority"
   cache_flags="--zone --json --expression --expr --description --desc --params --parameters --action-parameters --cache --ref --enabled --before --after --first --last --index"
   cache_read_flags="--zone --json"
-  redirect_add_flags="--zone --prefix --ignore-trailing-slash --ignore-query --preserve-query-string --dry-run -n --json --help -h"
+  redirect_flags="--json --help -h"
+  redirect_zone_flags="--zone"
+  redirect_subdomain_flags="--subdomain --subdomains"
+  redirect_match_flags="--template --wildcard --preserve-path --prefix --ignore-trailing-slash --ignore-query"
+  redirect_write_flags="--dry-run -n"
+  redirect_add_flags="--name --disabled --preserve-query-string --no-preserve-query-string"
+  redirect_update_flags="--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains"
+  redirect_delete_flags="--yes --force -f"
   cache_purge_flags="--zone --prefix --host --tag --url --dry-run -n --json --help -h"
   cache_delete_flags="--zone --json --yes -y"
   list_common_flags="--account --account-id --json"
@@ -364,7 +373,7 @@ _cf() {
   auth_verify_flags="--account --account-id --token-file --json --help"
   completion_targets="bash zsh fish refresh-accounts refresh-lists"
   dns_commands="add get caa spf backup import set del"
-  redirect_actions="add"
+  redirect_actions="add templates template list ls get show enable disable rename update delete del rm remove"
   cache_resources="purge rules rule wordpress wp"
   cache_rule_actions="list ls get show add create update set enable disable delete del rm"
   wordpress_actions="plan preview apply install update set status show purge remove uninstall delete del rm"
@@ -378,6 +387,7 @@ _cf() {
   wordpress_seconds_values="0 30 60 300 600 900 1800 3600 86400"
   list_kind_values="ip hostname asn redirect"
   redirect_status_values="301 302 307 308"
+  redirect_template_values="apex-to-www www-to-apex subdomains-to-apex"
   settings_get_path_values="always_use_https ciphers min_tls_version security_header.strict_transport_security.enabled security_header.strict_transport_security.include_subdomains security_header.strict_transport_security.max_age security_header.strict_transport_security.preload ssl tls_1_3 security_header.strict_transport_security.*"
   settings_path_values="always_use_https ciphers min_tls_version security_header.strict_transport_security.enabled security_header.strict_transport_security.include_subdomains security_header.strict_transport_security.max_age security_header.strict_transport_security.preload ssl tls_1_3"
   settings_operator_values="eq ne in not_in contains not_contains contains_all not_contains_any min max exists missing"
@@ -945,34 +955,86 @@ _cf() {
     redirect)
       if [[ "$COMP_CWORD" -eq 2 ]]; then
         _cf_complete_words "$redirect_actions" "$current"
-      elif [[ "${COMP_WORDS[2]:-}" == add ]]; then
-        if [[ "$previous" == --zone || "$current" == --zone=* ]]; then
-          local zone_candidate="${CF_ZONE_ID:-}"
-          if [[ -n "$zone_candidate" ]]; then
-            [[ "$current" != --zone=* ]] || zone_candidate="--zone=$zone_candidate"
-            if [[ "$zone_candidate" == "$current"* ]]; then
-              _cf_prepare_shell_quoted_replies
-              printf -v candidate '%q' "$zone_candidate"
-              COMPREPLY+=("$candidate")
-            fi
-          fi
-        elif [[ "$current" == -* ]]; then
-          _cf_complete_words "$redirect_add_flags" "$current"
-        else
-          local i positional=0
+        return
+      fi
+      action="${COMP_WORDS[2]:-}"
+      local i positional=0 last="" redirect_template="" route=""
+      case "$action" in
+        templates|template)
           for ((i=3; i<COMP_CWORD; i++)); do
-            case "${COMP_WORDS[i]}" in
-              --zone) [[ "${COMP_WORDS[i+1]:-}" != '=' ]] || i=$((i + 1)); i=$((i + 1));;
-              -*) ;;
-              # Readline splits URLs at ':' and '='. Join the next piece to the preceding argument.
-              :|=|'@') i=$((i + 1));;
-              *) positional=$((positional + 1));;
-            esac
+            [[ "${COMP_WORDS[i]}" == -* ]] || positional=1
           done
-          if [[ "$positional" -eq 2 ]]; then
+          if [[ "$positional" -eq 0 && "$current" != -* ]]; then
+            _cf_complete_words "$redirect_template_values" "$current"
+          else
+            _cf_complete_words "$redirect_flags" "$current"
+          fi
+          return 0;;
+        add) redirect_flags+=" $redirect_write_flags $redirect_add_flags";;
+        update) redirect_flags+=" $redirect_write_flags $redirect_update_flags";;
+        list|ls|get|show) ;;
+        enable|disable|rename) redirect_flags+=" $redirect_write_flags";;
+        delete|del|rm|remove) redirect_flags+=" $redirect_write_flags $redirect_delete_flags";;
+        *) return 0;;
+      esac
+      redirect_flags+=" $redirect_zone_flags"
+      case "$previous" in
+        --name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+      esac
+      case "$current" in
+        --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;
+      esac
+      if [[ "$previous" == --zone || "$current" == --zone=* ]]; then
+        local zone_candidate="${CF_ZONE_ID:-}"
+        if [[ -n "$zone_candidate" ]]; then
+          [[ "$current" != --zone=* ]] || zone_candidate="--zone=$zone_candidate"
+          if [[ "$zone_candidate" == "$current"* ]]; then
+            _cf_prepare_shell_quoted_replies
+            printf -v candidate '%q' "$zone_candidate"
+            COMPREPLY+=("$candidate")
+          fi
+        fi
+      elif [[ "$action" != add ]]; then
+        _cf_complete_words "$redirect_flags" "$current"
+      elif [[ "$previous" == --template || "$current" == --template=* ]]; then
+        _cf_complete_words "$redirect_template_values" "${current#--template=}"
+        if [[ "$current" == --template=* ]]; then
+          for ((i=0; i<${#COMPREPLY[@]}; i++)); do
+            COMPREPLY[i]="--template=${COMPREPLY[i]}"
+          done
+        fi
+      else
+        for ((i=3; i<COMP_CWORD; i++)); do
+          case "${COMP_WORDS[i]}" in
+            --template=*) redirect_template="${COMP_WORDS[i]#--template=}";;
+            --zone|--name|--template|--subdomain|--subdomains)
+              local redirect_option="${COMP_WORDS[i]}"
+              [[ "${COMP_WORDS[i+1]:-}" != '=' ]] || i=$((i + 1))
+              i=$((i + 1))
+              [[ "$redirect_option" != --template ]] || redirect_template="${COMP_WORDS[i]:-}";;
+            -*) ;;
+            # Readline splits URLs on ':' and '='. A standalone @ means the apex.
+            :|=) i=$((i + 1));;
+            *) positional=$((positional + 1)); last="${COMP_WORDS[i]}"; route+=" $last";;
+          esac
+        done
+        # Recognize the same route with or without shell quotes.
+        route="${route//\'/}"
+        case "${route//\"/} " in
+          *" @ to www "*|*" www to @ "*) redirect_template=www;;
+          *" * to @ "*) redirect_template=subdomains-to-apex;;
+        esac
+        case "$redirect_template" in
+          "") redirect_flags+=" $redirect_match_flags";;
+          subdomains-to-apex|"* to @") redirect_flags+=" $redirect_subdomain_flags";;
+        esac
+        if [[ "$current" == -* ]]; then
+          _cf_complete_words "$redirect_flags" "$current"
+        elif [[ -n "$redirect_template" || "$positional" -ge 2 ]]; then
+          if [[ " $redirect_status_values " == *" $last "* ]]; then
+            _cf_complete_words "$redirect_flags" "$current"
+          else
             _cf_complete_words "$redirect_status_values" "$current"
-          elif [[ "$positional" -ge 3 ]]; then
-            _cf_complete_words "$redirect_add_flags" "$current"
           fi
         fi
       fi

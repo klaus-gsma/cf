@@ -5,10 +5,10 @@ import "strings"
 // These topics describe the flags accepted by the focused client, rather than
 // the separate Cloudflare CLI. Keep gateway assignments aligned with aigSettings.
 func aigR2CommandHelp() map[string]commandHelp {
-	accountOption := helpOption{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Cloudflare account; defaults to CF_ACCOUNT_ID or the only visible account."}
+	accountOption := helpOption{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Brief: "Choose an account by name or ID.", Description: "Cloudflare account; defaults to CF_ACCOUNT_ID or the only visible account."}
 	common := []helpOption{
 		accountOption,
-		{Forms: []string{"--json"}, Description: "Print the API result as JSON without its envelope or explanatory text."},
+		{Forms: []string{"--json"}, Brief: "Print the result as JSON.", Description: "Print the API result as JSON without its envelope or explanatory text."},
 	}
 	options := func(extra ...helpOption) []helpOption {
 		return append(append([]helpOption{}, common...), extra...)
@@ -61,15 +61,17 @@ Each field may be assigned once. Null is accepted only for fields marked nullabl
 			Examples: []string{"cf aig get my-gateway --json"},
 		},
 		"aig create": {
-			Summary: "Create an AI Gateway with optional setting assignments.",
+			Summary: "Create an AI Gateway with optional settings.",
 			Usage:   []string{"cf aig create <gateway-id> [field=value]... [options]"}, Aliases: []string{"add"},
+			Notes:    []string{"Use --help=full for writable settings, accepted values and defaults."},
 			Options:  options(),
 			Details:  gatewayID + "\n\n" + fields + "\n\nDefaults: collect_logs=true, cache_ttl=0, cache_invalidate_on_update=false,\nrate_limiting_interval=0, rate_limiting_limit=0. Other fields use API defaults.\n\n" + writeDetails + "\n\n" + gatewayDocs,
 			Examples: []string{"cf aig create my-gateway workers_ai_billing_mode=unified", "cf aig create production authentication=true cache_ttl=300"},
 		},
 		"aig update": {
-			Summary: "Update selected gateway settings while preserving the others.",
+			Summary: "Change selected AI Gateway settings.",
 			Usage:   []string{"cf aig update <gateway-id> <field=value>... [options]"}, Aliases: []string{"set"},
+			Notes:   []string{"Use --help=full for writable settings, including JSON and nullable fields."},
 			Options: options(),
 			Details: gatewayID + "\nAt least one assignment is required. Reads the current configuration before PUT,\npreserving every documented writable setting not explicitly changed.\n\n" + fields + `
 
@@ -97,8 +99,9 @@ Cloudflare validates the nested JSON schema of advanced fields.
 			Examples: []string{"cf aig url my-gateway openai"},
 		},
 		"aig billing": {
-			Summary: "Manage the account's shared AI Gateway credits and billing history.",
+			Summary: "Review shared AI Gateway credits and invoices.",
 			Usage:   []string{"cf aig billing [command] [options]"}, Options: options(),
+			Notes:    []string{"Defaults to balance. Every billing command also works directly under cf aig."},
 			Details:  "With no billing command, displays the credit balance. The billing commands also work directly under cf aig.\n" + readDetails,
 			Examples: []string{"cf aig billing", "cf aig billing invoices --type manual"},
 		},
@@ -109,13 +112,18 @@ Cloudflare validates the nested JSON schema of advanced fields.
 			Examples: []string{"cf aig balance --account 'My Account'"},
 		},
 		"aig topup": {
-			Summary: "Open the selected account's AI Gateway credits page.",
-			Usage:   []string{"cf aig topup [options]"},
+			Keywords: "buy purchase load credit balance dashboard",
+			Summary:  "Open AI Gateway credits in the dashboard.",
+			Usage:    []string{"cf aig topup [options]"},
+			Notes: []string{
+				"Use a 32-character account ID to open the dashboard without API credentials.",
+				"Confirm payment in the dashboard. This command exits with status 1.",
+			},
 			Options: []helpOption{
 				accountOption,
-				{Forms: []string{"--json"}, Description: "Dashboard instructions go to stderr. Standard output stays empty."},
-				{Forms: []string{"--payment-method"}, Value: "<id>", Description: "Accepted for compatibility. Review the payment method in the dashboard."},
-				{Forms: []string{"--yes", "-y"}, Description: "Accepted for compatibility. Confirm the purchase in the dashboard."},
+				{Forms: []string{"--json"}, Brief: "Keep stdout empty. Instructions go to stderr.", Description: "Dashboard instructions go to stderr. Standard output stays empty."},
+				{Forms: []string{"--payment-method"}, Value: "<id>", Brief: "Review the payment method in the dashboard.", Description: "Accepted for compatibility. Review the payment method in the dashboard."},
+				{Forms: []string{"--yes", "-y"}, Brief: "Payment still needs dashboard confirmation.", Description: "Accepted for compatibility. Confirm the purchase in the dashboard."},
 			},
 			Details: `With a 32-character account ID from --account, CF_ACCOUNT_ID or cf use,
 topup needs no API credentials. Names and account discovery require them.
@@ -129,7 +137,7 @@ The command exits nonzero because the purchase still requires dashboard confirma
 
 Cloudflare documentation:
   https://developers.cloudflare.com/ai-gateway/features/unified-billing/#load-credits`,
-			Examples: []string{"cf aig topup", "cf aig topup --account 'My Account'"},
+			Examples: []string{"cf aig topup", "cf aig topup --account 0123456789abcdef0123456789abcdef", "cf aig topup --account 'My Account'"},
 		},
 		"aig topup-status": {
 			Summary: "Check a previously initiated credit purchase.",
@@ -170,6 +178,7 @@ Cloudflare documentation:
 		"aig auto-topup": {
 			Summary:  "Read the automatic credit top-up configuration.",
 			Usage:    []string{"cf aig auto-topup [options]"},
+			Notes:    []string{"Change it in the dashboard under AI Gateway → Credits Available → Manage."},
 			Options:  options(),
 			Details:  "This command only reads configuration. Cloudflare restricts configuration writes to dashboard sessions.\nTo change it, open AI Gateway > Credits Available > Manage in the Cloudflare dashboard.\n" + readDetails,
 			Examples: []string{"cf aig auto-topup --json"},

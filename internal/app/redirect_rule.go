@@ -5,18 +5,50 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const redirectPhase = "http_request_dynamic_redirect"
 
-type staticRedirect struct {
-	source, destination string
-	status              int
-	preserveQuery       bool
-	match               redirectSourceMatch
+type redirectSpec struct {
+	source, destination    string
+	name, targetExpression string
+	disabled               bool
+	status                 int
+	preserveQuery          bool
+	match                  redirectSourceMatch
 }
 
-func (r staticRedirect) ref() string {
+func validateRedirectName(name string) error {
+	if strings.TrimSpace(name) == "" || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return failf("Use a non-empty, single-line redirect name.")
+	}
+	return nil
+}
+
+func (r redirectSpec) description() string {
+	if r.name != "" {
+		return r.name
+	}
+	source := r.source
+	if len(r.match.prefixes) > 0 {
+		source = strings.TrimSuffix(source, "/") + "/*"
+		if strings.HasSuffix(r.match.prefixes[0], "?") {
+			source = r.source + "?*"
+		}
+	}
+	// Keep the two endpoints visible in the dashboard, even for long URLs.
+	short := func(s string) string {
+		if runes := []rune(s); len(runes) > 90 {
+			return string(runes[:65]) + "…" + string(runes[len(runes)-24:])
+		}
+		return s
+	}
+	return fmt.Sprintf("%d: %s -> %s", r.status, short(source), short(r.destination))
+}
+
+func (r redirectSpec) ref() string {
 	// Preserve the references used by existing exact redirects. For a broader
 	// match, equivalent flag combinations and slash spellings share a ref.
 	key := r.source
@@ -33,15 +65,20 @@ var redirectStringEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
 func redirectLiteral(value string) string { return `"` + redirectStringEscaper.Replace(value) + `"` }
 
-func (r staticRedirect) rule() map[string]any {
+func (r redirectSpec) rule() map[string]any {
+	target := map[string]any{"value": r.destination}
+	if r.targetExpression != "" {
+		target = map[string]any{"expression": r.targetExpression}
+	}
 	return map[string]any{
-		"ref":        r.ref(),
-		"expression": r.match.expression(),
-		"action":     "redirect",
-		"enabled":    true,
+		"ref":         r.ref(),
+		"expression":  r.match.expression(),
+		"action":      "redirect",
+		"description": r.description(),
+		"enabled":     !r.disabled,
 		"action_parameters": map[string]any{
 			"from_value": map[string]any{
-				"target_url":            map[string]any{"value": r.destination},
+				"target_url":            target,
 				"status_code":           r.status,
 				"preserve_query_string": r.preserveQuery,
 			},
@@ -66,74 +103,117 @@ func redirectAction(rule map[string]any) (from map[string]any, destination strin
 	return from, destination, preserve
 }
 
-func (r staticRedirect) sameAction(rule map[string]any) bool {
+// Validated rules may omit Cloudflare's default status.
+func redirectStatus(from map[string]any) int {
+	if n, ok := parseJSONNumber(from["status_code"]); ok {
+		return int(n)
+	}
+	return http.StatusMovedPermanently
+}
+
+func (r redirectSpec) sameAction(rule map[string]any) bool {
 	from, destination, preserve := redirectAction(rule)
-	if destination != r.destination || preserve != r.preserveQuery {
+	if validateRedirectTarget(rule) != nil || preserve != r.preserveQuery {
 		return false
 	}
-	if code, set := from["status_code"]; set {
-		n, ok := parseJSONNumber(code)
-		return ok && n == float64(r.status)
+	target, _ := mapValue(from["target_url"])
+	if r.targetExpression != "" {
+		if target["expression"] != r.targetExpression {
+			return false
+		}
+	} else if destination != r.destination {
+		return false
 	}
-	return r.status == http.StatusMovedPermanently // Cloudflare's default is 301.
+	return r.status == redirectStatus(from)
 }
 
 type redirectInspection struct {
-	rulesetID, ruleID, shadowedBy string
+	rulesetID, ruleID, shadowedBy, name, ref string
 }
 
-// Return the existing rule ID when its static redirect already has the desired
-// behavior. A stable ref also detects manually edited or disabled CLI rules.
-func (r staticRedirect) inspect(envelope map[string]any) (redirectInspection, error) {
-	entry, err := envelopeResultMap(envelope)
+// Compare behavior separately from the dashboard description. An add without
+// --name also recognizes older rules and rules renamed in the dashboard.
+func (r redirectSpec) inspect(envelope map[string]any) (redirectInspection, error) {
+	id, rules, err := redirectRuleset(envelope)
 	if err != nil {
 		return redirectInspection{}, err
 	}
-	id, _ := entry["id"].(string)
-	rules, ok := arrayValue(entry["rules"])
-	if !isHexID(id) || entry["kind"] != "zone" || entry["phase"] != redirectPhase || !ok {
-		return redirectInspection{}, failf("Cloudflare returned an invalid zone redirect ruleset.")
-	}
 	result := redirectInspection{rulesetID: id}
 	ref, expectedExpression := r.ref(), r.match.expression()
+	usedRefs := make(map[string]bool)
+	var conflictID string
 	var redirects []redirectHop
 	for _, raw := range rules {
 		rule, _ := mapValue(raw)
+		usedRefs[stringValue(rule["ref"])] = true
 		expression, _ := rule["expression"].(string)
 		existingID, _ := rule["id"].(string)
-		if expression == "" || !isHexID(existingID) {
-			return redirectInspection{}, failf("Cloudflare returned incomplete rule data for redirect ruleset %s.", id)
-		}
 		match := parseRedirectMatch(expression)
-		enabled, set := rule["enabled"]
-		active := rule["action"] == "redirect" && (!set || enabled == true)
-		sameSource := match.expression() == expectedExpression
-		if !sameSource && rule["ref"] != ref {
-			if active && (len(match.exact) != 0 || len(match.prefixes) != 0) {
+		active := rule["enabled"] != false
+		if match.expression() != expectedExpression {
+			// A host edit retains its ref. Only reuse a released source if
+			// the old selection can be understood and no longer covers it.
+			if rule["ref"] == ref && (match.pattern == nil || r.match.pattern == nil ||
+				match.covers(r.match) || r.match.covers(match)) {
+				conflictID = existingID
+			}
+			if r.name != "" && redirectSelected(rule, r.name) {
+				return redirectInspection{}, failf("The name %q already identifies another redirect. Choose a unique name.", r.name)
+			}
+			if active && match.expression() != "" {
 				// A redirect terminates evaluation even with a dynamic target.
 				// Only rules before an existing identical rule can hide it.
 				if result.ruleID == "" && result.shadowedBy == "" && match.covers(r.match) {
 					result.shadowedBy = existingID
 				}
-				_, target, preserve := redirectAction(rule)
-				redirects = append(redirects, newRedirectHop(match, target, preserve))
+				redirects = append(redirects, redirectRuleHop(match, rule))
 			}
 			continue
 		}
-		if !active || !sameSource || !r.sameAction(rule) {
+		if !r.sameAction(rule) || result.ruleID != "" {
 			return redirectInspection{}, failf("Existing redirect rule %s conflicts with the requested redirect. Inspect it before adding this source.", existingID)
 		}
+		if active == r.disabled {
+			action := "enable"
+			if active {
+				action = "disable"
+			}
+			return redirectInspection{}, failf("Redirect %s already exists with a different enabled state. Use cf redirect %s to change it.", existingID, action)
+		}
+		if r.name != "" && rule["description"] != r.name {
+			return redirectInspection{}, failf("Redirect %s already has this behavior. Use cf redirect rename to change its name.", existingID)
+		}
+		result.name, result.ref = stringValue(rule["description"]), stringValue(rule["ref"])
 		result.ruleID = existingID
 	}
-	if result.ruleID == "" && r.wouldLoop(redirects) {
-		return redirectInspection{}, failf("This redirect would cause a loop with existing redirects in ruleset %s.", id)
+	if result.ruleID == "" {
+		if conflictID != "" {
+			return redirectInspection{}, failf("Existing redirect rule %s conflicts with the requested redirect. Inspect it before adding this source.", conflictID)
+		}
+		if !r.disabled && r.wouldLoop(redirects) {
+			return redirectInspection{}, failf("This redirect would cause a loop with existing redirects in ruleset %s.", id)
+		}
+		result.ref = ref
+		for n := 2; usedRefs[result.ref]; n++ {
+			result.ref = fmt.Sprintf("%s_%d", ref, n)
+		}
 	}
 	return result, nil
 }
 
-func (a *App) addRedirectRule(zone zoneRef, redirect staticRedirect, dryRun, jsonOutput bool) error {
+func (a *App) readRedirectRules(zone zoneRef) (map[string]any, bool, error) {
+	return a.client.getJSONOr404(a.ctx, a.client.base+"/zones/"+zone.ID+"/rulesets/phases/"+redirectPhase+"/entrypoint")
+}
+
+func (a *App) warnRedirectShadow(id string) {
+	if id != "" {
+		fmt.Fprintf(a.err, "Warning: earlier rule %s covers every URL this redirect matches. Cloudflare uses the first match, so this redirect will never run in the current order.\n", id)
+	}
+}
+
+func (a *App) addRedirectRule(zone zoneRef, redirect redirectSpec, dryRun, jsonOutput bool) error {
 	path := "/zones/" + zone.ID + "/rulesets"
-	envelope, missing, err := a.client.getJSONOr404(a.ctx, a.client.base+path+"/phases/"+redirectPhase+"/entrypoint")
+	envelope, missing, err := a.readRedirectRules(zone)
 	if err != nil {
 		return err
 	}
@@ -147,9 +227,8 @@ func (a *App) addRedirectRule(zone zoneRef, redirect staticRedirect, dryRun, jso
 		if err != nil {
 			return err
 		}
-		if current.shadowedBy != "" {
-			fmt.Fprintf(a.err, "Warning: earlier rule %s covers every URL this redirect matches. Cloudflare uses the first match, so this redirect will never run in the current order.\n", current.shadowedBy)
-		}
+		a.warnRedirectShadow(current.shadowedBy)
+		rule["ref"] = current.ref
 		path += "/" + current.rulesetID + "/rules"
 	}
 
@@ -174,11 +253,19 @@ func (a *App) addRedirectRule(zone zoneRef, redirect staticRedirect, dryRun, jso
 			if err != nil {
 				return failf("Cloudflare accepted the write but the redirect could not be confirmed: %v", err)
 			}
-			if created.ruleID == "" || current.rulesetID != "" && created.rulesetID != current.rulesetID {
+			if created.ruleID == "" || created.name != redirect.description() || created.ref != rule["ref"] || current.rulesetID != "" && created.rulesetID != current.rulesetID {
 				return failf("Cloudflare accepted the write but its response did not confirm this rule in the selected redirect ruleset.")
 			}
 			current, action = created, "created"
 		}
+	}
+	name, ref := redirect.description(), stringValue(rule["ref"])
+	if current.ruleID != "" {
+		name, ref = current.name, current.ref
+	}
+	report["name"], report["ref"], report["enabled"] = name, ref, !redirect.disabled
+	if redirect.targetExpression != "" {
+		report["target_expression"] = redirect.targetExpression
 	}
 	report["action"] = action
 	if current.rulesetID != "" {
@@ -194,10 +281,17 @@ func (a *App) addRedirectRule(zone zoneRef, redirect staticRedirect, dryRun, jso
 	if redirect.preserveQuery {
 		queryNote = ", preserving incoming query"
 	}
+	if redirect.disabled {
+		queryNote += ", disabled"
+	}
+	summary := fmt.Sprintf("%d: %s -> %s", redirect.status, redirect.source, redirect.destination)
+	if name != "" && name != summary {
+		summary = fmt.Sprintf("%q (%s)", name, summary)
+	}
 	if dryRun && action == "planned" {
-		_, err = fmt.Fprintf(a.out, "Would add redirect in %s (%s): %s -> %s (HTTP %d%s)\nPOST %s\n%s", zone.Name, zone.ID, redirect.source, redirect.destination, redirect.status, queryNote, path, indentedJSON(body))
+		_, err = fmt.Fprintf(a.out, "Would add redirect in %s: %s%s\nPOST %s\n%s", zone.Name, summary, queryNote, path, indentedJSON(body))
 	} else {
-		_, err = fmt.Fprintf(a.out, "Redirect %s in %s (%s): %s -> %s (HTTP %d%s, rule %s)\n", action, zone.Name, zone.ID, redirect.source, redirect.destination, redirect.status, queryNote, current.ruleID)
+		_, err = fmt.Fprintf(a.out, "Redirect %s in %s: %s%s\nRule ID: %s\n", action, zone.Name, summary, queryNote, current.ruleID)
 	}
 	return err
 }

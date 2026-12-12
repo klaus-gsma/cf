@@ -35,7 +35,7 @@ const completionLookupTimeout = 5 * time.Second
 
 func (a *App) runCompletion(args []string) error {
 	if len(args) != 1 {
-		return plainExitf(1, "%s", strings.TrimSuffix(completionUsageText, "\n"))
+		return plainExitf(1, "%s", strings.TrimSuffix(helpText(a.err, "completion"), "\n"))
 	}
 	switch args[0] {
 	case "refresh-accounts":

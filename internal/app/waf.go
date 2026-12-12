@@ -140,7 +140,11 @@ func wafContains(values []string, value string) bool {
 
 func (a *App) runWAF(args []string) error {
 	if len(args) == 0 || len(args) == 1 && args[0] == "managed" {
-		_, err := io.WriteString(a.out, wafUsageText)
+		path := "waf"
+		if len(args) == 1 {
+			path = "waf managed"
+		}
+		_, err := io.WriteString(a.out, helpText(a.out, path))
 		return err
 	}
 	if len(args) < 2 || args[0] != "managed" || args[1] != "add" && args[1] != "get" {

@@ -366,14 +366,14 @@ func TestAIGHelpAndRenamedExecutable(t *testing.T) {
 	for _, args := range [][]string{{"aig", "--help"}, {"aig", "topup", "--help"}, {"aig", "topup", "--account", "Other account", "--help"}, {"aig", "billing", "topup", "--help"}} {
 		var output bytes.Buffer
 		a := &App{out: &output}
-		if handled, code := a.handleHelp(args); !handled || code != 0 || !strings.Contains(output.String(), "cf aig") || !strings.Contains(output.String(), "Options:") {
+		if handled, code := a.handleHelp(args); !handled || code != 0 || !strings.Contains(output.String(), "cf aig") || !strings.Contains(output.String(), "Full guide") {
 			t.Fatalf("help failed: %v", args)
 		}
 	}
-	if got := mustHelpText("aig", "cg"); !strings.Contains(got, "cg aig topup\n") || strings.Contains(got, "cf aig") {
+	if got := renderFullHelp("aig", "cg"); !strings.Contains(got, "cg aig topup\n") || strings.Contains(got, "cf aig") {
 		t.Fatalf("renamed help: %s", got)
 	}
-	if !strings.Contains(usageText, "cf aig") || !isScopedUsageOnlyCommand([]string{"aig"}) {
+	if !strings.Contains(helpText(nil, ""), "  aig ") || !isScopedUsageOnlyCommand([]string{"aig"}) {
 		t.Fatal("aig missing from offline usage")
 	}
 	parsed, err := parseAIGTime("2026-09-01T01:00:00+01:00")

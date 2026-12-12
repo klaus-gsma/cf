@@ -161,8 +161,8 @@ func TestDNSImportOmittedSourceInvalidInputMakesNoRequests(t *testing.T) {
 }
 
 func TestDNSImportOmittedSourceUsageAndSafety(t *testing.T) {
-	if !strings.Contains(usageText, "cf dns import [file|-]") {
-		t.Fatalf("global help does not advertise optional import source")
+	if !strings.Contains(helpText(nil, "dns import"), "cf dns import [file|-]") {
+		t.Fatalf("DNS import help does not advertise optional import source")
 	}
 	application, _, _, _ := newDNSImportTestApp(t, nil, strings.NewReader(""))
 	options, err := application.parseDNSImportOptions(nil)

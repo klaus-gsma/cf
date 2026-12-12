@@ -851,7 +851,7 @@ func TestWAFHelpIsOfflineAndUsesExecutableName(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			var output bytes.Buffer
 			a := &App{out: &output}
-			if handled, code := a.handleHelp(args); !handled || code != 0 || !strings.Contains(output.String(), "cf waf") || !strings.Contains(output.String(), "Options:") {
+			if handled, code := a.handleHelp(args); !handled || code != 0 || !strings.Contains(output.String(), "cf waf") || !strings.Contains(output.String(), "Full guide") {
 				t.Fatalf("offline help failed: handled=%t code=%d output=%s", handled, code, &output)
 			}
 		})
@@ -862,14 +862,14 @@ func TestWAFHelpIsOfflineAndUsesExecutableName(t *testing.T) {
 		if !isScopedUsageOnlyCommand(args) {
 			t.Errorf("scoped help would require authentication: %v", args)
 		}
-		if err := a.dispatch(args); err != nil || output.String() != wafUsageText {
+		if err := a.dispatch(args); err != nil || output.String() != helpText(nil, strings.Join(args, " ")) {
 			t.Errorf("scoped offline help failed: args=%v error=%v output=%s", args, err, &output)
 		}
 	}
-	if got := mustHelpText("waf", "renamed-cf"); !strings.Contains(got, "renamed-cf waf managed add") || strings.Contains(got, " cf waf") {
+	if got := renderFullHelp("waf", "renamed-cf"); !strings.Contains(got, "renamed-cf waf managed add") || strings.Contains(got, " cf waf") {
 		t.Fatalf("help does not use renamed executable: %s", got)
 	}
-	if !strings.Contains(usageText, "cf waf") {
+	if !strings.Contains(helpText(nil, ""), "  waf ") {
 		t.Fatal("root help is missing WAF commands")
 	}
 }

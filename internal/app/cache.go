@@ -33,7 +33,7 @@ type cacheOptions struct {
 
 func (a *App) runCache(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.out, cacheUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache"))
 		return silentExit(1)
 	}
 	switch args[0] {
@@ -44,7 +44,7 @@ func (a *App) runCache(args []string) error {
 	case "wordpress", "wp":
 		return a.runWordPress(args[1:])
 	default:
-		io.WriteString(a.out, cacheUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache"))
 		return silentExit(1)
 	}
 }
@@ -75,7 +75,7 @@ func normalizeCacheHost(value string) (string, error) {
 
 func (a *App) runCacheRules(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.out, cacheRulesUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache rules"))
 		return silentExit(1)
 	}
 	action := args[0]
@@ -96,7 +96,7 @@ func (a *App) runCacheRules(args []string) error {
 	case "delete", "del", "rm":
 		return a.runCacheRulesDelete(rest)
 	default:
-		io.WriteString(a.out, cacheRulesUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache rules"))
 		return silentExit(1)
 	}
 }
@@ -495,7 +495,7 @@ func (a *App) runCacheRulesGet(args []string) error {
 		return err
 	}
 	if len(options.rest) != 1 {
-		io.WriteString(a.out, cacheRulesUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache rules"))
 		return silentExit(1)
 	}
 	if options.hasUnsupportedReadFlags() {
@@ -599,7 +599,7 @@ func (a *App) runCacheRulesUpdate(args []string) error {
 		return err
 	}
 	if len(options.rest) != 1 {
-		io.WriteString(a.out, cacheRulesUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache rules"))
 		return silentExit(1)
 	}
 	if options.yes {
@@ -655,7 +655,7 @@ func (a *App) runCacheRulesUpdate(args []string) error {
 
 func (a *App) runCacheRulesEnabled(enabled bool, args []string) error {
 	if len(args) == 0 || args[0] == "" {
-		io.WriteString(a.out, cacheRulesUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache rules"))
 		return silentExit(1)
 	}
 	rewritten := append([]string{args[0], "--enabled", strconv.FormatBool(enabled)}, args[1:]...)
@@ -668,7 +668,7 @@ func (a *App) runCacheRulesDelete(args []string) error {
 		return err
 	}
 	if len(options.rest) != 1 {
-		io.WriteString(a.out, cacheRulesUsageText)
+		io.WriteString(a.out, helpText(a.out, "cache rules"))
 		return silentExit(1)
 	}
 	if options.hasRuleChanges() {

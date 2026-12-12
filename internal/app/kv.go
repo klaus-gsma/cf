@@ -41,7 +41,7 @@ type kvValueInput struct {
 
 func (a *App) runKV(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.out, kvUsageText)
+		io.WriteString(a.out, helpText(a.out, "kv"))
 		return silentExit(1)
 	}
 	action := args[0]
@@ -65,7 +65,7 @@ func (a *App) runKV(args []string) error {
 	case "trunc", "truncate":
 		return a.runKVTruncate(rest)
 	default:
-		io.WriteString(a.out, kvUsageText)
+		io.WriteString(a.out, helpText(a.out, "kv"))
 		return silentExit(1)
 	}
 }
@@ -158,7 +158,7 @@ func kvHasValueFlags(options kvOptions) bool {
 }
 
 func (a *App) kvUsageError() error {
-	io.WriteString(a.out, kvUsageText)
+	io.WriteString(a.out, helpText(a.out, "kv"))
 	return silentExit(1)
 }
 

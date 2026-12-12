@@ -1,0 +1,43 @@
+cf help config — Credentials and defaults
+
+Configuration
+  CF_CONFIG_FILE     Path to a dotenv file. Defaults to .env next to cf.
+  CF_ACCOUNT_ID      Default account. See cf use --help to save a selection.
+  CF_ZONE_ID         Default zone. Override it with --zone where supported.
+  Exported variables take precedence over values saved in the file.
+
+Cloudflare API
+  CF_API_TOKEN       Preferred scoped token. Also accepts CLOUDFLARE_API_TOKEN.
+  CF_API_KEY         Global API Key. Requires CF_API_EMAIL.
+  CLOUDFLARE_API_KEY and CLOUDFLARE_EMAIL are also accepted.
+  A configured token takes precedence over a Global API Key.
+  CF_API_RETRIES     Retry count for generic API requests.
+  CF_DEBUG=1         Log request metadata for troubleshooting.
+
+DNS
+  CF_FIRST_NAME + CF_LAST_NAME + CF_API_EMAIL (or CLOUDFLARE_EMAIL)
+  Set all three for local attribution. Partial identities are rejected.
+  Leave both name fields unset to use GET /user with User Details Read.
+  See cf help --all dns add for attribution and defaults.
+
+R2 and KV
+  CF_R2_ACCESS_KEY_ID + CF_R2_SECRET_ACCESS_KEY are separate S3 credentials.
+  R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY and AWS_ACCESS_KEY_ID /
+  AWS_SECRET_ACCESS_KEY are fallbacks. Use the matching session token where
+  needed (CF_R2_SESSION_TOKEN, R2_SESSION_TOKEN or AWS_SESSION_TOKEN).
+  CF_R2_ACCOUNT_ID or R2_ACCOUNT_ID overrides CF_ACCOUNT_ID for R2.
+  CF_R2_JURISDICTION or R2_JURISDICTION selects default, eu or fedramp.
+  CF_R2_RETRIES defaults to 2. CF_KV_BULK_RETRIES defaults to 5.
+  Both accept up to 20 retries.
+
+Shell completion
+  CF_ACCOUNT_IDS                 Comma-separated account IDs for completion.
+  CF_COMPLETION_CACHE_DIR        Location of cached names.
+  CF_COMPLETION_ACCOUNT_LOOKUP=off   Skip account refresh during generation.
+  CF_COMPLETION_LIST_LOOKUP=off      Skip Rules List refresh during generation.
+  CF_COMPLETION_LIVE_LOOKUP=off      Turn off live lookups on Tab.
+
+Next
+  cf auth verify --help     Check API credentials
+  cf use --help             Set the default account
+  cf help --all r2          See credential precedence and S3 options

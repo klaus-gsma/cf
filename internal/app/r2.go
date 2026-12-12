@@ -60,7 +60,7 @@ type r2Options struct {
 
 func (a *App) runR2(args []string) error {
 	if len(args) == 0 {
-		io.WriteString(a.out, r2UsageText)
+		io.WriteString(a.out, helpText(a.out, "r2"))
 		return silentExit(1)
 	}
 	action := strings.ToLower(args[0])

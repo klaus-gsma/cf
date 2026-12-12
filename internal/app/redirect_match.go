@@ -14,6 +14,7 @@ type redirectMatchOptions struct {
 // remain part of every match. A literal '/' or '?' delimits the broader terms.
 type redirectSourceMatch struct {
 	exact, prefixes []string
+	pattern         *redirectPattern
 }
 
 var (
@@ -29,6 +30,9 @@ func parseRedirectMatch(expression string) redirectSourceMatch {
 		expression = strings.TrimSpace(expression[1 : len(expression)-1])
 	}
 	var m redirectSourceMatch
+	if p := parseRedirectPattern(expression); p != nil {
+		return redirectSourceMatch{pattern: p}
+	}
 	for _, term := range strings.Split(expression, " or ") {
 		term = strings.TrimSpace(term)
 		if parts := redirectEquality.FindStringSubmatch(term); parts != nil && strings.TrimPrefix(parts[1], "r") == parts[3] {
@@ -76,6 +80,10 @@ func (m redirectSourceMatch) isExact() bool {
 }
 
 func (m redirectSourceMatch) matches(uri string) bool {
+	if m.pattern != nil {
+		u, err := url.Parse(uri)
+		return err == nil && m.pattern.matches(u)
+	}
 	for _, exact := range m.exact {
 		if uri == exact {
 			return true
@@ -96,12 +104,32 @@ func (m redirectSourceMatch) matchesPrefix(uri string) bool {
 // An earlier rule shadows a later one only if it covers every source term.
 // Matching a prefix's literal URL by equality would still leave its descendants.
 func (m redirectSourceMatch) covers(other redirectSourceMatch) bool {
+	if other.pattern != nil {
+		p, q := m.pattern, other.pattern
+		if p == nil || p.scheme != "" && p.scheme != q.scheme || p.path != "/*" && p.path != q.path {
+			return false
+		}
+		for _, host := range q.hosts {
+			if !p.acceptsHost(host) {
+				return false
+			}
+		}
+		for _, host := range p.excluded {
+			if q.acceptsHost(host) {
+				return false
+			}
+		}
+		return true
+	}
 	for _, exact := range other.exact {
 		if !m.matches(exact) {
 			return false
 		}
 	}
 	for _, prefix := range other.prefixes {
+		if m.pattern != nil && m.pattern.path == "/*" && m.matches(prefix) {
+			continue
+		}
 		if !m.matchesPrefix(prefix) {
 			return false
 		}
@@ -110,6 +138,9 @@ func (m redirectSourceMatch) covers(other redirectSourceMatch) bool {
 }
 
 func (m redirectSourceMatch) expression() string {
+	if m.pattern != nil {
+		return m.pattern.expression()
+	}
 	var terms []string
 	for _, uri := range m.exact {
 		terms = append(terms, "http.request.full_uri eq "+redirectLiteral(uri))

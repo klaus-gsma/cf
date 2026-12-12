@@ -23,12 +23,6 @@ func (a *App) selectDNSRecordsForDeletion(records []map[string]any) (chosen []in
 		return nil, dnsDeletionTerminalRequired()
 	}
 
-	stty := func(ctx context.Context, terminal *os.File, args ...string) (string, error) {
-		command := sanitizedCommandContext(ctx, "stty", args...)
-		command.Stdin = terminal
-		output, err := command.Output()
-		return strings.TrimSpace(string(output)), err
-	}
 	mode, err := stty(a.ctx, input, "-g")
 	if errors.Is(err, exec.ErrNotFound) {
 		return chooseDNSDeletionNumbers(a.in, a.err, records)
@@ -43,13 +37,7 @@ func (a *App) selectDNSRecordsForDeletion(records []map[string]any) (chosen []in
 		return chooseDNSDeletionNumbers(a.in, a.err, records)
 	}
 
-	rows, columns := 24, 80
-	if size, sizeErr := stty(a.ctx, output, "size"); sizeErr == nil {
-		var height, width int
-		if count, _ := fmt.Sscan(size, &height, &width); count == 2 && height > 0 && width > 0 {
-			rows, columns = height, width
-		}
-	}
+	rows, columns := terminalDimensions(a.ctx, output)
 	if rows < 12 || columns < 36 {
 		return chooseDNSDeletionNumbers(a.in, a.err, records)
 	}

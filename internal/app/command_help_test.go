@@ -9,74 +9,74 @@ import (
 	"testing"
 )
 
-func TestCommandHelpScopesAndDetails(t *testing.T) {
+func TestFullCommandHelpScopesAndDetails(t *testing.T) {
 	tests := []struct {
 		args    []string
 		include []string
 		exclude []string
 	}{
 		{
-			args:    []string{"user", "create", "--help"},
+			args:    []string{"user", "create", "--help=full"},
 			include: []string{"cf user create <email>", "--copy-permissions", "--account-id", "--dry-run", "--skip-email", "--json", "Enterprise", "existing Cloudflare user", "SCIM-managed", "separate requests"},
 			exclude: []string{"cf profile", "cf dns", "--yes"},
 		},
 		{
-			args:    []string{"user", "copy-permissions", "--help"},
+			args:    []string{"user", "copy-permissions", "--help=full"},
 			include: []string{"<src-email> <dst-email>", "--replace", "--dry-run", "--account-id", "preserving", "removes extras"},
 			exclude: []string{"--skip-email", "cf user create", "--yes"},
 		},
 		{
-			args:    []string{"user", "compare", "--help"},
+			args:    []string{"user", "compare", "--help=full"},
 			include: []string{"cf user compare <email> <email>", "assignment differences", "group-derived", "--json"},
 			exclude: []string{"--dry-run", "--replace", "--skip-email"},
 		},
 		{
-			args:    []string{"user", "permissions", "list", "--help"},
+			args:    []string{"user", "permissions", "list", "--help=full"},
 			include: []string{"[search]", "name or description", "supported scopes", "--account-id"},
 			exclude: []string{"--permission", "--scope", "--dry-run", "cf user permissions add"},
 		},
 		{
-			args:    []string{"user", "permissions", "add", "--help"},
+			args:    []string{"user", "permissions", "add", "--help=full"},
 			include: []string{"--permission", "--scope", "--zone", "--resource-group", "--dry-run", "explicit scope is required", "preserves"},
 			exclude: []string{"--replace", "--skip-email", "--yes"},
 		},
 		{
-			args:    []string{"dns", "add", "--help"},
+			args:    []string{"dns", "add", "--help=full"},
 			include: []string{"cf dns add <fqdn>", "DUMMY", "--proxied", "--ttl", "--comment", "--tag", "--tags", "--zone", "--requested-by", "--rrset", "--force", "default", "Examples:"},
 			exclude: []string{"cf dns delete", "cf dns get", "cf dns import", "cf kv", "--include-subdomains"},
 		},
 		{
-			args:    []string{"dns", "--help"},
+			args:    []string{"dns", "--help=full"},
 			include: []string{"cf dns add", "cf dns set", "cf dns get", "cf dns import", "cf dns backup", "cf dns delete", "cf dns caa add", "cf dns caa get", "cf dns caa delete", "cf dns spf add", "cf dns spf remove", "--requested-by", "--replace-rrset", "--include-subdomains", "--content", "--bundle"},
 			exclude: []string{"cf kv", "cf cache", "cf r2"},
 		},
 		{
-			args:    []string{"dns", "spf", "remove", "--help"},
+			args:    []string{"dns", "spf", "remove", "--help=full"},
 			include: []string{"cf dns spf remove <fqdn> <term>", "--zone", "qualifier"},
 			exclude: []string{"cf dns spf add", "cf dns delete", "--content"},
 		},
 		{
-			args:    []string{"dns", "caa", "--help"},
+			args:    []string{"dns", "caa", "--help=full"},
 			include: []string{"cf dns caa add", "cf dns caa get", "cf dns caa delete", "--all", "--bundle"},
 			exclude: []string{"cf dns import", "cf dns backup"},
 		},
 		{
-			args:    []string{"lists", "item", "create", "--help"},
+			args:    []string{"lists", "item", "create", "--help=full"},
 			include: []string{"cf list items add", "--file", "--comment", "--status-code", "--account-id", "Examples:"},
 			exclude: []string{"cf list items delete", "cf list items replace"},
 		},
 		{
-			args:    []string{"settings", "baseline", "apply", "--help"},
+			args:    []string{"settings", "baseline", "apply", "--help=full"},
 			include: []string{"cf settings baseline apply", "--dry-run", "--all-zones", "--yes", "--json"},
 			exclude: []string{"cf settings baseline create", "--from-consensus"},
 		},
 		{
-			args:    []string{"r2", "presign", "put", "--help"},
+			args:    []string{"r2", "presign", "put", "--help=full"},
 			include: []string{"cf r2 presign put", "--expires", "--content-type", "--if-match"},
 			exclude: []string{"cf r2 get", "cf r2 presign get", "--retry"},
 		},
 		{
-			args:    []string{"zone", "example.com", "get", "plan", "--help"},
+			args:    []string{"zone", "example.com", "get", "plan", "--help=full"},
 			include: []string{"get rate", "--account", "--json"},
 			exclude: []string{"set rate", "--yes", "--dry-run"},
 		},
@@ -99,6 +99,11 @@ func TestCommandHelpScopesAndDetails(t *testing.T) {
 			}
 		})
 	}
+}
+
+func commandHelpRequest(args []string) (string, bool) {
+	path, flag, _ := scanCommandHelp(args)
+	return path, flag != ""
 }
 
 func TestCommandHelpAfterArgumentsAndOptions(t *testing.T) {
@@ -135,6 +140,8 @@ func TestCommandHelpPreservesLiteralArguments(t *testing.T) {
 		{"api", "/zones", "--data-binary", "--help"},
 		{"list", "items", "add", "example", "192.0.2.1", "--comment", "--help"},
 		{"r2", "get", "bucket", "--", "--help"},
+		{"dns", "add", "example.com", "TXT", "text", "--comment", "--help=full"},
+		{"r2", "get", "bucket", "--", "--help=full"},
 		{"dns", "import", "--", "--help"},
 		{"zone", "--", "--help", "get", "rate"},
 		{"aig", "get", "help"},
@@ -159,13 +166,13 @@ func TestEveryCommandHelpIsOfflineAndIgnoresInvalidConfiguration(t *testing.T) {
 	}
 	for path := range commandHelpTopics {
 		topic := strings.ReplaceAll(path, "<zone>", "example.com")
-		for _, command := range []string{topic + " --help", topic + " -h", "help " + topic} {
+		for _, command := range []string{topic + " --help", topic + " -h", "help " + topic, "--help " + topic, "-h " + topic} {
 			args := strings.Fields(command)
 			var output, stderr bytes.Buffer
 			if code := Run(context.Background(), args, nil, &output, &stderr); code != 0 || stderr.Len() != 0 {
 				t.Fatalf("%v: code=%d stderr=%s", args, code, &stderr)
 			}
-			if !strings.HasPrefix(output.String(), "cf "+path+" — ") || !strings.Contains(output.String(), "Options:") {
+			if !strings.HasPrefix(output.String(), "cf "+path) || !strings.Contains(output.String(), "Full guide") {
 				t.Fatalf("wrong help for %v: %s", args, &output)
 			}
 		}
@@ -182,13 +189,17 @@ func TestHelpAliasesAndUnknownTopics(t *testing.T) {
 	} {
 		var output, stderr bytes.Buffer
 		code := Run(context.Background(), strings.Fields(test.command), nil, &output, &stderr)
-		if code != 0 || stderr.Len() != 0 || output.String() != renderCommandHelp(test.path, helpCommandName) {
+		if code != 0 || stderr.Len() != 0 || output.String() != helpText(nil, test.path) {
 			t.Errorf("%s: code=%d stderr=%s, wanted help for %s", test.command, code, &stderr, test.path)
 		}
 	}
 	for _, test := range []struct{ command, diagnostic, hint string }{
 		{"dsn --help", "Unknown command", "cf --help"},
 		{"help unknown", "Unknown help topic", "cf --help"},
+		{"help dns delte", "Unknown help topic", "Did you mean cf dns delete?"},
+		{"dns delte private-value --help", "Unknown command", "Did you mean cf dns delete?"},
+		{"help search", "Usage", "cf help search"},
+		{"help search no-such-command-here", "No matching commands", "cf help --all"},
 		{"help dns typo private-value", "Unknown help topic", "cf dns --help"},
 		{"help lists item --bad=private-value", "Unknown help topic", "cf list items --help"},
 	} {
@@ -243,7 +254,7 @@ func TestCommandHelpAliasesAndRenamedExecutable(t *testing.T) {
 			}
 		}
 	}
-	output := renderCommandHelp("dns", "cloudctl")
+	output := renderFullHelp("dns", "cloudctl")
 	if !strings.Contains(output, "cloudctl dns add") || strings.Contains(output, "cf dns") || !strings.Contains(output, "https://developers.cloudflare.com/dns/") {
 		t.Fatalf("renamed help corrupted command names or documentation URLs:\n%s", output)
 	}

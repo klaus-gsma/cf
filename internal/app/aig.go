@@ -69,7 +69,7 @@ func parseAIGOptions(args []string, valueFlags, confirmationFlags string) (aigOp
 
 func (a *App) runAIG(args []string) error {
 	if len(args) == 0 {
-		_, err := io.WriteString(a.out, aigUsageText)
+		_, err := io.WriteString(a.out, helpText(a.out, "aig"))
 		return err
 	}
 	action, rest := args[0], args[1:]
@@ -80,7 +80,7 @@ func (a *App) runAIG(args []string) error {
 			action, rest = rest[0], rest[1:]
 		}
 		if !isAIGBillingAction(action) {
-			return failf("Unknown aig billing command '%s'. See %s aig --help.", action, helpCommandName)
+			return failf("Unknown aig billing command '%s'. See %s aig billing --help.", action, helpCommandName)
 		}
 	}
 	switch action {
@@ -154,7 +154,7 @@ func (a *App) runAIGBilling(action string, args []string) error {
 		expected = 1
 	}
 	if len(o.args) != expected {
-		return failf("aig %s requires %d positional argument(s). See %s aig --help.", action, expected, helpCommandName)
+		return failf("aig %s requires %d positional argument(s). See %s aig %s --help.", action, expected, helpCommandName, action)
 	}
 	switch action {
 	case "balance", "credits":
@@ -447,11 +447,15 @@ var aigSettings = map[string]aigSetting{
 
 func parseAIGSettings(args []string, creating bool) (map[string]any, error) {
 	updates := make(map[string]any)
+	action := "update"
+	if creating {
+		action = "create"
+	}
 	for _, arg := range args {
 		key, raw, ok := strings.Cut(arg, "=")
 		field, known := aigSettings[key]
 		if !ok || !known || (creating && field.updateOnly) {
-			return nil, failf("Invalid gateway assignment %q. See %s aig --help for writable settings.", arg, helpCommandName)
+			return nil, failf("Invalid gateway assignment %q. See %s aig %s --help=full for writable settings.", key, helpCommandName, action)
 		}
 		if _, exists := updates[key]; exists {
 			return nil, failf("Gateway setting %s was specified more than once.", key)
@@ -487,7 +491,7 @@ func parseAIGSettings(args []string, creating bool) (map[string]any, error) {
 			valid, value = err == nil && ((field.kind == "object" && object) || (field.kind == "array" && array)), parsed
 		}
 		if !valid {
-			return nil, failf("Invalid value for gateway setting %s; see %s aig --help.", key, helpCommandName)
+			return nil, failf("Invalid value for gateway setting %s. See %s aig %s --help=full.", key, helpCommandName, action)
 		}
 		updates[key] = value
 	}

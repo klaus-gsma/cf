@@ -368,8 +368,35 @@ for mx_action in add set; do
   ' -- "$test_dir/cf.zsh" "$mx_action")"
   [[ "$output" == false ]] || fail "Zsh MX $mx_action proxy values"
 done
+output="$(zsh -fc '
+  source "$1"
+  _describe() { :; }
+  _values() { shift; print -r -- "$*"; }
+  words=(cf redirect add example.com @ www --name "Use www" 30)
+  CURRENT=$#words
+  _cf
+' -- "$test_dir/cf.zsh")"
+[[ "$output" == '301 302 307 308' ]] || fail "Zsh redirect status after zone, apex and rule name"
+output="$(zsh -fc '
+  source "$1"
+  _describe() { :; }
+  _values() { shift; print -r -- "$*"; }
+  words=(cf redirect add example.com --template "")
+  CURRENT=$#words
+  _cf
+  words=(cf redirect add --template=subdomains-to-apex --zone example.com --subdomains docs,blog --subdomain shop --subdomain=www 30)
+  CURRENT=$#words
+  _cf
+' -- "$test_dir/cf.zsh")"
+[[ "$output" == *'apex-to-www'* && "$output" == *'301 302 307 308' ]] || fail "Zsh redirect template and status completion"
 if command -v fish >/dev/null 2>&1; then
   fish -n "$test_dir/cf.fish"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf redirect add example.com --template "')"
+  [[ "$output" == *'apex-to-www'* && "$output" == *'subdomains-to-apex'* ]] || fail "Fish redirect template completion"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf redirect add example.com --template=subdomains-to-apex --subdomains docs,blog --subdomain shop --subdomain=www 30"')"
+  [[ "$output" == *'301'* && "$output" == *'308'* ]] || fail "Fish redirect status after template"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf redirect add example.com @ www --name use-www 30"')"
+  [[ "$output" == *'301'* && "$output" == *'308'* ]] || fail "Fish redirect status after zone, apex and rule name"
   output="$(fish \
     -C "source \"$test_dir/cf.fish\"" \
     -c 'complete -C "cf api GET /zones/{zone_id}/dns_records --query=na"')"
@@ -662,10 +689,67 @@ COMP_WORDS=(cf dns delete www.example.com MX --priority = '')
 COMP_CWORD=7
 _cf
 [[ -z "${COMPREPLY[*]}" ]] || fail "MX deletion offered flags in the priority value position"
-COMP_WORDS=(cf redirect a)
+COMP_WORDS=(cf redirect '')
 COMP_CWORD=2
 _cf_go
-[[ " ${COMPREPLY[*]} " == *' add '* ]] || fail "redirect add completion"
+for redirect_action in add templates template list ls get show enable disable rename update delete del rm remove; do
+  [[ " ${COMPREPLY[*]} " == *" $redirect_action "* ]] || fail "missing redirect action: $redirect_action"
+done
+for selector in --add-subdomain --add-subdomains --remove-subdomain --remove-subdomains; do
+  COMP_WORDS=(cf redirect update example.com rule "$selector" '')
+  COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+  _cf_go
+  [[ -z "${COMPREPLY[*]}" ]] || fail "redirect update offered flags for $selector value"
+done
+COMP_WORDS=(cf redirect templates '')
+COMP_CWORD=3
+_cf_go
+[[ "${#COMPREPLY[@]}" -eq 3 ]] || fail "unexpected redirect template count"
+for redirect_template in apex-to-www www-to-apex subdomains-to-apex; do
+  [[ " ${COMPREPLY[*]} " == *" $redirect_template "* ]] || fail "missing redirect template: $redirect_template"
+done
+COMP_WORDS=(cf redirect add example.com --template apex-t)
+COMP_CWORD=5
+_cf_go
+[[ "${COMPREPLY[*]}" == 'apex-to-www' ]] || fail "redirect template value"
+COMP_WORDS=(cf redirect add --template = www-t)
+COMP_CWORD=5
+_cf_go
+[[ "${COMPREPLY[*]}" == 'www-to-apex' ]] || fail "redirect template value after ="
+COMP_WORDS=(cf redirect add example.com --template=apex-to-www 30)
+COMP_CWORD=5
+_cf_go
+[[ "${COMPREPLY[*]}" == '301 302 307 308' ]] || fail "redirect status after template"
+for selector in --subdomain --subdomains; do
+  COMP_WORDS=(cf redirect add example.com --template = subdomains-to-apex "$selector" '')
+  COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+  _cf_go
+  [[ -z "${COMPREPLY[*]}" ]] || fail "redirect status offered for $selector value"
+done
+COMP_WORDS=(cf redirect add example.com --template subdomains-to-apex --subdomains docs,blog --subdomains = shop --subdomain www --subdomain = app 30)
+COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+_cf_go
+[[ "${COMPREPLY[*]}" == '301 302 307 308' ]] || fail "redirect status after repeated subdomains"
+COMP_WORDS=(cf redirect add example.com '*' to @ --sub)
+COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+_cf_go
+[[ "${COMPREPLY[*]}" == '--subdomain --subdomains' ]] || fail "redirect subdomains after template phrase"
+COMP_WORDS=(cf redirect add example.com @ to www 30)
+COMP_CWORD=7
+_cf_go
+[[ "${COMPREPLY[*]}" == '301 302 307 308' ]] || fail "redirect status after template phrase"
+COMP_WORDS=(cf redirect add example.com @ www --name 'Use www' 30)
+COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+_cf_go
+[[ "${COMPREPLY[*]}" == '301 302 307 308' ]] || fail "redirect status after positional zone and rule name"
+COMP_WORDS=(cf redirect add --zone example.com --name = use-www @ www 30)
+COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+_cf_go
+[[ "${COMPREPLY[*]}" == '301 302 307 308' ]] || fail "redirect status after --zone and --name="
+COMP_WORDS=(cf redirect add @ www --name '')
+COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+_cf_go
+[[ -z "${COMPREPLY[*]}" ]] || fail "redirect status offered in rule name position"
 # Bash can split unquoted URLs at colons and equal signs.
 COMP_WORDS=(cf redirect add --zone = example.com https : //example.com/from?q = old --dry-run --ignore-trailing-slash https : //example.net/to 30)
 COMP_CWORD=$((${#COMP_WORDS[@]} - 1))

@@ -3,15 +3,18 @@ package app
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 )
 
-// commandHelp describes one command, independently of its siblings. Groups are
-// rendered with every descendant so their help doubles as a complete reference.
+// commandHelp is shared by the command index, concise help, search and manual.
+// Notes are essential context (especially scope and safety) shown in both views.
 type commandHelp struct {
 	Summary  string
+	Keywords string // Search terms a user might know instead of the command name.
 	Usage    []string
+	Notes    []string
 	Details  string
 	Options  []helpOption
 	Aliases  []string
@@ -22,6 +25,7 @@ type helpOption struct {
 	Forms         []string
 	Value         string
 	Description   string
+	Brief         string // Optional short description for the command overview.
 	OptionalValue bool
 }
 
@@ -43,66 +47,111 @@ func buildCommandHelp() map[string]commandHelp {
 	return topics
 }
 
+// Keep help resolution ahead of configuration, account discovery and stdin.
 func (a *App) handleHelp(args []string) (bool, int) {
-	if len(args) == 0 {
+	if len(args) == 0 || args[0] == "__complete" {
 		return false, 0
 	}
-	// Leading help flags keep their global meaning. Only "help" takes a path.
-	if args[0] == "help" {
-		path := ""
-		for _, word := range args[1:] {
-			if isHelp(word) {
-				break
-			}
-			child, found := helpChild(path, word)
-			if !found {
-				parent := strings.TrimSpace(helpCommandName + " " + path)
-				topic, _, _ := strings.Cut(word, "=")
-				return true, a.report(failf("Unknown help topic %q. Try %s --help.", topic, parent))
-			}
-			path = child
+	if isHelp(args[0]) || args[0] == "--help=full" {
+		p := newHelpPage(a.out, helpCommandName)
+		if err := p.browse(args[1:], args[0] == "--help=full"); err != nil {
+			return true, a.report(err)
 		}
-		if path != "" {
-			io.WriteString(a.out, renderCommandHelp(path, helpCommandName))
-			return true, 0
-		}
-	}
-	if isHelp(args[0]) {
-		io.WriteString(a.out, usageText)
+		io.WriteString(a.out, p.String())
 		return true, 0
 	}
-	path, requested := commandHelpRequest(args)
-	if path == "" && args[0] != "__complete" {
-		command, _, _ := strings.Cut(args[0], "=")
-		return true, a.report(failf("Unknown command %q. Try %s --help.", command, helpCommandName))
+	path, flag, unmatched := scanCommandHelp(args)
+	if path == "" {
+		return true, a.report(unknownHelp("command", "", args[0]))
 	}
-	if !requested {
+	if flag == "" {
 		return false, 0
 	}
-	io.WriteString(a.out, renderCommandHelp(path, helpCommandName))
+	// A leaf accepts resource names and values, which must never appear in
+	// typo diagnostics. Only suggest a correction to a command in a group.
+	if unmatched != "" && path != "kv namespaces" && suggestHelp(path, unmatched) != "" {
+		return true, a.report(unknownHelp("command", path, unmatched))
+	}
+	p := newHelpPage(a.out, helpCommandName)
+	p.render(path, flag == "--help=full")
+	io.WriteString(a.out, p.String())
 	return true, 0
 }
 
-// commandHelpRequest follows the command tree while skipping options and their
+// A leading help request only accepts a command path or a local help topic.
+// Never forward the remaining words to the command being described.
+func (p *helpPage) browse(args []string, full bool) error {
+	if len(args) > 0 && (args[0] == "search" || args[0] == "--search") {
+		return p.search(strings.Join(args[1:], " "))
+	}
+	path := ""
+	for i, word := range args {
+		// A trailing flag belongs to the selected command. In particular,
+		// "help dns caa delete --all" explains what will be deleted, while
+		// "help --all dns caa delete" opens the full guide.
+		if path != "" && i == len(args)-1 && strings.HasPrefix(word, "-") {
+			for _, option := range commandHelpTopics[path].Options {
+				if slices.Contains(option.Forms, word) {
+					p.option(path, option)
+					return nil
+				}
+			}
+		}
+		if word == "--all" || word == "--help=full" {
+			full = true
+			continue
+		}
+		if isHelp(word) {
+			break
+		}
+		if path == "" && word == "config" {
+			if i+1 < len(args) && !isHelp(args[i+1]) {
+				return unknownHelp("help topic", "", args[i+1])
+			}
+			p.WriteString(p.command(configHelpText))
+			return nil
+		}
+		child, found := helpChild(path, word)
+		if !found {
+			return unknownHelp("help topic", path, word)
+		}
+		path = child
+	}
+	p.render(path, full)
+	return nil
+}
+
+func unknownHelp(kind, parent, word string) error {
+	word, _, _ = strings.Cut(word, "=")
+	hint := strings.TrimSpace(helpCommandName + " " + strings.ReplaceAll(parent, "<zone>", "example.com"))
+	near := ""
+	if path := suggestHelp(parent, word); path != "" {
+		near = fmt.Sprintf(" Did you mean %s %s?", helpCommandName, strings.ReplaceAll(path, "<zone>", "example.com"))
+	}
+	return failf("Unknown %s %q.%s Try %s --help.", kind, word, near, hint)
+}
+
+// scanCommandHelp follows the command tree while skipping options and their
 // values. Values such as --comment '--help' must never turn a write into help.
 // A positional placeholder supports `zone <zone> get rate` without mistaking
 // arbitrary resource names or data for subcommands elsewhere.
-func commandHelpRequest(args []string) (string, bool) {
+func scanCommandHelp(args []string) (string, string, string) {
 	if len(args) == 0 {
-		return "", false
+		return "", "", ""
 	}
 	path, found := helpChild("", args[0])
 	if !found {
-		return "", false
+		return "", "", ""
 	}
 	matching := true
+	var unmatched string
 	for index := 1; index < len(args); index++ {
 		argument := args[index]
 		if argument == "--" {
 			break
 		}
-		if argument == "--help" || argument == "-h" || (matching && argument == "help" && len(helpDescendants(path)) > 0) {
-			return path, true
+		if argument == "--help" || argument == "--help=full" || argument == "-h" || (matching && argument == "help" && len(helpDescendants(path)) > 0) {
+			return path, argument, unmatched
 		}
 		if strings.HasPrefix(argument, "-") {
 			name, _, inline := strings.Cut(argument, "=")
@@ -120,10 +169,11 @@ func commandHelpRequest(args []string) (string, bool) {
 				path = child
 			} else {
 				matching = false
+				unmatched = argument
 			}
 		}
 	}
-	return path, false
+	return path, "", ""
 }
 
 func helpParent(path string) string {
@@ -194,7 +244,18 @@ func helpDescendants(path string) []string {
 	return paths
 }
 
-func renderCommandHelp(path, command string) string {
+func helpChildren(parent string) []string {
+	var children []string
+	for path := range commandHelpTopics {
+		if helpParent(path) == parent {
+			children = append(children, path)
+		}
+	}
+	sort.Strings(children)
+	return children
+}
+
+func renderFullHelp(path, command string) string {
 	var output strings.Builder
 	paths := append([]string{path}, helpDescendants(path)...)
 	for index, current := range paths {
@@ -213,34 +274,24 @@ func renderCommandHelp(path, command string) string {
 		if len(topic.Aliases) > 0 {
 			fmt.Fprintf(&output, "\nAliases: %s\n", strings.Join(topic.Aliases, ", "))
 		}
+		for _, note := range topic.Notes {
+			fmt.Fprintln(&output, note)
+		}
 		if topic.Details != "" {
 			fmt.Fprintf(&output, "\n%s\n", strings.TrimSpace(topic.Details))
 		}
 		output.WriteString("\nOptions:\n")
 		for _, option := range topic.Options {
-			label := strings.Join(option.Forms, ", ")
-			if option.Value != "" {
-				if option.OptionalValue {
-					label += " [" + option.Value + "]"
-				} else {
-					label += " " + option.Value
-				}
-			}
-			fmt.Fprintf(&output, "  %s\n      %s\n", label, option.Description)
+			fmt.Fprintf(&output, "  %s\n      %s\n", option.label(), option.Description)
 		}
-		output.WriteString("  -h, --help\n      Show detailed help for this command and all its subcommands.\n")
+		output.WriteString("  -h, --help\n      Show a short guide. Use --help=full for the full reference.\n")
 		if len(topic.Examples) > 0 {
 			output.WriteString("\nExamples:\n")
 			for _, example := range topic.Examples {
 				fmt.Fprintf(&output, "  %s\n", example)
 			}
 		}
-		var children []string
-		for _, child := range helpDescendants(current) {
-			if helpParent(child) == current {
-				children = append(children, child)
-			}
-		}
+		children := helpChildren(current)
 		if len(children) > 0 {
 			output.WriteString("\nSubcommands (full instructions below):\n")
 			for _, child := range children {

@@ -10,7 +10,7 @@ import (
 
 // Ask each shell for long options at the same cursor positions. Zsh's
 // _describe normally hands the option array to an interactive line editor.
-func TestCAAAndCachePurgeCompletionPositions(t *testing.T) {
+func TestCommandOptionCompletionPositions(t *testing.T) {
 	cases := []struct{ line, want, omit string }{
 		{"dns caa add", "", "--bundle --zone --ttl"},
 		{"dns caa get example.com", "--zone", "--bundle --all"},
@@ -32,6 +32,24 @@ func TestCAAAndCachePurgeCompletionPositions(t *testing.T) {
 		{"cache purge example.com --url=https://example.com/", "--url --json", "--prefix --tag --host --zone"},
 		{"cache purge --zone example.com --host www.example.com", "--host --dry-run", "--prefix --tag --url --zone"},
 		{"cache purge example.com --prefix example.com/css", "--prefix --json", "--host --url --tag --zone"},
+		{"redirect templates", "--json --help", "--template --zone --name --dry-run --subdomain --subdomains"},
+		{"redirect template apex-to-www", "--json --help", "--template --zone --name --dry-run"},
+		{"redirect add example.com", "--template --wildcard --name --dry-run", "--yes"},
+		{"redirect add example.com --template apex-to-www", "--name --disabled --preserve-query-string --no-preserve-query-string --json --dry-run", "--template --wildcard --prefix --ignore-query --yes --subdomain --subdomains"},
+		{"redirect add --template=www-to-apex", "--zone --name --disabled --dry-run", "--template --wildcard --prefix --ignore-trailing-slash --subdomain --subdomains"},
+		{"redirect add example.com --template subdomains-to-apex", "--subdomain --subdomains --name --dry-run", "--template --wildcard --prefix --add-subdomain --remove-subdomains"},
+		{"redirect add --subdomains blog,docs --template=subdomains-to-apex", "--subdomain --subdomains --zone --disabled", "--template --prefix"},
+		{"redirect add example.com --template subdomains-to-apex --subdomain www --subdomain=blog", "--subdomain --subdomains --dry-run", "--template --prefix"},
+		{"redirect add example.com www to @", "--name --dry-run", "--subdomain --subdomains --template"},
+		{"redirect add example.com @ www", "--name --disabled --wildcard --preserve-path --no-preserve-query-string --dry-run", "--yes --force"},
+		{"redirect list example.com", "--zone --json --help", "--dry-run --name --yes --subdomain --subdomains"},
+		{"redirect show --zone example.com rule", "--json", "--dry-run --wildcard --yes"},
+		{"redirect disable example.com rule", "--dry-run --json", "--yes --name --disabled"},
+		{"redirect enable example.com rule", "--dry-run --json", "--yes --name --disabled"},
+		{"redirect rename example.com rule new", "--dry-run --json", "--name --force"},
+		{"redirect update example.com rule", "--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --zone --dry-run --json --help", "--subdomain --subdomains --template --yes --disabled --name --force"},
+		{"redirect update --zone example.com rule --add-subdomain www --remove-subdomains=docs,blog", "--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --dry-run", "--template --preserve-path --yes"},
+		{"redirect rm example.com rule", "--zone --dry-run --json --yes --force", "--name --prefix"},
 	}
 	var input strings.Builder
 	for _, tc := range cases {
