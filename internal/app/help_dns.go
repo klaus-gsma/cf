@@ -17,6 +17,9 @@ func dnsCommandHelp() map[string]commandHelp {
 	noResolve := helpOption{Forms: []string{"--no-resolve"}, Brief: "Show only records at the requested name.", Description: "Print only the requested records without following CNAME targets."}
 	verbose := helpOption{Forms: []string{"--verbose"}, Brief: "Show the sources used to resolve CNAMEs.", Description: "Include source information while resolving CNAME targets."}
 	bundle := helpOption{Forms: []string{"--bundle"}, Value: "name", Brief: "Select an issuer bundle. Repeat to combine.", Description: "Select aws, digicert, google, letsencrypt, or sectigo; repeat to combine bundles. Also accepts --bundle=name."}
+	id := helpOption{Forms: []string{"--id"}, Value: "record-id", Brief: "Select by the 32-digit hexadecimal ID.", Description: "Select a record at this name by its 32-digit hexadecimal record ID. Use --id or --content separately."}
+	preview := helpOption{Forms: []string{"--dry-run", "-n"}, Description: "Preview changes without writing."}
+	json := helpOption{Forms: []string{"--json"}, Description: "Print the result or preview as JSON."}
 
 	return map[string]commandHelp{
 		"dns": {
@@ -116,15 +119,47 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns set selector._domainkey.example.com. IN CNAME selector.provider.example. --dry-run",
 			},
 		},
+		"dns proxy": {
+			Summary:  "Turn proxying on or off for one A, AAAA or CNAME.",
+			Keywords: "toggle orange grey gray cloud dns only enable disable ipv4 ipv6",
+			Usage:    []string{"cf dns proxy <fqdn> [<type>] on|off [options]"},
+			Notes: []string{
+				"Enabling the proxy sets the TTL to auto.",
+				"One proxied A or AAAA makes all addresses at that name effectively proxied.",
+			},
+			Options: []helpOption{
+				id,
+				{Forms: []string{"--content"}, Value: "value", Brief: "Match the current value. Requires type.", Description: "Match the current IP address or CNAME target. Specify the type before on or off."},
+				zone, preview, json,
+			},
+			Details: `Select one A, AAAA or CNAME record at the exact hostname. If several
+match, choose one in a terminal or narrow the selection by ID or value.
+Only the selected record's stored flag changes. If another A or AAAA
+at the same name is proxied, turn off that flag too for DNS-only service.
+For a custom TTL, use cf dns update with --proxied false and --ttl.
+
+Cloudflare documentation:
+  https://developers.cloudflare.com/dns/proxy-status/
+  https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/`,
+			Examples: []string{
+				"cf dns proxy www.example.com on --dry-run",
+				"cf dns proxy www.example.com A off --content 192.0.2.10 --dry-run",
+				"cf dns proxy www.example.com off --id 0123456789abcdef0123456789abcdef --dry-run",
+			},
+		},
 		"dns update": {
-			Summary:  "Edit one DNS record's comment, requester or tags.",
+			Summary:  "Edit one record's value, TTL, proxy, comment, requester or tags.",
 			Keywords: "metadata attribution requested missing forgot change remove existing",
 			Usage:    []string{"cf dns update <fqdn> [<type>] [options]"},
 			Notes: []string{
 				"Pick one match in a terminal or narrow by --id or by type and --content.",
-				"The record value, priority, TTL and proxy status stay unchanged.",
+				"Use --content to match the old value and --set-content to change it.",
 			},
 			Options: []helpOption{
+				{Forms: []string{"--set-content"}, Value: "value", Brief: "Set the new value.", Description: "Change the value of the selected record. For MX, pass only the mail server. For CAA, SRV and URI, quote the complete record data."},
+				{Forms: []string{"--set-priority"}, Value: "0..65535", Brief: "Set the new MX priority.", Description: "Change the selected MX priority, including to zero. The mail server stays unchanged unless you pass --set-content."},
+				{Forms: []string{"--ttl"}, Value: "seconds|auto", Brief: "Change the TTL.", Description: "Use auto or 60 to 86400 seconds. Enterprise zones allow 30 seconds. Proxied records require auto."},
+				{Forms: []string{"--proxied"}, Value: "true|false", Brief: "Toggle the proxy for this record.", Description: "Set proxy status for A, AAAA or CNAME. Enabling the proxy sets the TTL to auto. Any proxied A or AAAA proxies all addresses at this name."},
 				{Forms: []string{"--requested-by"}, Value: "Full Name <email>", Brief: "Set or correct the requester. Quote it.", Description: "Set or replace the requester while keeping the note and existing Added by and Edited by entries. Quote the full name and email together."},
 				{Forms: []string{"--clear-requested-by"}, Description: "Remove the requester and keep the note."},
 				{Forms: []string{"--comment"}, Value: "text", Brief: "Replace the note. Keep attribution.", Description: "Replace the one-line note while keeping attribution, including the requester. Quote text containing spaces."},
@@ -134,17 +169,19 @@ func dnsCommandHelp() map[string]commandHelp {
 				{Forms: []string{"--remove-tag"}, Value: "tag", Brief: "Remove one tag. Repeat for more.", Description: "Remove a specific tag, including its value. Repeat to remove more tags."},
 				{Forms: []string{"--remove-tags"}, Value: "a,b,c", Description: "Remove comma-separated tags."},
 				{Forms: []string{"--clear-tags"}, Description: "Remove all tags from the selected record."},
-				{Forms: []string{"--id"}, Value: "record-id", Brief: "Select by the 32-digit hexadecimal ID.", Description: "Select a record at this name by its 32-digit hexadecimal record ID. Use --id or --content separately."},
+				id,
 				{Forms: []string{"--content"}, Value: "value", Brief: "Match the current value. Requires type.", Description: "Match the complete existing value at the given name and type. For MX, supply the mail server and optionally --priority."},
 				{Forms: []string{"--priority"}, Value: "0..65535", Brief: "Match MX priority alongside --content.", Description: "Match the current MX priority, including zero. Requires MX and --content."},
-				zone,
-				{Forms: []string{"--dry-run", "-n"}, Description: "Preview changes without writing."},
-				{Forms: []string{"--json"}, Description: "Print the result or preview as JSON."},
+				zone, preview, json,
 			},
 			Details: `Supply at least one change. Omit the type to consider all record types at
 the exact hostname. If several records match, choose one in a terminal.
 Scripts require a unique match. Use cf dns get <fqdn> --no-resolve to
 inspect the records and their IDs.
+
+Only the selected ID is patched. Omitted fields stay unchanged except
+that enabling proxying sets the TTL to auto. A proxied A or AAAA makes
+all addresses at this hostname effectively proxied.
 
 Note and requester edits preserve existing author and editor attribution.
 The CLI credits the current editor unless already attributed. Configure
@@ -156,15 +193,20 @@ The update fails if the comment would need truncation.
 Tag-only changes leave the comment untouched and skip the profile lookup.
 Paid zones allow up to 20 tags per record. Names ignore case, but values
 are case-sensitive. You can add and remove tags in the same update.
-The CLI sends one PATCH for changed metadata only.
+The CLI sends one PATCH for the changed fields and skips unchanged records.
 
 Cloudflare documentation:
   https://developers.cloudflare.com/dns/manage-dns-records/reference/record-attributes/
+  https://developers.cloudflare.com/dns/proxy-status/
+  https://developers.cloudflare.com/dns/manage-dns-records/reference/ttl/
   https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/edit/`,
 			Examples: []string{
 				"cf dns update example.com MX --requested-by 'Jo Li <jo@example.com>' --dry-run",
 				"cf dns update www.example.com A --tag team:web --dry-run",
 				"cf dns update example.com MX --comment 'Inbound mail' --tag env:prod --dry-run",
+				"cf dns update example.com MX --content mx.example.net --priority 0 --set-priority 10 --dry-run",
+				"cf dns update www.example.com A --content 192.0.2.10 --set-content 192.0.2.20 --dry-run",
+				"cf dns update www.example.com A --proxied false --ttl 3600 --dry-run",
 				"cf dns update example.com MX --content mx.example.net --priority 0 --comment 'Primary MX' --dry-run",
 				"cf dns update example.com TXT --content 'site-verification=token' --clear-comment --dry-run",
 				"cf dns update www.example.com A --tags env:prod,team:web --remove-tag env:test --dry-run",

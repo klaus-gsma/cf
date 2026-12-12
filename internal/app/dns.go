@@ -82,6 +82,8 @@ func (a *App) runDNS(args []string) error {
 		return a.runDNSWrite(action, rest)
 	case "update":
 		return a.runDNSUpdate(rest)
+	case "proxy":
+		return a.runDNSProxy(rest)
 	case "import":
 		return a.runDNSImport(rest)
 	case "delete", "del", "rm", "remove":

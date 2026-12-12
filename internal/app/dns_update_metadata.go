@@ -118,6 +118,9 @@ func dnsUpdateRecordTags(record map[string]any) ([]string, bool) {
 
 func (a *App) dnsMetadataChanges(zone zoneRef, record map[string]any, o dnsUpdateOptions) (map[string]any, map[string]any, error) {
 	before, patch := map[string]any{}, map[string]any{}
+	if !o.comment.specified() && !o.tags.specified() {
+		return before, patch, nil
+	}
 	limit, err := a.dnsCommentLimitForZone(zone)
 	if err != nil {
 		return nil, nil, err
@@ -169,6 +172,11 @@ func dnsMetadataConfirmed(original, saved, patch map[string]any) bool {
 	}
 	if comment, changed := patch["comment"]; changed && saved["comment"] != comment {
 		return false
+	}
+	for _, key := range []string{"ttl", "proxied"} {
+		if want, changed := patch[key]; changed && jsonString(saved[key]) != jsonString(want) {
+			return false
+		}
 	}
 	if want, changed := patch["tags"].([]string); changed {
 		tags, ok := dnsUpdateRecordTags(saved)

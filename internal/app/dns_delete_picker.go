@@ -18,6 +18,7 @@ type dnsRecordPicker int
 const (
 	dnsDeletePicker dnsRecordPicker = iota
 	dnsUpdatePicker
+	dnsCopyPicker
 )
 
 func (a *App) selectDNSRecordsForDeletion(records []map[string]any) ([]int, error) {
@@ -25,12 +26,16 @@ func (a *App) selectDNSRecordsForDeletion(records []map[string]any) ([]int, erro
 }
 
 func (a *App) selectDNSRecordForUpdate(records []map[string]any) (int, error) {
-	selected, err := a.selectDNSRecords(records, dnsUpdatePicker)
+	return a.selectDNSRecord(records, dnsUpdatePicker)
+}
+
+func (a *App) selectDNSRecord(records []map[string]any, picker dnsRecordPicker) (int, error) {
+	selected, err := a.selectDNSRecords(records, picker)
 	if err != nil {
 		return -1, err
 	}
 	if len(selected) != 1 {
-		return -1, failf("Select exactly one DNS record to update.")
+		return -1, failf("Select exactly one DNS record.")
 	}
 	return selected[0], nil
 }
@@ -93,13 +98,16 @@ func (a *App) selectDNSRecords(records []map[string]any, picker dnsRecordPicker)
 }
 
 func (picker dnsRecordPicker) terminalRequired() error {
-	if picker == dnsUpdatePicker {
+	if picker != dnsDeletePicker {
 		return failf("Multiple DNS records match. Select one in an interactive terminal or specify --id or --content. For MX, use --priority with --content.")
 	}
 	return failf("DNS record selection requires an interactive terminal. Use an exact hostname and type with --content <value> --yes to target one record. Use --yes alone to delete every matching record.")
 }
 
 func (picker dnsRecordPicker) title() string {
+	if picker == dnsCopyPicker {
+		return "Select one DNS record to copy"
+	}
 	if picker == dnsUpdatePicker {
 		return "Select one DNS record to update"
 	}
@@ -203,7 +211,7 @@ func (picker dnsRecordPicker) chooseKeys(ctx context.Context, input io.Reader, o
 		value := dnsDeletionRecordValue(record) + "  |  " + dnsDeletionRecordOwner(record)
 		recordID := dnsDeletionDisplayValue(stringValue(record["id"]))
 		var metadata string
-		if picker == dnsUpdatePicker {
+		if picker != dnsDeletePicker {
 			metadata = dnsPickerMetadata(record)
 			value += metadata + "  id=" + recordID
 		}
@@ -211,7 +219,7 @@ func (picker dnsRecordPicker) chooseKeys(ctx context.Context, input io.Reader, o
 		pages := (len(value) + pageWidth - 1) / pageWidth
 		var frame strings.Builder
 		fmt.Fprintf(&frame, "\x1b[H\x1b[J%s\n", picker.title())
-		if picker == dnsUpdatePicker {
+		if picker != dnsDeletePicker {
 			fmt.Fprintf(&frame, "Record %d of %d\n\n", cursor+1, len(records))
 		} else {
 			fmt.Fprintf(&frame, "%d selected · %d total\n\n", selected, len(records))
@@ -234,7 +242,7 @@ func (picker dnsRecordPicker) chooseKeys(ctx context.Context, input io.Reader, o
 		}
 		fmt.Fprintf(&frame, "\nValue  %s\n", value[offset:min(offset+pageWidth, len(value))])
 		fmt.Fprintln(&frame, dnsDeletionClip(fmt.Sprintf("Text %d/%d  |  record %s", offset/pageWidth+1, pages, recordID), width))
-		if picker == dnsUpdatePicker {
+		if picker != dnsDeletePicker {
 			fmt.Fprintln(&frame, dnsDeletionClip(strings.TrimSpace(metadata), width))
 			fmt.Fprintln(&frame, "↑/↓ move  Enter select  Esc cancel")
 		} else {
@@ -273,7 +281,7 @@ func (picker dnsRecordPicker) chooseKeys(ctx context.Context, input io.Reader, o
 		case 'l':
 			offset = min((pages-1)*pageWidth, offset+pageWidth)
 		case ' ':
-			if picker == dnsUpdatePicker {
+			if picker != dnsDeletePicker {
 				continue
 			}
 			marked[cursor] = !marked[cursor]
@@ -283,7 +291,7 @@ func (picker dnsRecordPicker) chooseKeys(ctx context.Context, input io.Reader, o
 				selected--
 			}
 		case '\r', '\n':
-			if picker == dnsUpdatePicker {
+			if picker != dnsDeletePicker {
 				return []int{cursor}, nil
 			}
 			if selected == 0 {
@@ -356,7 +364,7 @@ func (picker dnsRecordPicker) chooseNumbers(input io.Reader, output io.Writer, r
 	for index, record := range records {
 		fmt.Fprintf(&prompt, "  %d. %s\n", index+1, dnsDeletionRecordDetails(record))
 	}
-	if picker == dnsUpdatePicker {
+	if picker != dnsDeletePicker {
 		fmt.Fprint(&prompt, "Record number (Enter cancels): ")
 	} else {
 		fmt.Fprint(&prompt, "Record numbers separated by spaces or commas (Enter cancels): ")
@@ -384,10 +392,10 @@ func (picker dnsRecordPicker) chooseNumbers(input io.Reader, output io.Writer, r
 	if len(numbers) == 0 {
 		return nil, plainExitf(1, "Cancelled.")
 	}
-	if picker == dnsUpdatePicker {
+	if picker != dnsDeletePicker {
 		index, err := strconv.Atoi(strings.TrimSpace(line.String()))
 		if err != nil || index < 1 || index > len(records) {
-			return nil, failf("Select exactly one DNS record to update. Enter a number from 1 to %d.", len(records))
+			return nil, failf("Select exactly one DNS record. Enter a number from 1 to %d.", len(records))
 		}
 		return []int{index - 1}, nil
 	}
