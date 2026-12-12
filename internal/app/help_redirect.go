@@ -160,16 +160,46 @@ https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings
 			Details:  selection,
 			Examples: []string{"cf redirect get example.com 'Apex to www'", "cf redirect get 'Apex to www' --zone example.com --json"},
 		},
+		"redirect move": {
+			Summary:  "Change the evaluation order of a redirect.",
+			Usage:    []string{"cf redirect move [<zone>] <rule> (--first | --last | --before <rule> | --after <rule>) [options]"},
+			Keywords: "reorder position priority first match",
+			Notes:    []string{selector, "Choose one position. The first matching enabled rule wins."},
+			Options: []helpOption{
+				{Forms: []string{"--first"}, Description: "Move the rule to the top of the list."},
+				{Forms: []string{"--last"}, Description: "Move the rule to the end of the list."},
+				{Forms: []string{"--before"}, Value: "<rule>", Brief: "Move immediately before another rule.", Description: "Place this rule immediately before another rule identified by its ID, reference or exact name."},
+				{Forms: []string{"--after"}, Value: "<rule>", Brief: "Move immediately after another rule.", Description: "Place this rule immediately after another rule identified by its ID, reference or exact name."},
+				zone, dryRun, json,
+			},
+			Details: selection + `
+
+Moving a rule changes its position only. The preview shows the old and
+new positions, counting from 1 and including disabled rules. Moving a rule
+to its current position skips the write.
+
+https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/`,
+			Examples: []string{
+				"cf redirect move example.com 'Old shop' --before 'All subdomains' --dry-run",
+				"cf redirect move example.com 'Apex to www' --first --dry-run",
+				"cf redirect move example.com Aliases --last --dry-run",
+				"cf redirect move example.com Aliases --after 'Old shop' --dry-run",
+			},
+		},
 		"redirect update": {
-			Summary:  "Add or remove hosts in a subdomains-to-apex rule.",
+			Summary:  "Edit a redirect target, status, query or subdomains.",
 			Usage:    []string{"cf redirect update [<zone>] <rule> [options]"},
 			Keywords: "edit change existing include exclude exception",
 			Notes: []string{
 				selector,
-				"Supply at least one change. Repeat or mix the flags to update one rule.",
-				"Removing a host covered by a wildcard creates an exception for that host.",
+				"Combine changes in one update. Omitted settings stay unchanged.",
+				"For subdomains-to-apex, removing a host under a wildcard adds an exception.",
 			},
 			Options: []helpOption{
+				{Forms: []string{"--destination"}, Value: "<target>", Brief: "Set the destination URL or hostname.", Description: "Use an HTTP(S) URL or hostname. Host and wildcard rules keep the path for a bare origin. Add a trailing slash to send every match to the root. Quote wildcard captures."},
+				{Forms: []string{"--status-code"}, Value: "<code>", Brief: "Choose 301, 302, 307 or 308.", Description: "Use 301 or 308 for a permanent redirect, 302 or 307 for a temporary redirect. Codes 307 and 308 preserve the request method."},
+				{Forms: []string{"--preserve-query-string"}, Brief: "Forward the incoming query string.", Description: "Forward the incoming query, replacing any query on the destination."},
+				{Forms: []string{"--no-preserve-query-string"}, Brief: "Drop the incoming query string.", Description: "Keep only the destination query, if present."},
 				{Forms: []string{"--add-subdomain"}, Value: "<host>", Brief: "Add one host or pattern. Repeat for more.", Description: "Add a label, full hostname in the zone or quoted pattern like '*.old'. Adding an excluded host clears its exception. Repeat for more hosts."},
 				{Forms: []string{"--remove-subdomain"}, Value: "<host>", Brief: "Remove one host or pattern. Repeatable.", Description: "Remove one host or the exact pattern you specify. A host covered by a wildcard becomes an exception. Repeat for more hosts."},
 				{Forms: []string{"--add-subdomains"}, Value: "<list>", Brief: "Add comma-separated hosts or patterns.", Description: "Add a comma-separated list of hosts or patterns. Quote the list if it contains wildcards. You can mix this with --add-subdomain."},
@@ -178,18 +208,29 @@ https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings
 			},
 			Details: selection + `
 
-The rule must redirect every path on the selected subdomains to the same
+Use --destination to replace the current target, including a custom
+target expression. For a host or wildcard rule, use the same destination
+syntax as cf redirect add. For an exact URL, prefix or custom match, the
+new target is static. Use --status-code or a query flag on its own to
+keep an existing dynamic target.
+
+To edit subdomains, the rule must redirect every path to the same
 path on the apex over HTTPS. Use --remove-subdomain blog to exclude
 blog.example.com from an all-subdomains rule. Use --add-subdomain blog to
 restore it. Removing '*.old' leaves individual host entries intact.
 At least one source must remain. To stop the rule, use cf redirect disable
 or cf redirect delete.
 
-A single update keeps the rule ID, reference, order, enabled state, status
-code and query settings. Generated names follow the new host list. Custom
-names stay the same. If the selection is unchanged, the CLI skips the write.`,
+A single update keeps the rule ID, reference, order and enabled state.
+Generated names follow changes to the rule. Custom names stay the same.
+If the requested settings already apply, the CLI skips the write.
+
+https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/`,
 			Examples: []string{
+				"cf redirect update example.com 'Old shop' --destination https://shop.example.net/ --status-code 302 --dry-run",
 				"cf redirect update example.com Aliases --add-subdomain blog --dry-run",
+				"cf redirect update example.com Aliases --preserve-query-string --dry-run",
+				"cf redirect update example.com Aliases --no-preserve-query-string --dry-run",
 				"cf redirect update example.com Aliases --remove-subdomain shop --dry-run",
 				"cf redirect update example.com Aliases --add-subdomains 'www,*.old' --remove-subdomains dev,test --dry-run",
 			},

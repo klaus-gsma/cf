@@ -9,7 +9,8 @@ import (
 
 type redirectCommand struct {
 	action, zone, selector, newName string
-	edit                            redirectSubdomainEdit
+	edit                            redirectEdit
+	move                            redirectMove
 	dryRun, json, yes               bool
 }
 
@@ -22,7 +23,7 @@ func parseRedirectCommand(args []string, defaultZone string) (redirectCommand, e
 		o.action = "get"
 	case "rm", "del", "remove":
 		o.action = "delete"
-	case "list", "get", "enable", "disable", "rename", "update", "delete":
+	case "list", "get", "enable", "disable", "rename", "update", "move", "delete":
 	default:
 		return o, unknownHelp("command", "redirect", o.action)
 	}
@@ -50,16 +51,13 @@ func parseRedirectCommand(args []string, defaultZone string) (redirectCommand, e
 				return o, err
 			}
 			o.zone = strings.TrimSpace(value)
-		case o.action == "update" && (flag == "--add-subdomain" || flag == "--add-subdomains" ||
-			flag == "--remove-subdomain" || flag == "--remove-subdomains"):
-			names, err := redirectSubdomainValues(args, &i, flag)
-			if err != nil {
+		case o.action == "update" && strings.HasPrefix(arg, "-"):
+			if err := o.edit.parseFlag(args, &i); err != nil {
 				return o, err
 			}
-			if strings.HasPrefix(flag, "--add-") {
-				o.edit.add = append(o.edit.add, names...)
-			} else {
-				o.edit.remove = append(o.edit.remove, names...)
+		case o.action == "move" && strings.HasPrefix(arg, "-"):
+			if err := o.move.parseFlag(args, &i); err != nil {
+				return o, err
 			}
 		case strings.HasPrefix(arg, "-"):
 			return o, failf("Unknown redirect %s option %q.", o.action, arg)
@@ -100,14 +98,17 @@ func parseRedirectCommand(args []string, defaultZone string) (redirectCommand, e
 		}
 	}
 	if o.action == "update" {
-		if len(o.edit.add)+len(o.edit.remove) == 0 {
-			return o, failf("Specify at least one --add-subdomain or --remove-subdomain.")
+		if !o.edit.specified() {
+			return o, failf("Specify a destination, status code, query setting or subdomain change.")
 		}
 		if !isHexID(o.zone) {
 			if err := o.edit.resolve(normalizeDNSName(o.zone)); err != nil {
 				return o, err
 			}
 		}
+	}
+	if o.action == "move" && (o.move.side == "" || o.move.anchor == o.selector) {
+		return o, failf("Choose --first, --last, --before <other-rule> or --after <other-rule>.")
 	}
 	return o, nil
 }
@@ -155,6 +156,22 @@ func redirectSelected(rule map[string]any, selector string) bool {
 	return strings.EqualFold(stringValue(rule["id"]), selector) || rule["ref"] == selector || rule["description"] == selector
 }
 
+func redirectRuleIndex(rules []any, selector, zoneName string) (int, error) {
+	index := -1
+	for i, raw := range rules {
+		if redirectSelected(raw.(map[string]any), selector) {
+			if index != -1 {
+				return -1, failf("More than one redirect matches %q. Use a unique rule ID.", selector)
+			}
+			index = i
+		}
+	}
+	if index == -1 {
+		return -1, failf("No redirect matches %q. Try %s redirect list %s.", selector, helpCommandName, zoneName)
+	}
+	return index, nil
+}
+
 func (a *App) manageRedirect(args []string) error {
 	o, err := parseRedirectCommand(args, a.env.Get("CF_ZONE_ID"))
 	if err != nil {
@@ -197,17 +214,9 @@ func (a *App) manageRedirect(args []string) error {
 		return nil
 	}
 
-	index := -1
-	for i, raw := range rules {
-		if redirectSelected(raw.(map[string]any), o.selector) {
-			if index != -1 {
-				return failf("More than one redirect matches %q. Use a unique rule ID.", o.selector)
-			}
-			index = i
-		}
-	}
-	if index == -1 {
-		return failf("No redirect matches %q. Try %s redirect list %s.", o.selector, helpCommandName, zone.Name)
+	index, err := redirectRuleIndex(rules, o.selector, zone.Name)
+	if err != nil {
+		return err
 	}
 	rule := rules[index].(map[string]any)
 	if o.action == "get" {
@@ -296,6 +305,7 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 	path := "/zones/" + zone.ID + "/rulesets/" + rulesetID + "/rules/" + id
 	method, body := http.MethodPatch, redirectPatch(rule)
 	changed := true
+	expected, position := rules, index
 	switch o.action {
 	case "delete":
 		method, body = http.MethodDelete, nil
@@ -306,7 +316,19 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 		if err := o.edit.apply(zone.Name, body); err != nil {
 			return err
 		}
-		changed = body["expression"] != rule["expression"]
+		changed = !sameRedirectDefinition(rule, body)
+	case "move":
+		var err error
+		body, expected, position, err = o.move.plan(zone.Name, rules, index)
+		if err != nil {
+			return err
+		}
+		changed = position != index
+		if changed {
+			if err := a.checkRedirectMove(rules, expected, index, position); err != nil {
+				return err
+			}
+		}
 	case "enable", "disable":
 		enable := o.action == "enable"
 		changed = (rule["enabled"] != false) != enable
@@ -322,10 +344,12 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 		"name": name, "action": "unchanged", "dry_run": o.dryRun,
 	}
 	if o.action == "update" {
-		report["source"], _ = redirectSummaryURLs(rule)
-		report["new_source"], _ = redirectSummaryURLs(body)
+		reportRedirectEdit(report, rule, body)
 	}
-	if body != nil && body["description"] != rule["description"] {
+	if o.action == "move" {
+		report["position"], report["new_position"] = index+1, position+1
+	}
+	if body != nil && o.action != "move" && body["description"] != rule["description"] {
 		name = stringValue(body["description"])
 		for i, raw := range rules {
 			if i != index && redirectSelected(raw.(map[string]any), name) {
@@ -348,7 +372,11 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 			if err != nil {
 				return err
 			}
-			if !confirmedRedirectChange(response, rulesetID, rules, index, body) {
+			definition := body
+			if o.action == "move" {
+				definition = rule
+			}
+			if !confirmedRedirectChange(response, rulesetID, expected, position, definition) {
 				return failf("Cloudflare accepted the write but its response did not confirm the change to redirect %s. Check %s redirect list %s.", id, helpCommandName, zone.Name)
 			}
 			report["action"] = o.action + "d"
@@ -357,11 +385,14 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 	if o.json {
 		return writeJSON(a.out, report, a.terminal)
 	}
+	if o.action == "move" {
+		fmt.Fprintf(a.out, "Position: %d -> %d\n", index+1, position+1)
+	}
 	if changed && o.dryRun {
 		fmt.Fprintf(a.out, "Would %s redirect in %s\n", o.action, zone.Name)
 		printRedirectRule(a.out, index, rule)
 		if o.action == "update" {
-			fmt.Fprintf(a.out, "New source: %s\n", report["new_source"])
+			printRedirectEdit(a.out, body, "New source")
 		}
 		fmt.Fprintf(a.out, "%s %s\n", method, path)
 		if body != nil {
@@ -372,7 +403,7 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 	}
 	_, err := fmt.Fprintf(a.out, "Redirect %s in %s: %q (rule %s)\n", report["action"], zone.Name, name, id)
 	if err == nil && o.action == "update" {
-		_, err = fmt.Fprintf(a.out, "Source: %s\n", report["new_source"])
+		err = printRedirectEdit(a.out, body, "Source")
 	}
 	return err
 }

@@ -319,6 +319,16 @@ func (o *redirectOptions) buildPattern(zone string) error {
 	}
 	o.host, o.source, o.match.pattern = strings.TrimPrefix(src.Hostname(), "*."), p.source(), p
 
+	if err := o.buildPatternDestination(zone, p); err != nil {
+		return err
+	}
+	if o.wouldLoop(nil) {
+		return failf("The destination matches the redirect source and would cause a loop.")
+	}
+	return nil
+}
+
+func (o *redirectOptions) buildPatternDestination(zone string, p *redirectPattern) error {
 	dst, err := parseRedirectEndpoint(o.destination, zone, false)
 	if err != nil {
 		return err
@@ -363,9 +373,6 @@ func (o *redirectOptions) buildPattern(zone string) error {
 	}
 	if utf8.RuneCountInString(o.targetExpression) > 4096 {
 		return failf("The redirect destination expression exceeds 4096 characters.")
-	}
-	if o.wouldLoop(nil) {
-		return failf("The destination matches the redirect source and would cause a loop.")
 	}
 	return nil
 }

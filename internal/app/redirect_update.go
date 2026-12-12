@@ -52,21 +52,12 @@ func (e redirectSubdomainEdit) apply(zone string, body map[string]any) error {
 		return err
 	}
 	// Keep an equivalent user-ordered expression byte-for-byte on retries.
-	originalSource := p.source()
 	slices.Sort(p.hosts)
 	slices.Sort(p.excluded)
 	if slices.Equal(next.hosts, slices.Compact(p.hosts)) && slices.Equal(next.excluded, slices.Compact(p.excluded)) {
 		return nil
 	}
 	body["expression"] = next.expression()
-	// Keep custom names and the original ref so scripts can continue to
-	// select this same rule even as its source changes.
-	from, _, _ := redirectAction(body)
-	spec := redirectSpec{source: originalSource, destination: origin + "/*", status: redirectStatus(from)}
-	if body["description"] == spec.description() {
-		spec.source = next.source()
-		body["description"] = spec.description()
-	}
 	return nil
 }
 
