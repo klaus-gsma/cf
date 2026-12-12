@@ -100,7 +100,13 @@ cf api /accounts/{account_id}/workers/scripts \
 ```
 
 `{account_id}` and `{zone_id}` placeholders are resolved from explicit IDs,
-names, or configured defaults. The client supports JSON and binary bodies,
+names, or configured defaults. Use `--account` to scope a zone lookup even
+when the path only contains `{zone_id}`. Explicit scope flags must be nonempty
+and apply to a placeholder in the endpoint. When resolving both an account
+and a zone ID, the CLI checks zone ownership before sending the request.
+A dry run with two explicit IDs previews the path offline without that check.
+
+The client supports JSON and binary bodies,
 multipart forms, pagination, bounded retries, raw downloads, and result-only or
 `jq` output. Valid JSON is pretty-printed when written directly to a terminal;
 pipes, redirections, and `--output` preserve the original response bytes.

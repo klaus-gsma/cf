@@ -134,16 +134,29 @@ func (a *App) runAPI(args []string) error {
 	return a.runAPISingle(options)
 }
 
+func apiScopeFlag(arg string) string {
+	flag, _, _ := strings.Cut(arg, "=")
+	switch flag {
+	case "--account", "--account-id":
+		return "--account"
+	case "--zone", "--zone-id":
+		return "--zone"
+	}
+	return ""
+}
+
 func (a *App) parseAPIOptions(args []string) (apiOptions, error) {
-	options := apiOptions{maxPages: 1000, account: a.env.Get("CF_ACCOUNT_ID"), zone: a.env.Get("CF_ZONE_ID")}
-	if len(args) == 0 || args[0] == "--dry-run" {
+	// Keep explicit scope separate from defaults until we know which
+	// placeholders the endpoint uses.
+	options := apiOptions{maxPages: 1000}
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return options, plainExitf(1, "%s", strings.TrimSuffix(apiUsageText, "\n"))
 	}
 	first := strings.ToUpper(args[0])
 	if isPositionalMethod(first) {
 		options.method = first
 		args = args[1:]
-		if len(args) == 0 || args[0] == "--dry-run" {
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 			return options, failf("Missing API endpoint after method.")
 		}
 	}
@@ -152,9 +165,26 @@ func (a *App) parseAPIOptions(args []string) (apiOptions, error) {
 	methodPosition := options.method != ""
 	for len(args) > 0 {
 		arg := args[0]
+		if flag := apiScopeFlag(arg); flag != "" {
+			dest := &options.account
+			if flag == "--zone" {
+				dest = &options.zone
+			}
+			if *dest != "" {
+				return options, failf("Specify %s only once.", flag)
+			}
+			index := 0
+			v, err := requiredOptionValue(args, &index)
+			if err != nil {
+				return options, err
+			}
+			*dest = v
+			args = args[index+1:]
+			continue
+		}
 		args = args[1:]
 		value := func(option string) (string, error) {
-			if len(args) == 0 || args[0] == "--dry-run" {
+			if len(args) == 0 || args[0] == "--dry-run" || apiScopeFlag(args[0]) != "" {
 				return "", failf("%s requires a value.", option)
 			}
 			result := args[0]
@@ -244,22 +274,6 @@ func (a *App) parseAPIOptions(args []string) (apiOptions, error) {
 				return options, err
 			}
 			options.headers = append(options.headers, h)
-		case arg == "--account" || arg == "--account-id":
-			v, err := value(arg)
-			if err != nil {
-				return options, err
-			}
-			options.account = v
-		case strings.HasPrefix(arg, "--account=") || strings.HasPrefix(arg, "--account-id="):
-			options.account = strings.SplitN(arg, "=", 2)[1]
-		case arg == "--zone" || arg == "--zone-id":
-			v, err := value(arg)
-			if err != nil {
-				return options, err
-			}
-			options.zone = v
-		case strings.HasPrefix(arg, "--zone=") || strings.HasPrefix(arg, "--zone-id="):
-			options.zone = strings.SplitN(arg, "=", 2)[1]
 		case arg == "--retry":
 			v, err := value(arg)
 			if err != nil {
@@ -440,7 +454,7 @@ func (a *App) prepareAPIOptions(options *apiOptions) error {
 			options.hasContentType = true
 		}
 	}
-	endpoint, err := a.resolveAPIEndpoint(options.endpoint, options.account, options.zone)
+	endpoint, err := a.resolveAPIEndpoint(options)
 	if err != nil {
 		return err
 	}
@@ -559,25 +573,46 @@ func validateJSONBody(data []byte, path string) error {
 	return nil
 }
 
-func (a *App) resolveAPIEndpoint(endpoint, accountHint, zoneHint string) (string, error) {
+func (a *App) resolveAPIEndpoint(options *apiOptions) (string, error) {
+	endpoint := options.endpoint
 	if strings.ContainsAny(endpoint, "\r\n") {
 		return "", failf("API endpoint must not contain newlines.")
 	}
 	if strings.Contains(endpoint, "#") {
 		return "", failf("API endpoint fragments are not supported.")
 	}
-	if strings.Contains(endpoint, "{account_id}") {
-		account, err := a.resolveAccount(a.ctx, accountHint)
+	hasAccount := strings.Contains(endpoint, "{account_id}")
+	hasZone := strings.Contains(endpoint, "{zone_id}")
+	if options.account != "" && !hasAccount && !hasZone {
+		return "", failf("--account requires an endpoint containing {account_id} or {zone_id}.")
+	}
+	if options.zone != "" && !hasZone {
+		return "", failf("--zone requires an endpoint containing {zone_id}.")
+	}
+	zoneHint := options.zone
+	if zoneHint == "" {
+		zoneHint = a.env.Get("CF_ZONE_ID")
+	}
+	if hasZone && strings.TrimSpace(zoneHint) == "" {
+		return "", failf("The endpoint contains {zone_id}; pass --zone <zone-id|zone-name> or set CF_ZONE_ID.")
+	}
+	var accountID string
+	if hasAccount || options.account != "" {
+		account, err := a.resolveAccount(a.ctx, options.account)
 		if err != nil {
 			return "", err
 		}
-		endpoint = strings.ReplaceAll(endpoint, "{account_id}", account.ID)
-	}
-	if strings.Contains(endpoint, "{zone_id}") {
-		if zoneHint == "" {
-			return "", failf("The endpoint contains {zone_id}; pass --zone <zone-id|zone-name> or set CF_ZONE_ID.")
+		if !isHexID(account.ID) {
+			return "", failf("Cloudflare returned an invalid account ID.")
 		}
-		zone, err := a.resolveZone(a.ctx, zoneHint, zoneHint)
+		accountID = strings.ToLower(account.ID)
+		endpoint = strings.ReplaceAll(endpoint, "{account_id}", accountID)
+	}
+	if hasZone {
+		// Keep previews with two explicit IDs offline. Requests that actually
+		// use an account and a zone ID must verify ownership first.
+		previewIDs := options.dryRun && isHexID(options.zone) && isHexID(options.account)
+		zone, err := a.resolveAPIZone(zoneHint, accountID, previewIDs)
 		if err != nil {
 			return "", err
 		}
@@ -607,6 +642,32 @@ func (a *App) resolveAPIEndpoint(endpoint, accountHint, zoneHint string) (string
 		return cloudflareAPIBase + trimmed, nil
 	}
 	return cloudflareAPIBase + "/" + trimmed, nil
+}
+
+func (a *App) resolveAPIZone(hint, accountID string, previewIDs bool) (zoneRef, error) {
+	if accountID == "" {
+		return a.resolveZone(a.ctx, hint, hint)
+	}
+	if !isHexID(hint) {
+		name := normalizeDNSName(hint)
+		if name == "" {
+			return zoneRef{}, failf("Specify a zone name or ID.")
+		}
+		return a.resolveNamedZone(name, accountID)
+	}
+	id := strings.ToLower(hint)
+	zone := zoneRef{ID: id, Name: id}
+	if previewIDs {
+		return zone, nil
+	}
+	zone, err := a.hydrateZoneRef(a.ctx, zone)
+	if err != nil {
+		return zoneRef{}, err
+	}
+	if !strings.EqualFold(zone.AccountID, accountID) {
+		return zoneRef{}, failf("The zone ID does not match the selected account. Check --account and --zone.")
+	}
+	return zone, nil
 }
 
 func encodeQueryComponent(value string) string {

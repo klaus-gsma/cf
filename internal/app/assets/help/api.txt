@@ -15,7 +15,7 @@ Request options:
                               Send an arbitrary request body
   -F, --form <name=value>    Add a multipart form field; repeatable
   -H, --header <header>      Add a request header; repeatable
-      --account <id|name>    Resolve {account_id}
+      --account <id|name>    Resolve {account_id} and scope {zone_id}
       --zone <id|name>       Resolve {zone_id}
       --retry <count>        Retry HTTP 429 and 5xx responses
 

@@ -11,6 +11,9 @@ func coreCommandHelp() map[string]commandHelp {
   Supply a path below https://api.cloudflare.com/client/v4. Full URLs must use
   that exact origin. Resolve {account_id} and {zone_id} with --account and --zone
   or CF_ACCOUNT_ID and CF_ZONE_ID. Quote paths containing shell metacharacters.
+  --account also scopes {zone_id} when the path omits {account_id}. A request
+  using both IDs checks zone ownership first. A dry run with two explicit IDs
+  previews the path offline and skips this check.
 
 Bodies:
   Use only one of --data, --data-binary, or --form. @file reads a file and - reads
@@ -35,7 +38,7 @@ Cloudflare API reference and OpenAPI schema:
 				{Forms: []string{"--data-binary"}, Value: "<value|@file|->", Description: "Send an arbitrary request body from a literal value, file, or stdin."},
 				{Forms: []string{"-F", "--form"}, Value: "<name=value>", Description: "Add a multipart field or name=@file upload; repeatable."},
 				{Forms: []string{"-H", "--header"}, Value: "<name:value>", Description: "Add a request header; repeatable."},
-				{Forms: []string{"--account", "--account-id"}, Value: "<id|name>", Description: "Resolve {account_id}; defaults to CF_ACCOUNT_ID."},
+				{Forms: []string{"--account", "--account-id"}, Value: "<id|name>", Description: "Resolve {account_id} and scope {zone_id}. Defaults to CF_ACCOUNT_ID."},
 				{Forms: []string{"--zone", "--zone-id"}, Value: "<id|name>", Description: "Resolve {zone_id}; defaults to CF_ZONE_ID."},
 				{Forms: []string{"--retry"}, Value: "<count>", Description: "Retry HTTP 429 and 5xx responses, from 0 to 20; defaults to CF_API_RETRIES, otherwise 2 for GET/HEAD/OPTIONS and 0 for writes."},
 				{Forms: []string{"--result"}, Description: "Print only the standard response envelope's result."},
