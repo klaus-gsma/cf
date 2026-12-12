@@ -84,7 +84,7 @@ print(digest.hexdigest())' "$catalog")"
     || { echo "API completion catalog does not match the locked generated artifact: $catalog" >&2; exit 1; }
 done
 
-bash -n \
+for script in \
   "$repo_dir/completions/cf.bash" \
   "$repo_dir/completions/reference/cf.bash" \
   "$repo_dir/internal/app/assets/completions/cf.bash" \
@@ -97,7 +97,9 @@ bash -n \
   "$repo_dir/tests/smoke-readonly.sh" \
   "$repo_dir/tests/mock-curl" \
   "$repo_dir/tests/mock-dig" \
-  "$repo_dir/tests/cases/"*.sh
+  "$repo_dir/tests/cases/"*.sh; do
+  bash -n "$script"
+done
 
 python3 -c 'import pathlib, sys; [(lambda path: compile(path.read_text(encoding="utf-8"), str(path), "exec"))(pathlib.Path(name)) for name in sys.argv[1:]]' \
   "$script_dir/generate-completions" \
@@ -200,6 +202,4 @@ if [[ "$catalog_output" != *$'name=\tname'* || "$catalog_output" == *'owned='* ]
   exit 1
 fi
 
-CF_TEST_BIN="$mock_bin" \
-CF_TEST_MOCK="$repo_dir/tests/mock-curl" \
-  "$repo_dir/tests/run.sh"
+CF_TEST_BIN="$mock_bin" "$repo_dir/tests/run.sh"

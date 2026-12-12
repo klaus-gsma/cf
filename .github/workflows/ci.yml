@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Offline checks and race detector
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Install shell and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bash zsh fish shellcheck jq python3 util-linux libdigest-sha-perl build-essential
+          bash --version
+          zsh --version
+          fish --version
+          shellcheck --version
+      - name: Prepare Go dependencies
+        run: |
+          go mod download
+          git diff --exit-code -- go.mod go.sum
+      - name: Check the Git snapshot and exercise Bash, Zsh and Fish
+        env:
+          GOPROXY: "off"
+        run: ./scripts/check
+      - name: Run Go tests with the race detector
+        env:
+          GOPROXY: "off"
+        run: go test -race -count=1 ./...

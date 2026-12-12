@@ -1474,6 +1474,15 @@ The check validates formatting, static analysis, unit tests, embedded assets,
 and the repository's full offline acceptance suite against a temporary `cf`
 binary. The test-only transport routes requests through `tests/mock-curl`;
 normal builds always use native HTTP. Tests do not contact Cloudflare.
+
+The [CI workflow](.github/workflows/ci.yml) runs on pushes and pull requests.
+It installs dependencies, disables Go module downloads for the checks,
+runs `./scripts/check` with Bash, Zsh, Fish and ShellCheck installed,
+and runs `go test -race -count=1 ./...` on the clean checkout.
+The race detector needs a C compiler and CGO. Local checks report when
+Fish or ShellCheck is unavailable. Run the shell suite through `./scripts/check`
+so it uses the test binary. The standalone runner rejects production builds.
+
 Both `scripts/check` and `scripts/build` capture and operate on one immutable
 index snapshot rather than the potentially different working tree. With no
 staged changes they require a clean, fully tracked source tree. They reject a

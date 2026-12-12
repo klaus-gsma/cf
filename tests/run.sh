@@ -2,7 +2,13 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cf="${CF_TEST_BIN:-$repo_dir/cf}"
+cf="${CF_TEST_BIN:-}"
+# The production build uses native HTTP, even with a mock curl on PATH.
+if [[ -z "$cf" ]] || ! go version -m "$cf" | grep -Fx $'\tbuild\t-tags=cftest' >/dev/null; then
+  echo "Offline tests require the cftest binary. Run ./scripts/check." >&2
+  exit 2
+fi
+export CF_TEST_MOCK="$repo_dir/tests/mock-curl"
 test_dir="$(mktemp -d)"
 trap 'rm -rf "$test_dir"' EXIT
 mkdir -p "$test_dir/bin"
