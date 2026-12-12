@@ -6,8 +6,9 @@ func redirectCommandHelp() map[string]commandHelp {
 	addZone.Description += " With a fully qualified source and no zone configured, select the most specific enclosing zone in the selected account."
 	json := helpOption{Forms: []string{"--json"}, Description: "Print the result or preview as JSON."}
 	dryRun := helpOption{Forms: []string{"--dry-run", "-n"}, Brief: "Read current rules and preview the change.", Description: "Look up the zone and its current rules, then preview the change without writing."}
+	testURL := helpOption{Forms: []string{"--test-url"}, Value: "<url>", Brief: "Preview a URL with --dry-run. Repeatable.", Description: "With --dry-run, compare the current and proposed Single Redirects locally. Use an absolute URL in the zone and repeat for more URLs. Shows matching rules, path and query changes, overlaps and loops. No site requests. Use --json for the planned request and previews."}
 	read := []helpOption{zone, json}
-	write := []helpOption{zone, dryRun, json}
+	preview := []helpOption{zone, dryRun, testURL, json}
 	const selector = "Select one rule by ID, reference or exact, unique name."
 	const selection = `Use cf redirect list to find a rule. Names are case-sensitive. If more than
 one rule matches, use the rule ID. Quote names with spaces and use -- before
@@ -75,7 +76,7 @@ Existing rules keep working. You can still redirect individual hosts.`,
 				{Forms: []string{"--prefix"}, Brief: "Send a path and descendants to one URL.", Description: "Match the base path with or without its trailing slash and all paths beneath it, with any query string. Supply a source URL without a query."},
 				{Forms: []string{"--ignore-trailing-slash"}, Brief: "Accept the path with or without a final slash.", Description: "Match the page with or without its trailing slash. Combine with --ignore-query to accept any query string."},
 				{Forms: []string{"--ignore-query"}, Brief: "Match regardless of the query string.", Description: "Match the source path with any incoming query string. Supply a source URL without a query."},
-				addZone, dryRun, json,
+				addZone, dryRun, testURL, json,
 			},
 			Details: `Templates
   Run cf redirect templates to see all names. For apex-to-www, you can
@@ -128,7 +129,7 @@ https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-a
 https://developers.cloudflare.com/ruleset-engine/rules-language/operators/#wildcard-matching
 https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/`,
 			Examples: []string{
-				"cf redirect add example.com @ www --dry-run",
+				"cf redirect add example.com @ www --dry-run --test-url 'https://example.com/foo?bar=two'",
 				"cf redirect add 'example.com/old/*' 'https://example.com/new/${1}' --dry-run",
 				"cf redirect add https://example.com/a https://example.com/b 301 --dry-run",
 				"cf redirect add example.com --template apex-to-www 308 --dry-run",
@@ -170,7 +171,7 @@ https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings
 				{Forms: []string{"--last"}, Description: "Move the rule to the end of the list."},
 				{Forms: []string{"--before"}, Value: "<rule>", Brief: "Move immediately before another rule.", Description: "Place this rule immediately before another rule identified by its ID, reference or exact name."},
 				{Forms: []string{"--after"}, Value: "<rule>", Brief: "Move immediately after another rule.", Description: "Place this rule immediately after another rule identified by its ID, reference or exact name."},
-				zone, dryRun, json,
+				zone, dryRun, testURL, json,
 			},
 			Details: selection + `
 
@@ -182,7 +183,7 @@ recognized expressions. Use cf redirect test to check specific requests.
 https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/`,
 			Examples: []string{
 				"cf redirect move example.com 'Old shop' --before 'All subdomains' --dry-run",
-				"cf redirect move example.com 'Apex to www' --first --dry-run",
+				"cf redirect move example.com 'Apex to www' --first --dry-run --test-url https://example.com/",
 				"cf redirect move example.com Aliases --last --dry-run",
 				"cf redirect move example.com Aliases --after 'Old shop' --dry-run",
 			},
@@ -205,7 +206,7 @@ https://developers.cloudflare.com/ruleset-engine/rulesets-api/update-rule/`,
 				{Forms: []string{"--remove-subdomain"}, Value: "<host>", Brief: "Remove one host or pattern. Repeatable.", Description: "Remove one host or the exact pattern you specify. A host covered by a wildcard becomes an exception. Repeat for more hosts."},
 				{Forms: []string{"--add-subdomains"}, Value: "<list>", Brief: "Add comma-separated hosts or patterns.", Description: "Add a comma-separated list of hosts or patterns. Quote the list if it contains wildcards. You can mix this with --add-subdomain."},
 				{Forms: []string{"--remove-subdomains"}, Value: "<list>", Brief: "Remove comma-separated hosts or patterns.", Description: "Remove a comma-separated list of hosts or patterns. Use the exact wildcard entry to remove it. At least one source must remain."},
-				zone, dryRun, json,
+				zone, dryRun, testURL, json,
 			},
 			Details: selection + `
 
@@ -231,7 +232,7 @@ test to check specific requests.
 https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/`,
 			Examples: []string{
 				"cf redirect update example.com 'Old shop' --destination https://shop.example.net/ --status-code 302 --dry-run",
-				"cf redirect update example.com Aliases --add-subdomain blog --dry-run",
+				"cf redirect update example.com Aliases --add-subdomain blog --dry-run --test-url https://blog.example.com/news",
 				"cf redirect update example.com Aliases --preserve-query-string --dry-run",
 				"cf redirect update example.com Aliases --no-preserve-query-string --dry-run",
 				"cf redirect update example.com Aliases --remove-subdomain shop --dry-run",
@@ -242,23 +243,23 @@ https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings
 			Summary:  "Turn on a rule in its current position.",
 			Usage:    []string{"cf redirect enable [<zone>] <rule> [options]"},
 			Keywords: "activate resume",
-			Options:  write,
+			Options:  preview,
 			Notes:    []string{selector},
 			Details:  selection,
-			Examples: []string{"cf redirect enable example.com 'Apex to www' --dry-run"},
+			Examples: []string{"cf redirect enable example.com 'Apex to www' --dry-run --test-url https://example.com/"},
 		},
 		"redirect disable": {
 			Summary:  "Pause a rule and keep its settings.",
 			Usage:    []string{"cf redirect disable [<zone>] <rule> [options]"},
-			Options:  write,
+			Options:  preview,
 			Notes:    []string{selector},
 			Details:  selection,
-			Examples: []string{"cf redirect disable example.com 'Apex to www' --dry-run"},
+			Examples: []string{"cf redirect disable example.com 'Apex to www' --dry-run --test-url https://example.com/"},
 		},
 		"redirect rename": {
 			Summary:  "Change the rule name and keep its reference.",
 			Usage:    []string{"cf redirect rename [<zone>] <rule> <new-name> [options]"},
-			Options:  write,
+			Options:  []helpOption{zone, dryRun, json},
 			Notes:    []string{selector},
 			Details:  selection,
 			Examples: []string{"cf redirect rename example.com 'Apex to www' 'Main site' --dry-run"},

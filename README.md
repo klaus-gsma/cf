@@ -606,6 +606,25 @@ cf redirect update example.com Aliases --status-code 302 --preserve-query-string
 cf redirect update example.com 'Old pricing' --destination https://example.com/plans --dry-run
 ```
 
+Preview the effect on one or more URLs before changing a rule.
+
+```bash
+cf redirect add example.com @ www --dry-run \
+  --test-url 'https://example.com/foo?bar=two' \
+  --test-url 'https://example.com/'
+cf redirect move example.com 'Apex to www' --first --dry-run \
+  --test-url 'https://example.com/pricing'
+```
+
+Use `--test-url` with `--dry-run` on `add`, `update`, `move`, `enable`
+or `disable`. Supply an absolute HTTP or HTTPS URL inside the zone. The
+preview reads the current rules once, then evaluates the current and
+proposed orders locally without contacting the website or saving changes.
+Each hop shows the winning rule, destination, path and query handling.
+Overlaps, loops and unknown conditions are reported for the URLs tested.
+Use `--json` for the change plan and a `previews` array with `before` and
+`after` traces.
+
 Export a backup, import it into a zone or copy a rule directly.
 
 ```bash

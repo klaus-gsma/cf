@@ -15,6 +15,7 @@ type redirectOptions struct {
 	redirectSpec
 	host, zone                       string
 	subdomains                       []string
+	testURLs                         redirectPreviewURLs
 	dryRun, json                     bool
 	pattern, preservePath, dropQuery bool
 }
@@ -71,7 +72,10 @@ func (a *App) runRedirect(args []string) error {
 	} else if !dnsNameInZone(o.host, zone.Name) {
 		return failf("Source host %s is outside zone %s.", o.host, zone.Name)
 	}
-	return a.addRedirectRule(zone, o.redirectSpec, o.dryRun, o.json)
+	if err := o.testURLs.checkZone(zone.Name); err != nil {
+		return err
+	}
+	return a.addRedirectRule(zone, o)
 }
 
 func parseRedirectAdd(args []string) (redirectOptions, error) {
@@ -85,6 +89,10 @@ func parseRedirectAdd(args []string) (redirectOptions, error) {
 		switch {
 		case isDryRunFlag(arg):
 			o.dryRun = true
+		case flag == "--test-url":
+			if err := o.testURLs.add(args, &i); err != nil {
+				return o, err
+			}
 		case arg == "--disabled":
 			o.disabled = true
 		case arg == "--wildcard":
@@ -204,6 +212,9 @@ func parseRedirectAdd(args []string) (redirectOptions, error) {
 	}
 	if len(positional) != 2 {
 		return o, failf("Usage: cf redirect add [<zone>] <source> <destination> [301|302|307|308] [options].")
+	}
+	if err := o.testURLs.validate(o.dryRun, o.zone); err != nil {
+		return o, err
 	}
 	o.source, o.destination = positional[0], positional[1]
 	sourcePath, _, _ := strings.Cut(o.source, "?")

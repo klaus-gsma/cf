@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -129,6 +130,7 @@ func (r redirectSpec) sameAction(rule map[string]any) bool {
 
 type redirectInspection struct {
 	rulesetID, ruleID, shadowedBy, name, ref string
+	rules                                    []any
 }
 
 // Compare behavior separately from the dashboard description. An add without
@@ -138,7 +140,7 @@ func (r redirectSpec) inspect(envelope map[string]any) (redirectInspection, erro
 	if err != nil {
 		return redirectInspection{}, err
 	}
-	result := redirectInspection{rulesetID: id}
+	result := redirectInspection{rulesetID: id, rules: rules}
 	ref, expectedExpression := r.ref(), r.match.expression()
 	usedRefs := make(map[string]bool)
 	var conflictID string
@@ -211,7 +213,7 @@ func (a *App) warnRedirectShadow(id string) {
 	}
 }
 
-func (a *App) addRedirectRule(zone zoneRef, redirect redirectSpec, dryRun, jsonOutput bool) error {
+func (a *App) addRedirectRule(zone zoneRef, redirect redirectOptions) error {
 	path := "/zones/" + zone.ID + "/rulesets"
 	envelope, missing, err := a.readRedirectRules(zone)
 	if err != nil {
@@ -235,7 +237,7 @@ func (a *App) addRedirectRule(zone zoneRef, redirect redirectSpec, dryRun, jsonO
 	action := "unchanged"
 	report := map[string]any{
 		"zone_id": zone.ID, "zone_name": zone.Name, "source": redirect.source,
-		"destination": redirect.destination, "status_code": redirect.status, "dry_run": dryRun,
+		"destination": redirect.destination, "status_code": redirect.status, "dry_run": redirect.dryRun,
 		"preserve_query_string": redirect.preserveQuery,
 	}
 	if !redirect.match.isExact() {
@@ -244,7 +246,7 @@ func (a *App) addRedirectRule(zone zoneRef, redirect redirectSpec, dryRun, jsonO
 	if current.ruleID == "" {
 		action = "planned"
 		report["request"] = map[string]any{"method": http.MethodPost, "path": path, "body": body}
-		if !dryRun {
+		if !redirect.dryRun {
 			response, err := a.client.requestJSON(a.ctx, http.MethodPost, a.client.base+path, body)
 			if err != nil {
 				return err
@@ -274,7 +276,16 @@ func (a *App) addRedirectRule(zone zoneRef, redirect redirectSpec, dryRun, jsonO
 	if current.ruleID != "" {
 		report["rule_id"] = current.ruleID
 	}
-	if jsonOutput {
+	var previews []redirectURLPreview
+	if len(redirect.testURLs) != 0 {
+		after := current.rules
+		if action == "planned" {
+			after = append(slices.Clone(current.rules), rule)
+		}
+		previews = redirect.testURLs.simulate(zone.Name, current.rules, after)
+		report["previews"] = previews
+	}
+	if redirect.json {
 		return writeJSON(a.out, report, a.terminal)
 	}
 	queryNote := ""
@@ -288,10 +299,16 @@ func (a *App) addRedirectRule(zone zoneRef, redirect redirectSpec, dryRun, jsonO
 	if name != "" && name != summary {
 		summary = fmt.Sprintf("%q (%s)", name, summary)
 	}
-	if dryRun && action == "planned" {
-		_, err = fmt.Fprintf(a.out, "Would add redirect in %s: %s%s\nPOST %s\n%s", zone.Name, summary, queryNote, path, indentedJSON(body))
+	if redirect.dryRun && action == "planned" {
+		_, err = fmt.Fprintf(a.out, "Would add redirect in %s: %s%s\n", zone.Name, summary, queryNote)
+		if err == nil && len(previews) == 0 {
+			_, err = fmt.Fprintf(a.out, "POST %s\n%s", path, indentedJSON(body))
+		}
 	} else {
 		_, err = fmt.Fprintf(a.out, "Redirect %s in %s: %s%s\nRule ID: %s\n", action, zone.Name, summary, queryNote, current.ruleID)
+	}
+	if err == nil {
+		a.printRedirectPreviews(previews)
 	}
 	return err
 }

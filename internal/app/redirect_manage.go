@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ type redirectCommand struct {
 	action, zone, selector, newName string
 	edit                            redirectEdit
 	move                            redirectMove
+	testURLs                        redirectPreviewURLs
 	dryRun, json, yes               bool
 }
 
@@ -41,6 +43,10 @@ func parseRedirectCommand(args []string, defaultZone string) (redirectCommand, e
 			o.json = true
 		case isDryRunFlag(arg) && o.action != "list" && o.action != "get":
 			o.dryRun = true
+		case flag == "--test-url" && (o.action == "update" || o.action == "move" || o.action == "enable" || o.action == "disable"):
+			if err := o.testURLs.add(args, &i); err != nil {
+				return o, err
+			}
 		case (arg == "--yes" || arg == "--force" || arg == "-f") && o.action == "delete":
 			o.yes = true
 		case flag == "--zone":
@@ -88,6 +94,9 @@ func parseRedirectCommand(args []string, defaultZone string) (redirectCommand, e
 	}
 	if o.zone == "" {
 		return o, failf("Specify a zone name or ID after %s, with --zone, or via CF_ZONE_ID.", o.action)
+	}
+	if err := o.testURLs.validate(o.dryRun, o.zone); err != nil {
+		return o, err
 	}
 	if count > 0 {
 		o.selector = positional[0]
@@ -186,6 +195,9 @@ func (a *App) manageRedirect(args []string) error {
 		if err := o.edit.resolve(zone.Name); err != nil {
 			return err
 		}
+	}
+	if err := o.testURLs.checkZone(zone.Name); err != nil {
+		return err
 	}
 	envelope, missing, err := a.readRedirectRules(zone)
 	if err != nil {
@@ -335,14 +347,20 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 		changed = (rule["enabled"] != false) != enable
 		body["enabled"] = enable
 	}
+	after := expected
+	if changed && (o.action == "update" || o.action == "enable" || o.action == "disable") {
+		// The PATCH payload omits read-only IDs. Retain the original identity
+		// in the proposed ruleset without modifying the request or saved rule.
+		proposed := maps.Clone(body)
+		proposed["id"] = id
+		after = slices.Clone(rules)
+		after[index] = proposed
+	}
 	if changed && (o.action == "move" || o.action == "update" || o.action == "enable") {
-		after := expected
 		if o.action != "move" {
 			if err := a.checkRedirectChange(rules, index, body); err != nil {
 				return err
 			}
-			after = slices.Clone(rules)
-			after[index] = body
 		}
 		if err := checkRedirectTraceLoops(zone.Name, rules, after); err != nil {
 			return err
@@ -401,6 +419,11 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 			report["action"] = o.action + "d"
 		}
 	}
+	var previews []redirectURLPreview
+	if len(o.testURLs) != 0 {
+		previews = o.testURLs.simulate(zone.Name, rules, after)
+		report["previews"] = previews
+	}
 	if o.json {
 		return writeJSON(a.out, report, a.terminal)
 	}
@@ -413,6 +436,10 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 		if o.action == "update" {
 			printRedirectEdit(a.out, body, "New source")
 		}
+		if len(previews) != 0 {
+			a.printRedirectPreviews(previews)
+			return nil
+		}
 		fmt.Fprintf(a.out, "%s %s\n", method, path)
 		if body != nil {
 			_, err := a.out.Write(indentedJSON(body))
@@ -423,6 +450,9 @@ func (a *App) changeRedirectRule(zone zoneRef, rulesetID string, rules []any, in
 	_, err := fmt.Fprintf(a.out, "Redirect %s in %s: %q (rule %s)\n", report["action"], zone.Name, name, id)
 	if err == nil && o.action == "update" {
 		err = printRedirectEdit(a.out, body, "Source")
+	}
+	if err == nil {
+		a.printRedirectPreviews(previews)
 	}
 	return err
 }

@@ -40,6 +40,17 @@ func TestRedirectUpdateHelp(t *testing.T) {
 	}
 }
 
+func TestRedirectPreviewHelp(t *testing.T) {
+	for _, action := range []string{"add", "move", "update", "enable", "disable"} {
+		guide := runOfflineHelp(t, "help", "redirect", action, "--test-url")
+		for _, want := range []string{"--dry-run", "--test-url", "cf redirect " + action, "No site requests"} {
+			if !strings.Contains(guide, want) {
+				t.Errorf("missing %q in %s", want, guide)
+			}
+		}
+	}
+}
+
 func TestRedirectCompactHelpExamplesArePreviews(t *testing.T) {
 	guide := runOfflineHelp(t, "redirect", "add", "--help")
 	for _, example := range []string{

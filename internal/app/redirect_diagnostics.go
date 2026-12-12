@@ -133,11 +133,13 @@ func redirectTraceRules(rules []any) []redirectDiagnosticRule {
 
 type redirectTestHop struct {
 	redirectDiagnosticIdentity
-	Source         string `json:"source"`
-	Destination    string `json:"destination"`
-	Status         int    `json:"status_code"`
-	PathPreserved  bool   `json:"path_preserved"`
-	QueryPreserved bool   `json:"query_preserved"`
+	Source         string                       `json:"source"`
+	Destination    string                       `json:"destination"`
+	Status         int                          `json:"status_code"`
+	PathPreserved  bool                         `json:"path_preserved"`
+	QueryPreserved bool                         `json:"query_preserved"`
+	Shadowed       []redirectDiagnosticIdentity `json:"shadowed,omitempty"`
+	UnknownMatches []redirectDiagnosticIdentity `json:"unknown_matches,omitempty"`
 }
 
 type redirectObservation struct {
@@ -222,6 +224,10 @@ func (trace *redirectTrace) stopAt(rule redirectDiagnosticRule, part string, cau
 }
 
 func traceRedirects(zone string, rules []redirectDiagnosticRule, start *url.URL) redirectTrace {
+	return traceRedirectChain(zone, rules, start, false)
+}
+
+func traceRedirectChain(zone string, rules []redirectDiagnosticRule, start *url.URL, checkOverlaps bool) redirectTrace {
 	trace := redirectTrace{Zone: zone, URL: start.String(), Hops: []redirectTestHop{}}
 	seen := make(map[string]bool)
 	u := start
@@ -240,7 +246,7 @@ func traceRedirects(zone string, rules []redirectDiagnosticRule, start *url.URL)
 		}
 		seen[uri] = true
 		var next *url.URL
-		for _, rule := range rules {
+		for i, rule := range rules {
 			matched, err := rule.matchesURL(u)
 			if err != nil {
 				trace.stopAt(rule, "condition", err)
@@ -254,11 +260,15 @@ func traceRedirects(zone string, rules []redirectDiagnosticRule, start *url.URL)
 				trace.stopAt(rule, "destination", err)
 				return trace
 			}
-			trace.Hops = append(trace.Hops, redirectTestHop{
+			hop := redirectTestHop{
 				redirectDiagnosticIdentity: rule.redirectDiagnosticIdentity, Source: uri, Destination: next.String(), Status: rule.status,
 				PathPreserved:  u.EscapedPath() == next.EscapedPath(),
 				QueryPreserved: u.RawQuery == next.RawQuery && u.ForceQuery == next.ForceQuery,
-			})
+			}
+			if checkOverlaps {
+				hop.checkOverlaps(u, rules[i+1:])
+			}
+			trace.Hops = append(trace.Hops, hop)
 			break
 		}
 		if next == nil {
@@ -312,21 +322,21 @@ func (a *App) runRedirectTest(args []string) error {
 	return nil
 }
 
+func (hop redirectTestHop) description() string {
+	path, query := "changed", "changed"
+	if hop.PathPreserved {
+		path = "preserved"
+	}
+	if hop.QueryPreserved {
+		query = "preserved"
+	}
+	return fmt.Sprintf("Rule %d  %s  ·  path %s, query %s", hop.Position, safeProfileText(defaultString(hop.Name, hop.RuleID)), path, query)
+}
+
 func (a *App) printRedirectTrace(trace redirectTrace, allowLive bool) {
 	a.println("Single Redirects in %s (simulation)\n  %s", safeProfileText(trace.Zone), safeProfileText(trace.URL))
 	for _, hop := range trace.Hops {
-		label := hop.Name
-		if label == "" {
-			label = hop.RuleID
-		}
-		path, query := "changed", "changed"
-		if hop.PathPreserved {
-			path = "preserved"
-		}
-		if hop.QueryPreserved {
-			query = "preserved"
-		}
-		a.println("  %d  →  %s\n       Rule %d  %s  ·  path %s, query %s", hop.Status, safeProfileText(hop.Destination), hop.Position, safeProfileText(label), path, query)
+		a.println("  %d  →  %s\n       %s", hop.Status, safeProfileText(hop.Destination), hop.description())
 	}
 	if b := trace.UnknownRule; b != nil {
 		a.println("\n  Rule %d  %s", b.Position, safeProfileText(defaultString(b.Name, "(unnamed)")))
