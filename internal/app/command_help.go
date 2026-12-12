@@ -35,7 +35,7 @@ func buildCommandHelp() map[string]commandHelp {
 	topics := make(map[string]commandHelp)
 	for _, family := range []map[string]commandHelp{
 		coreCommandHelp(), dnsCommandHelp(), cacheKVCommandHelp(),
-		redirectDiagnosticsHelp(),
+		redirectDiagnosticsHelp(), dnsInventoryHelp(),
 		listsSettingsCommandHelp(), aigR2CommandHelp(), wafZoneCommandHelp(), userCommandHelp(), tokenCommandHelp(), accessCommandHelp(),
 	} {
 		for path, topic := range family {

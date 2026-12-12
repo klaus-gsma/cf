@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -65,6 +64,8 @@ func (a *App) runDNS(args []string) error {
 	action := args[0]
 	rest := args[1:]
 	switch action {
+	case "list", "search":
+		return a.runDNSInventory(args)
 	case "get":
 		return a.runDNSGet(rest)
 	case "backup":
@@ -221,6 +222,7 @@ func (a *App) fetchDNSRecordsWithNameFilter(ctx context.Context, zoneID, filterN
 	var records []map[string]any
 	seenIDs := make(map[string]bool)
 	totalPages := 0
+	expectedCount := -1
 	for page := 1; ; page++ {
 		endpoint := fmt.Sprintf("%s/zones/%s/dns_records?per_page=%d&page=%d", a.client.base, zoneID, dnsRecordsPerPage, page)
 		if filterValue != "" {
@@ -240,19 +242,22 @@ func (a *App) fetchDNSRecordsWithNameFilter(ctx context.Context, zoneID, filterN
 		if len(items) > dnsRecordsPerPage {
 			return nil, failf("Cloudflare returned more than the requested %d DNS records in one page.", dnsRecordsPerPage)
 		}
-		pageTotal, err := dnsRecordTotalPages(envelope, page, len(items))
+		fetched := len(seenIDs) + len(items)
+		totalPages, err = dnsRecordTotalPages(envelope, page, totalPages, fetched, len(items))
 		if err != nil {
 			return nil, err
 		}
-		if totalPages == 0 {
-			totalPages = pageTotal
-		} else if pageTotal != totalPages {
-			return nil, failf("Cloudflare changed DNS record pagination metadata during the request.")
+		info, _ := envelope["result_info"].(map[string]any)
+		if count, ok := parseJSONNumber(info["total_count"]); ok {
+			if count > maxDNSRecordCount || expectedCount >= 0 && expectedCount != int(count) {
+				return nil, failf("Cloudflare returned an excessive or inconsistent DNS record count.")
+			}
+			expectedCount = int(count)
 		}
-		if page < totalPages && len(items) == 0 {
-			return nil, failf("Cloudflare returned an empty DNS record page before pagination completed.")
+		if expectedCount >= 0 && (fetched > expectedCount || (page == totalPages) != (fetched == expectedCount)) {
+			return nil, failf("Cloudflare returned an incomplete DNS record listing.")
 		}
-		if len(records) > maxDNSRecordCount-len(items) {
+		if fetched > maxDNSRecordCount {
 			return nil, failf("DNS record result exceeds the supported safety limit of %d records.", maxDNSRecordCount)
 		}
 		for _, raw := range items {
@@ -292,40 +297,28 @@ func (a *App) fetchDNSRecordsWithNameFilter(ctx context.Context, zoneID, filterN
 	}
 }
 
-func dnsRecordTotalPages(envelope map[string]any, requestedPage, itemCount int) (int, error) {
-	rawInfo, present := envelope["result_info"]
-	if !present || rawInfo == nil {
-		if requestedPage == 1 && itemCount < dnsRecordsPerPage {
-			return 1, nil
+func dnsRecordTotalPages(envelope map[string]any, page, previous, fetched, itemCount int) (int, error) {
+	// Count every returned row, including those rejected by local filters.
+	// Cloudflare can send total_count and per_page without total_pages.
+	info, _ := envelope["result_info"].(map[string]any)
+	if raw := info["count"]; raw != nil {
+		if count, ok := parseJSONNumber(raw); !ok || count != float64(itemCount) {
+			return 0, failf("Cloudflare returned an inconsistent DNS record page count.")
 		}
+	}
+	if n, ok := parseJSONNumber(info["total_pages"]); ok && n >= 1 && n <= maxDNSRecordPages && n == float64(int(n)) {
+		if itemCount == 0 && n > 1 {
+			return 0, failf("Cloudflare returned an empty DNS record page before pagination completed.")
+		}
+		if previous != 0 && n != float64(previous) {
+			return 0, failf("Cloudflare changed DNS record pagination metadata during the request.")
+		}
+	}
+	pages, err := lookupPages(envelope, page, previous, fetched, itemCount, dnsRecordsPerPage)
+	if err != nil || pages > maxDNSRecordPages {
 		return 0, failf("Cloudflare returned invalid DNS record pagination metadata.")
 	}
-	info, ok := rawInfo.(map[string]any)
-	if !ok {
-		return 0, failf("Cloudflare returned invalid DNS record pagination metadata.")
-	}
-	totalPages := 0
-	if rawTotal, exists := info["total_pages"]; exists && rawTotal != nil {
-		number, valid := parseJSONNumber(rawTotal)
-		if !valid || number < 1 || math.Trunc(number) != number || number > maxDNSRecordPages {
-			return 0, failf("Cloudflare returned invalid DNS record pagination metadata.")
-		}
-		totalPages = int(number)
-	}
-	if totalPages == 0 {
-		if requestedPage == 1 && itemCount < dnsRecordsPerPage {
-			totalPages = 1
-		} else {
-			return 0, failf("Cloudflare returned invalid DNS record pagination metadata.")
-		}
-	}
-	if rawPage, exists := info["page"]; exists && rawPage != nil {
-		number, valid := parseJSONNumber(rawPage)
-		if !valid || number != float64(requestedPage) {
-			return 0, failf("Cloudflare returned invalid DNS record pagination metadata.")
-		}
-	}
-	return totalPages, nil
+	return pages, nil
 }
 
 func dnsTags(record map[string]any) string {

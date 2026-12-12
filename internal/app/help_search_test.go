@@ -57,7 +57,7 @@ func TestSearchHelpPrecision(t *testing.T) {
 		"  ": nil, "xyzzy": nil, "dns nonexistent": nil, "--content-typo": nil,
 		"delete mx":                 {"dns delete"},
 		"copy permissions":          {"user copy-permissions"},
-		"--content":                 {"dns delete", "dns update"},
+		"--content":                 {"dns delete", "dns list", "dns search", "dns update"},
 		"--priority=0":              {"dns delete", "dns update"},
 		"dns update --requested-by": {"dns update"},
 		"-F":                        {"api"},

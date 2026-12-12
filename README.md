@@ -1152,6 +1152,21 @@ current shell, `CF_ZONE_ID` as a zone hint. The URL structure follows
 Cloudflare's documented [dashboard zone routes](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)
 and [DNS records route](https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/).
 
+## List and search DNS records
+
+```bash
+cf dns list example.com --type TXT
+cf dns list example.com --tag team:web --proxied true
+cf dns search www.example.com
+cf dns search --content 192.0.2.10 --all-zones --json
+cf dns search --comment 'requested by' --zone example.com
+```
+
+`list` reads a single zone. `search` requires a filter and can search every
+visible zone in one account with `--all-zones`. Select the account with
+`--account` or `cf use`. Use exact hostnames and complete record values.
+Comment searches match part of the text and ignore case.
+
 ## DNS backup
 
 `dns backup` writes a BIND zone file to stdout by default. Passing the zone apex
