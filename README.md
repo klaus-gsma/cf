@@ -385,6 +385,20 @@ the preceding reads also require access to the zone and its billing details.
 Cloudflare's plan-change guide requires a Super Administrator. If an Enterprise
 change is unavailable, contact your Customer Success Manager.
 
+## TLS and edge certificates
+
+```bash
+cf tls status example.com
+cf tls certificates example.com --json
+cf tls check www.example.com
+```
+
+Review the configured SSL mode, minimum TLS version, Always Use HTTPS,
+HSTS and [edge certificate packs](https://developers.cloudflare.com/api/ssl/certificate-packs/methods/list/).
+The hostname check uses active packs and flags upcoming expiries. It does
+not perform a live TLS handshake. On a [paused zone](https://developers.cloudflare.com/fundamentals/manage-domains/pause-cloudflare/),
+requests bypass the Cloudflare proxy.
+
 ## Zone settings and baselines
 
 Change one setting on one exact zone with `cf settings set`. Preview the

@@ -23,6 +23,7 @@ func dnsCheckHelp() map[string]commandHelp {
 of split TXT records. Answer order, caching TTLs and metadata are ignored.
 Proxied addresses and flattened CNAMEs are checked for resolution only.
 Their public answers cannot verify the underlying origin or hidden target.
+On paused zones the check compares DNS-only answers.
 The check uses your resolver, which can differ from other networks.
 Requires DNS Read and Zone Read to verify the exact zone and apex.
 

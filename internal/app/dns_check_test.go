@@ -132,6 +132,32 @@ esac
 	}
 }
 
+func TestDNSCheckPausedZoneBypassesStoredProxy(t *testing.T) {
+	dnsCheckMockDig(t, `
+printf '%s\n' ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 42'
+case "$9" in
+    A) printf '%s\n' 'example.com. 60 IN A 192.0.2.1' ;;
+    CNAME) printf '%s\n' 'www.example.com. 60 IN CNAME other.test.' ;;
+    *) exit 12 ;;
+esac
+`)
+	a := &App{ctx: context.Background()}
+	zone := zoneRef{Name: "example.com", Paused: true}
+	records := []map[string]any{
+		{"name": "example.com", "type": "A", "content": "192.0.2.2", "proxied": true},
+		{"name": "www.example.com", "type": "CNAME", "content": "other.test", "proxied": true},
+	}
+	for _, tc := range []struct{ name, kind, status string }{
+		{"example.com", "A", "warn"},
+		{"www.example.com", "CNAME", "pass"},
+	} {
+		results, err := a.checkDNSRecords(zone, tc.name, tc.kind, records)
+		if err != nil || len(results) != 1 || results[0].Status != tc.status {
+			t.Errorf("paused zone %s: %v %+v", tc.name, err, results)
+		}
+	}
+}
+
 func TestDNSCheckLookupFailureAndAbsence(t *testing.T) {
 	for _, tc := range []struct{ name, status, script string }{
 		{"negative", "warn", `printf '%s\n' ';; ->>HEADER<<- opcode: QUERY, status: NXDOMAIN, id: 4'`},

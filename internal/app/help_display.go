@@ -128,6 +128,7 @@ var helpSections = []helpGroup{
 		{"settings", "Set, audit and compare"},
 	}},
 	{"Security and access", []helpRow{
+		{"tls", "SSL settings and certs"},
 		{"mail", "MX, SPF, DKIM and DMARC"},
 		{"access", "Protect applications"},
 		{"waf", "Managed firewall rules"},

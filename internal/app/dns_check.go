@@ -151,6 +151,11 @@ func (r *dnsCheckResult) compare(ctx context.Context, zone zoneRef, records []ma
 	}
 	slices.Sort(r.Configured)
 	r.Configured = slices.Compact(r.Configured)
+	// Pausing the zone bypasses the proxy without changing stored flags.
+	if r.Type == "CNAME" {
+		proxied = len(records) > 0 && dnsRecordIsProxied(records[0])
+	}
+	proxied = proxied && !zone.Paused
 	public, err := dnsCheckLookup(ctx, r.Name, r.Type, false)
 	if err != nil {
 		return err
@@ -164,14 +169,14 @@ func (r *dnsCheckResult) compare(ctx context.Context, zone zoneRef, records []ma
 		// A zone-wide flattening setting can also suppress a DNS-only CNAME.
 		// Without a known reason, do not assume a public A proves a match.
 		settings, _ := mapValue(records[0]["settings"])
-		flattened := dnsRecordIsProxied(records[0]) || settings["flatten_cname"] == true ||
+		flattened := proxied || settings["flatten_cname"] == true ||
 			r.Name == zone.Name || dnsNameInZone(r.Configured[0], zone.Name)
 		return r.checkAddresses(ctx, true, flattened)
 	case len(public) == 0:
 		r.Message = "No matching public answer. Check delegation and DNS caches."
 	case dnsIsAddressType(r.Type) && proxied:
 		r.Status, r.Message = "pass", "Proxied hostname resolves. Origin addresses are not compared."
-	case r.Type == "CNAME" && dnsRecordIsProxied(records[0]):
+	case r.Type == "CNAME" && proxied:
 		r.Message = "A proxied CNAME unexpectedly returned its target."
 	case !slices.Equal(r.Configured, public):
 		r.Message = "Public answers differ from Cloudflare."

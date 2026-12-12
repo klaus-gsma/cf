@@ -18,6 +18,8 @@ func TestSearchHelpByTask(t *testing.T) {
 		"find MX records":              "dns get",
 		"show mx":                      "mail mx",
 		"mail check":                   "mail check",
+		"tls status":                   "tls status",
+		"tls certificates":             "tls certificates",
 		"dkim selector":                "mail dkim",
 		"clear cache":                  "cache purge",
 		"switch account":               "use",

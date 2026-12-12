@@ -24,6 +24,7 @@ type zoneRef struct {
 	ID          string
 	Name        string
 	Status      string
+	Paused      bool
 	AccountID   string
 	AccountName string
 	Plan        string
@@ -263,6 +264,7 @@ func (a *App) fetchZonesWithPagination(ctx context.Context, accountID, status st
 				continue
 			}
 			zone := zoneRef{ID: stringValue(item["id"]), Name: stringValue(item["name"]), Status: stringValue(item["status"])}
+			zone.Paused, _ = item["paused"].(bool)
 			if plan, ok := item["plan"].(map[string]any); ok {
 				zone.Plan = stringValue(plan["legacy_id"])
 			}
@@ -381,8 +383,9 @@ func (a *App) fetchZoneCandidates(ctx context.Context, name, accountID string, r
 				return nil, failf("Cloudflare returned invalid zone listing data.")
 			}
 			plan, _ := item["plan"].(map[string]any)
+			paused, _ := item["paused"].(bool)
 			zones = append(zones, zoneRef{
-				ID: strings.ToLower(id), Name: normalizeDNSName(zoneName), Status: stringValue(item["status"]),
+				ID: strings.ToLower(id), Name: normalizeDNSName(zoneName), Status: stringValue(item["status"]), Paused: paused,
 				AccountID: stringValue(account["id"]), AccountName: stringValue(account["name"]),
 				Plan: stringValue(plan["legacy_id"]),
 			})
@@ -473,6 +476,7 @@ func (a *App) hydrateZoneRef(ctx context.Context, zone zoneRef) (zoneRef, error)
 		return zoneRef{}, failf("Cloudflare returned zone %s without a name.", zone.ID)
 	}
 	zone.Status = stringValue(result["status"])
+	zone.Paused, _ = result["paused"].(bool)
 	if plan, ok := result["plan"].(map[string]any); ok {
 		zone.Plan = stringValue(plan["legacy_id"])
 	}
