@@ -425,7 +425,7 @@ func (a *App) runDNSGet(args []string) error {
 	}
 	var zoneHint string
 	resolveCNAMEs := true
-	verbose := false
+	verbose := a.verbose != nil
 	var unknown []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -442,7 +442,7 @@ func (a *App) runDNSGet(args []string) error {
 			resolveCNAMEs = true
 		case arg == "--no-resolve":
 			resolveCNAMEs = false
-		case arg == "--verbose":
+		case isVerbose(arg):
 			verbose = true
 		default:
 			unknown = append(unknown, arg)

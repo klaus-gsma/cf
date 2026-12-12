@@ -364,6 +364,13 @@ func r2CredentialsFromEnvironment(env *Environment) (r2Credentials, error) {
 }
 
 func (a *App) newR2Store(config r2ClientConfig) (r2Store, error) {
+	if a.verbose != nil {
+		client := config.httpClient
+		if client == nil {
+			client = newR2HTTPClient()
+		}
+		config.httpClient = verboseR2Client{client, a.verbose}
+	}
 	factory := a.r2Factory
 	if factory == nil {
 		factory = newR2SDKStore

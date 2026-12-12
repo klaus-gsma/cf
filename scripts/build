@@ -52,9 +52,10 @@ fi
 
 cd "$repo_dir"
 source_tree=""
-if [[ "$#" -eq 2 && "$1" == "--cf-index-source-tree" ]]; then
+source_revision=""
+if [[ ( "$#" -eq 2 || "$#" -eq 3 ) && "$1" == "--cf-index-source-tree" ]]; then
   source_tree="$2"
-  shift 2
+  source_revision="${3:-}"
 elif [[ "$#" -ne 0 ]]; then
   echo "Usage: scripts/build" >&2
   exit 2
@@ -65,7 +66,11 @@ if [[ -n "$source_tree" ]]; then
   [[ "$source_tree" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
     || { echo "Invalid staged Git source tree identity." >&2; exit 1; }
   expected_build_id="cf-git-tree-$source_tree"
-  build_flags+=(-ldflags "-buildid=$expected_build_id")
+  if [[ -n "$source_revision" && ! "$source_revision" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+    echo "Invalid source revision." >&2
+    exit 1
+  fi
+  build_flags+=(-ldflags "-buildid=$expected_build_id -X cf/internal/app.buildTree=$source_tree -X cf/internal/app.buildRevision=$source_revision")
 fi
 
 GOFLAGS='' GOWORK=off GOENV=off go mod verify

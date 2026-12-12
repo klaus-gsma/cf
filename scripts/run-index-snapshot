@@ -85,6 +85,13 @@ if [[ "$staged_status" -eq 0 ]]; then
 fi
 
 source_tree="$(GIT_INDEX_FILE="$snapshot_index" "${git_safe[@]}" -C "$repo_dir" write-tree)"
+# A staged build may be ahead of HEAD. Only identify a commit when its
+# complete tree is exactly the one we materialize below.
+source_revision=""
+if head_commit="$("${git_safe[@]}" -C "$repo_dir" rev-parse --verify HEAD 2>/dev/null)" &&
+  [[ "$("${git_safe[@]}" -C "$repo_dir" rev-parse "$head_commit^{tree}")" == "$source_tree" ]]; then
+  source_revision="$head_commit"
+fi
 python3 "$script_dir/materialize-git-tree.py" "$repo_dir" "$source_tree" "$index_dir"
 printf 'Using staged Git index tree %s in %s\n' "$source_tree" "$index_dir"
 
@@ -104,7 +111,7 @@ if [[ "$command_path" == "scripts/build" ]]; then
     exit 1
   fi
   temporary_output="$(mktemp "$verified_output.tmp.XXXXXX")"
-  CF_OUTPUT="$temporary_output" "$index_dir/$command_path" --cf-index-source-tree "$source_tree" || command_status=$?
+  CF_OUTPUT="$temporary_output" "$index_dir/$command_path" --cf-index-source-tree "$source_tree" "$source_revision" || command_status=$?
 else
   "$index_dir/$command_path" --cf-index-source-tree "$source_tree" || command_status=$?
 fi

@@ -3,6 +3,19 @@ package app
 func coreCommandHelp() map[string]commandHelp {
 	jsonOption := helpOption{Forms: []string{"--json"}, Description: "Print the API result as JSON instead of the human-readable summary."}
 	topics := map[string]commandHelp{
+		"version": {
+			Summary:  "Identify the running build and its embedded completions.",
+			Keywords: "installation executable binary revision git build id",
+			Aliases:  []string{"--version"},
+			Usage:    []string{"cf version [--verbose] [--json]"},
+			Notes:    []string{"Works offline without credentials or a configuration file."},
+			Details:  "The build ID records the exact source tree. A staged build can have no matching commit. The completion digest covers all three embedded shell definitions and the API catalog.",
+			Options: []helpOption{
+				{Forms: []string{"-v", "--verbose"}, Description: "Show the path, revision, build ID, completion digest and runtime."},
+				{Forms: []string{"--json"}, Description: "Print all build details as JSON."},
+			},
+			Examples: []string{"cf version", "cf version -v", "cf --version --json"},
+		},
 		"api": {
 			Keywords: "rest endpoint request",
 			Summary:  "Call any endpoint in Cloudflare's v4 REST API.",

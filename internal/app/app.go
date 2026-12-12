@@ -22,25 +22,37 @@ type App struct {
 	openURL          func(string) error
 	openPromptInput  func() (io.ReadCloser, error)
 	auth             authConfig
+	verbose          *verboseLog
 	terminal         bool
 	inputTerminal    bool
 	now              func() time.Time
 	sleep            func(time.Duration)
 }
 
-func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) int {
+func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer) (code int) {
 	// Help is entirely local, even when configuration is missing or invalid.
 	a := &App{
 		ctx: ctx, in: in, out: out, err: stderr,
 		now: time.Now, sleep: time.Sleep, r2Factory: newR2SDKStore,
 		openURL: openDefaultBrowser, openPromptInput: openControllingTerminal,
 	}
+	args, verbose := splitVerbose(args)
 	if len(args) == 0 {
 		io.WriteString(out, helpText(out, ""))
 		return 1
 	}
 	if handled, code := a.handleHelp(args); handled {
 		return code
+	}
+	if args[0] == "version" || args[0] == "--version" {
+		return a.report(a.runVersion(args[1:], verbose))
+	}
+	if verbose {
+		path, _, _ := scanCommandHelp(args)
+		a.verbose = &verboseLog{out: stderr}
+		fmt.Fprintf(stderr, "cf: %s\n", path)
+		start := time.Now()
+		defer func() { a.verbose.finish(start, code) }()
 	}
 	// The template catalogue is built into the executable, like help.
 	if isScopedUsageOnlyCommand(args) || args[0] == "redirect" && isRedirectTemplateCommand(args[1:]) {
@@ -65,6 +77,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	a.client = &Client{
 		base: cloudflareAPIBase, auth: auth, transport: newTransport(env),
 		debug: a.debugf, retryWriter: stderr,
+	}
+	if a.verbose != nil {
+		a.client.transport = verboseTransport{a.client.transport, a.verbose}
 	}
 
 	return a.report(a.dispatch(args))

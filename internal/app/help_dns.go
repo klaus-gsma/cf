@@ -15,7 +15,7 @@ func dnsCommandHelp() map[string]commandHelp {
 	confirmDelete := helpOption{Forms: []string{"--yes", "--force", "-f"}, Brief: "Delete all matches without confirmation.", Description: "Skip the deletion confirmation prompt."}
 	resolve := helpOption{Forms: []string{"--resolve"}, Description: "Follow CNAME targets (default)."}
 	noResolve := helpOption{Forms: []string{"--no-resolve"}, Brief: "Show only records at the requested name.", Description: "Print only the requested records without following CNAME targets."}
-	verbose := helpOption{Forms: []string{"--verbose"}, Brief: "Show the sources used to resolve CNAMEs.", Description: "Include source information while resolving CNAME targets."}
+	verbose := helpOption{Forms: []string{"-v", "--verbose"}, Brief: "Show CNAME sources and request timings.", Description: "Include source information while resolving CNAME targets and log request timings to stderr."}
 	bundle := helpOption{Forms: []string{"--bundle"}, Value: "name", Brief: "Select an issuer bundle. Repeat to combine.", Description: "Select aws, digicert, google, letsencrypt, or sectigo; repeat to combine bundles. Also accepts --bundle=name."}
 	id := helpOption{Forms: []string{"--id"}, Value: "record-id", Brief: "Select by the 32-digit hexadecimal ID.", Description: "Select a record at this name by its 32-digit hexadecimal record ID. Use --id or --content separately."}
 	preview := helpOption{Forms: []string{"--dry-run", "-n"}, Description: "Preview changes without writing."}

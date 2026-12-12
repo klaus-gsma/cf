@@ -92,12 +92,16 @@ func (p *helpPage) browse(args []string, full bool) error {
 		// A trailing flag belongs to the selected command. In particular,
 		// "help dns caa delete --all" explains what will be deleted, while
 		// "help --all dns caa delete" opens the full guide.
-		if path != "" && i == len(args)-1 && strings.HasPrefix(word, "-") {
+		if i == len(args)-1 && strings.HasPrefix(word, "-") {
 			for _, option := range commandHelpTopics[path].Options {
 				if slices.Contains(option.Forms, word) {
 					p.option(path, option)
 					return nil
 				}
+			}
+			if isVerbose(word) {
+				p.option(path, verboseOption)
+				return nil
 			}
 		}
 		if word == "--all" || word == "--help=full" {
@@ -139,6 +143,12 @@ func unknownHelp(kind, parent, word string) error {
 // A positional placeholder supports `zone <zone> get rate` without mistaking
 // arbitrary resource names or data for subcommands elsewhere.
 func scanCommandHelp(args []string) (string, string, string) {
+	return scanCommandArgs(args, nil)
+}
+
+// Share option arity with global flag handling. In particular a flag-shaped
+// option value must never disappear from a request body or record comment.
+func scanCommandArgs(args []string, onVerbose func(int)) (string, string, string) {
 	if len(args) == 0 {
 		return "", "", ""
 	}
@@ -152,6 +162,10 @@ func scanCommandHelp(args []string) (string, string, string) {
 		argument := args[index]
 		if argument == "--" {
 			break
+		}
+		if onVerbose != nil && isVerbose(argument) {
+			onVerbose(index)
+			continue
 		}
 		if argument == "--help" || argument == "--help=full" || argument == "-h" || (matching && argument == "help" && len(helpDescendants(path)) > 0) {
 			return path, argument, unmatched
@@ -284,8 +298,13 @@ func renderFullHelp(path, command string) string {
 			fmt.Fprintf(&output, "\n%s\n", strings.TrimSpace(topic.Details))
 		}
 		output.WriteString("\nOptions:\n")
+		hasVerbose := false
 		for _, option := range topic.Options {
 			fmt.Fprintf(&output, "  %s\n      %s\n", option.label(), option.Description)
+			hasVerbose = hasVerbose || slices.Contains(option.Forms, "--verbose")
+		}
+		if !hasVerbose {
+			fmt.Fprintf(&output, "  %s\n      %s\n", verboseOption.label(), verboseOption.Description)
 		}
 		output.WriteString("  -h, --help\n      Show a short guide. Use --help=full for the full reference.\n")
 		if len(topic.Examples) > 0 {

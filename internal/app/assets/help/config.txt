@@ -12,7 +12,8 @@ Cloudflare API
   CLOUDFLARE_API_KEY and CLOUDFLARE_EMAIL are also accepted.
   A configured token takes precedence over a Global API Key.
   CF_API_RETRIES     Retry count for generic API requests.
-  CF_DEBUG=1         Log request metadata for troubleshooting.
+  -v, --verbose      Show HTTP status, request counts and timings on stderr.
+  CF_DEBUG=1         Log extra request metadata for troubleshooting.
 
 DNS
   CF_FIRST_NAME + CF_LAST_NAME + CF_API_EMAIL (or CLOUDFLARE_EMAIL)

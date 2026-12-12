@@ -151,6 +151,7 @@ var helpSections = []helpGroup{
 		{"profile", "Edit your profile"},
 		{"open", "Open the dashboard"},
 		{"completion", "Bash, Zsh and Fish"},
+		{"version", "Build and installation"},
 	}},
 }
 
@@ -174,7 +175,7 @@ func (p *helpPage) pair(left, right helpGroup) {
 
 func (p *helpPage) home(all bool) {
 	fmt.Fprintln(p, p.style("1", p.name)+"  ·  Cloudflare CLI")
-	p.line(0, "Usage: "+p.name+" <command> [arguments] [options]")
+	p.line(0, "Usage: "+p.name+" [-v|--verbose] <command> [arguments] [options]")
 	if all {
 		for _, root := range helpChildren("") {
 			p.section(p.name + " " + root)
@@ -193,7 +194,7 @@ func (p *helpPage) home(all bool) {
 			}
 		}
 	}
-	p.section("Help")
+	p.WriteByte('\n')
 	p.rows([]helpRow{
 		{p.name + " help search \"delete mx\"", "Find commands by task or flag"},
 		{p.name + " dns --help", "Browse a group or try " + p.name + " dns add --help"},
@@ -203,6 +204,10 @@ func (p *helpPage) home(all bool) {
 }
 
 func (p *helpPage) search(query string) error {
+	if isVerbose(query) {
+		p.option("", verboseOption)
+		return nil
+	}
 	if isHelp(query) {
 		p.title("help search", "Find commands by task, keyword or exact option.")
 		p.examples([]string{"cf help search delete mx", "cf help search --priority"})
@@ -235,6 +240,12 @@ func (p *helpPage) search(query string) error {
 
 // Flag help retains the full description, even if the short guide uses Brief.
 func (p *helpPage) option(path string, option helpOption) {
+	if path == "" {
+		fmt.Fprintln(p, p.style("1", option.label())+" — Global option")
+		p.line(2, option.Description)
+		p.examples([]string{"cf -v dns get example.com", "cf version --verbose"})
+		return
+	}
 	p.title(path, option.label())
 	p.WriteByte('\n')
 	p.line(2, p.command(option.Description))

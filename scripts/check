@@ -154,6 +154,8 @@ production_bin="$test_dir/production/cf"
 mock_bin="$test_dir/mock/cf"
 if [[ -n "$source_tree" ]]; then
   CF_OUTPUT="$production_bin" "$script_dir/build" --cf-index-source-tree "$source_tree"
+  CF_CONFIG_FILE="$test_dir" "$production_bin" -v --version --json | \
+    jq -e --arg tree "$source_tree" '.source_tree == $tree and .revision == "" and .build_id == ("cf-git-tree-" + $tree)' >/dev/null
 else
   CF_OUTPUT="$production_bin" "$script_dir/build"
 fi

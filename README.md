@@ -20,10 +20,27 @@ When changing the source, review and stage the intended changes, including new
 files, before running `./scripts/check` and `./scripts/build`. Both commands use
 the staged snapshot; unstaged edits are not included when changes are staged.
 
-The build is written to `./cf`. Repository builds embed the exact staged Git
-tree as `cf-git-tree-<tree-id>` in the Go build ID; inspect it with
-`go tool buildid ./cf`. Create an owner-readable-only `.env` beside the
-executable and add a scoped API token:
+The build is written to `./cf`. To check which binary your shell runs, use
+`cf version` or `cf --version`. Both work offline without configuration.
+
+```bash
+cf version -v
+./cf version --json
+```
+
+The detailed view shows the resolved executable path, revision, build ID,
+runtime and a digest of the embedded shell definitions and API catalog.
+Repository builds embed the staged Git tree as `cf-git-tree-<tree-id>`.
+A staged build shows a commit only when its tree matches HEAD at build time.
+
+Use `-v` or `--verbose` before or after a command to see its name, HTTP
+statuses, request count and elapsed time on stderr. For example,
+`cf -v redirect list example.com --json` keeps stdout valid JSON. These
+diagnostics omit URLs, headers and payloads. As before, `cf dns get -v`
+also labels CNAME resolution sources in its human-readable output.
+
+Create an owner-readable-only `.env` beside the executable and add a scoped
+API token.
 
 ```bash
 install -m 600 .env.example .env
