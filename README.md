@@ -1025,6 +1025,11 @@ redirects are not followed. JSON listings are assembled atomically in a bounded
 64 MiB spool; use text output for larger inventories, or `--limit` for object
 listings. Larger uploads need a multipart-capable S3 tool.
 
+`r2 buckets` follows [R2 continuation tokens](https://developers.cloudflare.com/r2/api/s3/extensions/#listbuckets)
+from the XML response or HTTP headers. Missing or repeated tokens on
+truncated pages cause an error. For `r2 list`, objects and common prefixes
+both count towards `--limit`. Reaching that limit stops further page requests.
+
 Presigned URLs support GET, PUT, HEAD, and DELETE, with expirations up to seven
 days. PUT presigns are also create-only by default, and an explicitly requested
 content type is included in the signed required headers.

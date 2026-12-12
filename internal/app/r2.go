@@ -106,7 +106,7 @@ func (a *App) parseR2Options(args []string) (r2Options, error) {
 		argument := args[0]
 		args = args[1:]
 		readValue := func(name string) (string, error) {
-			if len(args) == 0 {
+			if len(args) == 0 || isDryRunFlag(args[0]) {
 				return "", failf("%s requires a value.", name)
 			}
 			value := args[0]
@@ -146,7 +146,7 @@ func (a *App) parseR2Options(args []string) (r2Options, error) {
 		case argument == "--json":
 			options.used["json"] = true
 			options.jsonOutput = true
-		case argument == "--dry-run" || argument == "-n":
+		case isDryRunFlag(argument):
 			options.used["dry-run"] = true
 			options.dryRun = true
 		case argument == "--yes" || argument == "-y":

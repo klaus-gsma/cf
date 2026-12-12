@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -195,12 +198,101 @@ func newR2HTTPClient() *http.Client {
 	}
 }
 
+// R2 ListBuckets uses ListObjectsV2 pagination. The SDK only decodes
+// ContinuationToken, which R2 uses to echo the token from the request.
+// Capture one page as the SDK reads it so it still handles buckets and errors.
+type r2BucketPage struct {
+	body   bytes.Buffer
+	header http.Header
+}
+
+func (p *r2BucketPage) BeforeDeserialization(_ context.Context, in *smithyhttp.InterceptorContext) error {
+	response := in.Response
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil
+	}
+	p.body.Reset()
+	p.header = response.Header
+	response.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.TeeReader(response.Body, &p.body), response.Body}
+	return nil
+}
+
+func (p *r2BucketPage) continuation() (next string, extended bool, err error) {
+	var fields struct {
+		IsTruncated           []string
+		NextContinuationToken []string
+	}
+	if err := xml.Unmarshal(p.body.Bytes(), &fields); err != nil {
+		return "", false, fmt.Errorf("invalid bucket list XML: %w", err)
+	}
+	flags, tokens := fields.IsTruncated, fields.NextContinuationToken
+	for key, values := range p.header {
+		switch strings.ToLower(key) {
+		case "cf-is-truncated":
+			flags = append(flags, values...)
+		case "cf-next-continuation-token":
+			tokens = append(tokens, values...)
+		}
+	}
+	if len(flags) == 0 && len(tokens) == 0 {
+		return "", false, nil
+	}
+	for i, token := range tokens {
+		if i > 0 && token != next {
+			return "", true, fmt.Errorf("conflicting R2 bucket continuation tokens")
+		}
+		next = token
+	}
+	for _, flag := range flags {
+		truncated, err := strconv.ParseBool(strings.TrimSpace(flag))
+		if err != nil || truncated != (next != "") {
+			return "", true, fmt.Errorf("inconsistent R2 bucket truncation flag and continuation token")
+		}
+	}
+	return next, true, nil
+}
+
+type r2ContinuationTokens map[string]bool
+
+func (seen r2ContinuationTokens) advance(token string) error {
+	if strings.TrimSpace(token) == "" || seen[token] {
+		return fmt.Errorf("invalid or repeated R2 continuation token")
+	}
+	seen[token] = true
+	return nil
+}
+
 func (s *r2SDKStore) ListBuckets(ctx context.Context, visit func(r2BucketInfo) error) error {
-	paginator := s3.NewListBucketsPaginator(s.client, &s3.ListBucketsInput{})
-	for paginator.HasMorePages() {
-		page, err := paginator.NextPage(ctx)
+	var request s3.ListBucketsInput
+	var extended bool
+	seen := make(r2ContinuationTokens)
+	for {
+		var metadata r2BucketPage
+		page, err := s.client.ListBuckets(ctx, &request, func(options *s3.Options) {
+			options.Interceptors.AddBeforeDeserialization(&metadata)
+		})
 		if err != nil {
 			return err
+		}
+		next, hasExtension, err := metadata.continuation()
+		if err != nil {
+			return err
+		}
+		// An R2 final page can omit both extension fields and still echo the
+		// supplied token. Only use the SDK's token for plain S3 responses.
+		extended = extended || hasExtension
+		if !extended {
+			next = aws.ToString(page.ContinuationToken)
+		} else if echo := aws.ToString(page.ContinuationToken); echo != "" && echo != aws.ToString(request.ContinuationToken) {
+			return fmt.Errorf("R2 bucket list echoed a different continuation token")
+		}
+		if next != "" {
+			if err := seen.advance(next); err != nil {
+				return err
+			}
 		}
 		for _, bucket := range page.Buckets {
 			item := r2BucketInfo{Name: aws.ToString(bucket.Name)}
@@ -211,8 +303,11 @@ func (s *r2SDKStore) ListBuckets(ctx context.Context, visit func(r2BucketInfo) e
 				return err
 			}
 		}
+		if next == "" {
+			return nil
+		}
+		request.ContinuationToken = aws.String(next)
 	}
-	return nil
 }
 
 func (s *r2SDKStore) ListObjects(ctx context.Context, input r2ListInput, visit func(r2ListEntry) error) error {
@@ -237,24 +332,22 @@ func (s *r2SDKStore) ListObjects(ctx context.Context, input r2ListInput, visit f
 		options.Limit = pageSize
 	})
 	visited := 0
+	seen := make(r2ContinuationTokens)
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(ctx)
 		if err != nil {
 			return err
 		}
 		for _, prefix := range page.CommonPrefixes {
-			if input.Limit > 0 && visited >= input.Limit {
-				return nil
-			}
 			if err := visit(r2ListEntry{Type: "prefix", Prefix: aws.ToString(prefix.Prefix)}); err != nil {
 				return err
 			}
 			visited++
-		}
-		for _, object := range page.Contents {
 			if input.Limit > 0 && visited >= input.Limit {
 				return nil
 			}
+		}
+		for _, object := range page.Contents {
 			item := r2ListEntry{
 				Type: "object", Key: aws.ToString(object.Key), Size: aws.ToInt64(object.Size),
 				ETag: aws.ToString(object.ETag), StorageClass: string(object.StorageClass),
@@ -266,6 +359,14 @@ func (s *r2SDKStore) ListObjects(ctx context.Context, input r2ListInput, visit f
 				return err
 			}
 			visited++
+			if input.Limit > 0 && visited >= input.Limit {
+				return nil
+			}
+		}
+		if aws.ToBool(page.IsTruncated) {
+			if err := seen.advance(aws.ToString(page.NextContinuationToken)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
