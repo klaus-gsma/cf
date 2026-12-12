@@ -1,0 +1,109 @@
+  # Shared positional and option handling for commands with an action table.
+  local action_mode="" action_arguments=""
+  local -a action_options=()
+  case "$action_key" in
+@@ACTION_OPTIONS@@
+  esac
+  if (( ${#action_options[@]} )); then
+    local action_word action_flag action_seen=" " action_skip=" " action_value=0
+    local action_pos=0 action_type="" first_arg="" second_arg=""
+    local -a action_values=() action_result=()
+    for action_word in "@@ACTION_TOKENS@@"; do
+      if (( action_value )); then
+        [[ "$action_word" == "=" ]] || action_value=0
+        continue
+      fi
+      if [[ "$action_word" == -* ]]; then
+        action_flag="${action_word%%=*}"
+        action_seen+="$action_flag "
+        if [[ "$action_flag" == "$action_word" && "$action_arguments" == *" $action_flag "* ]]; then
+          action_value=1
+        fi
+        continue
+      fi
+      action_pos=$((action_pos + 1))
+      case "$action_pos" in
+        1) first_arg="$action_word";;
+        2) second_arg="$action_word";;
+      esac
+      case "${action_key}:$action_pos" in
+        dns:copy:3|dns:proxy:2) action_type="$(printf '%s' "$action_word" | tr '[:lower:]' '[:upper:]')";;
+      esac
+    done
+
+    # An option value never receives flags or positional suggestions.
+    local value_flag="$previous" value_prefix=""
+    if [[ "$current" == --*=* ]]; then
+      value_flag="${current%%=*}"
+      value_prefix="$value_flag="
+      current="${current#*=}"
+    fi
+    if [[ "$value_flag" == -* && "$action_arguments" == *" $value_flag "* ]]; then
+      case "${action_key}:$value_flag" in
+        zone:list:--status) action_values=(@@ZONE_STATUS@@);;
+        dns:*:--type) action_values=(@@DNS_TYPES@@);;
+        dns:*:--proxied) action_values=(@@BOOLEAN@@);;
+        *:--zone|*:--zone-id) action_mode=zone;;
+        *) return 0;;
+      esac
+    elif [[ -n "$value_prefix" ]]; then
+      return 0
+    elif [[ "$current" != -* ]]; then
+      case "${action_key}:$action_pos" in
+        dns:proxy:1) action_values=(@@PROXY_TYPES@@ on off);;
+        dns:proxy:2)
+          if [[ " @@PROXY_TYPES@@ " == *" $action_type "* ]]; then action_values=(on off); fi;;
+        dns:copy:2|dns:check:1) action_values=(@@DNS_TYPES@@);;
+        dns:diff:1|redirect:import:1) action_mode="file";;
+        mail:setup:1) action_values=(@@PROVIDERS@@);;
+        settings:set:0|setting:set:0) action_values=(@@SETTINGS@@);;
+        settings:set:1|setting:set:1)
+          case "$first_arg" in
+            always_use_https) action_values=(on off);;
+            min_tls_version) action_values=(1.0 1.1 1.2 1.3);;
+          esac;;
+      esac
+    fi
+    if (( ${#action_values[@]} )); then
+      action_mode=values
+    fi
+
+    if [[ -z "$action_mode" ]]; then
+      action_mode=flags
+      case "$action_key" in
+        dns:proxy|dns:copy)
+          if [[ "$action_key" == dns:proxy ]]; then
+            [[ " @@PROXY_TYPES@@ " == *" $action_type "* ]] || action_skip+="--content "
+          else
+            [[ " @@DNS_TYPES@@ " == *" $action_type "* ]] || action_skip+="--content "
+            [[ "$action_type" == MX && "$action_seen" == *" --content "* ]] || action_skip+="--priority "
+          fi
+          [[ "$action_seen" != *" --id "* ]] || action_skip+="--content --priority "
+          [[ "$action_seen" != *" --content "* ]] || action_skip+="--id ";;
+        dns:search|dns:list)
+          [[ "$action_seen" != *" --all-zones "* ]] || action_skip+="--zone "
+          [[ "$action_seen" != *" --zone "* ]] || action_skip+="--all-zones "
+          [[ "$action_seen" != *" --ip "* ]] || action_skip+="--content "
+          [[ "$action_seen" != *" --content "* ]] || action_skip+="--ip "
+          [[ "$action_key" != dns:list || "$action_pos" == 0 ]] || action_skip+="--zone ";;
+        redirect:move)
+          case "$action_seen" in
+            *" --before "*|*" --after "*|*" --first "*|*" --last "*) action_skip+="--before --after --first --last ";;
+          esac;;
+        redirect:audit) (( action_pos == 0 )) || action_skip+="--zone ";;
+        doctor:*) (( action_pos == 0 )) || action_skip+="--all-zones ";;
+        account:usage)
+          [[ "$action_seen" != *" --zones "* ]] || action_skip+="--from --to "
+          [[ "$action_seen" != *" --from "* && "$action_seen" != *" --to "* ]] || action_skip+="--zones ";;
+        mail:setup)
+          [[ -z "$second_arg" || "$second_arg" == microsoft365 ]] || action_skip+="--mx --priority "
+          [[ "$second_arg" != cloudflare ]] || action_skip+="--verification ";;
+      esac
+      for action_word in "${action_options[@]}"; do
+        action_flag="${action_word%%:*}"
+        [[ "$action_skip" != *" $action_flag "* ]] || continue
+        [[ "$action_flag" == --rule || "$action_seen" != *" $action_flag "* ]] || continue
+        action_result+=("$action_word")
+      done
+    fi
+  fi

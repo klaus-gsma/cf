@@ -427,6 +427,36 @@ _cf() {
     return
   fi
 
+  local action_key="" action_start=3
+  if (( COMP_CWORD == 2 )); then
+    case "$command" in
+@@SHELL_ACTIONS@@
+    esac
+  fi
+  [[ "$command" != doctor ]] || action_start=2
+  if (( COMP_CWORD >= action_start )); then action_key="${command}:${COMP_WORDS[2]:-}"; fi
+@@ACTION_CONTEXT@@
+  case "$action_mode" in
+    zone)
+      if [[ -n "${CF_ZONE_ID:-}" && "$CF_ZONE_ID" == "$current"* ]]; then
+        _cf_prepare_shell_quoted_replies
+        printf -v candidate '%q' "$value_prefix$CF_ZONE_ID"
+        COMPREPLY+=("$candidate")
+      fi
+      return 0;;
+    file)
+      _cf_complete_files "$current"
+      [[ -n "$current" ]] || COMPREPLY+=('-')
+      return 0;;
+    values)
+      _cf_complete_words "${action_values[*]}" "$current"
+      if [[ -n "$value_prefix" ]]; then
+        COMPREPLY=("${COMPREPLY[@]/#/$value_prefix}")
+      fi
+      return 0;;
+    flags) _cf_complete_words "${action_result[*]}" "$current"; return;;
+  esac
+
   case "$command" in
     access)
       if [[ "$COMP_CWORD" -eq 2 ]]; then
@@ -710,7 +740,7 @@ _cf() {
       if [[ "$subcommand" == update ]]; then
         (( COMP_CWORD >= 4 )) || return 0
         case "$previous" in
-          --zone|--id|--content|--priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
+          --zone|--id|--content|--priority|--set-content|--set-priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
         esac
         [[ "$current" != --*=* ]] || return 0
         local update_type="" update_skip=" " update_content=0 update_word
@@ -725,6 +755,7 @@ _cf() {
             --id) update_skip+="--id --content --priority ";;
             --content) update_skip+="--id --content "; update_content=1;;
             --priority) update_skip+="--id --priority ";;
+            --set-content|--set-priority|--proxied|--ttl) update_skip+="${update_word%%=*} ";;
             --comment|--clear-comment) update_skip+="--comment --clear-comment ";;
             --requested-by|--clear-requested-by) update_skip+="--requested-by --clear-requested-by ";;
             --tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) update_skip+="--clear-tags ";;
@@ -734,6 +765,8 @@ _cf() {
         done
         [[ " $record_types " == *" $update_type "* ]] || update_skip+="--content "
         [[ "$update_type" == MX && "$update_content" == 1 ]] || update_skip+="--priority "
+        [[ -z "$update_type" || "$update_type" == -* || "$update_type" == MX ]] || update_skip+="--set-priority "
+        case "$update_type" in ""|-*|A|AAAA|CNAME) ;; *) update_skip+="--proxied ";; esac
         for update_word in $dns_update_flags; do
           [[ "$update_skip" == *" $update_word "* ]] || dns_flags+=" $update_word"
         done
@@ -944,7 +977,7 @@ _cf() {
       esac
       redirect_flags+=" $redirect_zone_flags"
       case "$previous" in
-        --name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+        --destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
       esac
       case "$current" in
         --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;

@@ -59,9 +59,14 @@ _cf() {
     'use:Select the default Cloudflare account'
     'list:Manage Cloudflare Rules Lists'
     'lists:Alias for list'
-    'settings:Inventory and audit zone settings'
+    'settings:Read, update and audit zone settings'
     'setting:Alias for settings'
     'dns:Manage DNS records'
+    'mail:Inspect mail DNS and configure providers'
+    'tls:Check TLS settings and certificate coverage'
+    'zone:Manage zones and subscription plans'
+    'account:View accounts and usage'
+    'doctor:Diagnose DNS, TLS, redirects and email'
     'redirect:Manage Single Redirects'
     'cache:Purge cached content and manage cache rules and WordPress caching'
     'kv:Manage Workers KV'
@@ -149,6 +154,10 @@ _cf() {
     '--id:Select a record by ID'
     '--content:Match the existing record content'
     '--priority:Match the MX priority (0–65535)'
+    '--set-content:Update record content'
+    '--set-priority:Set the MX priority (0–65535)'
+    '--ttl:Set the record TTL'
+    '--proxied:Change the proxy status'
     '--comment:Set the record comment'
     '--clear-comment:Remove the record comment'
     '--requested-by:Set the requester as Full Name <email>'
@@ -161,8 +170,8 @@ _cf() {
     '--remove-tags:Remove comma-separated tags (repeatable)'
     '--clear-tags:Remove all tags'
     '--zone:Zone ID or name'
-    '--dry-run:Preview metadata changes without writing'
-    '-n:Preview metadata changes without writing'
+    '--dry-run:Preview record changes without writing'
+    '-n:Preview record changes without writing'
     '--json:JSON output'
     '--help:Show help'
     '-h:Show help'
@@ -235,6 +244,10 @@ _cf() {
     '--no-preserve-query-string:Discard the incoming query string'
   )
   redirect_update_options=(
+    '--destination:Set the redirect destination'
+    '--status-code:Set the HTTP status code'
+    '--preserve-query-string:Forward the incoming query string'
+    '--no-preserve-query-string:Discard the incoming query string'
     '--add-subdomain:Add one subdomain or wildcard pattern (repeatable)'
     '--add-subdomains:Add comma-separated subdomains (repeatable)'
     '--remove-subdomain:Remove one subdomain or wildcard pattern (repeatable)'
@@ -498,6 +511,7 @@ _cf() {
     'list'
     'ls'
     'get'
+    'set'
     'show'
     'find'
     'export'
@@ -529,6 +543,12 @@ _cf() {
     'disable'
     'rename'
     'update'
+    'move'
+    'test'
+    'audit'
+    'export'
+    'import'
+    'copy'
     'delete'
     'del'
     'rm'
@@ -594,7 +614,13 @@ _cf() {
     'backup:Export a zone or host as BIND'
     'import:Import DNS records from a zone file or stdin'
     'set:Create or replace a DNS record'
-    'update:Edit the comment, requester or tags on a DNS record'
+    'update:Edit one DNS record'
+    'list:List records across a zone'
+    'search:Find records by name or content'
+    'proxy:Change proxy status'
+    'check:Compare configured and public DNS'
+    'diff:Compare a BIND backup with Cloudflare'
+    'copy:Copy a record to another hostname'
     'del:Delete a DNS record'
   )
   kv_namespace_actions=(
@@ -907,6 +933,213 @@ _cf() {
         ;;
     esac
   fi
+
+  local current="${words[CURRENT]}" previous="${words[CURRENT-1]}" action_key="" action_start=3
+  if (( CURRENT == 3 )); then
+    case "$command" in
+      mail) _values 'mail command' check mx spf dmarc dkim setup; return;;
+      tls) _values 'tls command' status certificates check; return;;
+      zone) _values 'zone command' list info status nameservers add; return;;
+      account) _values 'account command' list info usage; return;;
+    esac
+  fi
+  [[ "$command" != doctor ]] || action_start=2
+  if (( CURRENT > action_start )); then action_key="${command}:${words[3]}"; fi
+  # Shared positional and option handling for commands with an action table.
+  local action_mode="" action_arguments=""
+  local -a action_options=()
+  case "$action_key" in
+    dns:list)
+      action_options=('--zone:Zone name or ID' '--account:Account name or ID' '--type:DNS record type' '--name:Record hostname' '--hostname:Record hostname' '--ip:IP address' '--content:Record content' '--tag:Record tag' '--comment:Record comment' '--proxied:Filter by proxy status' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --account --type --name --hostname --ip --content --tag --comment --proxied '
+      ;;
+    dns:search)
+      action_options=('--zone:Zone name or ID' '--account:Account name or ID' '--all-zones:Check all zones in this account' '--type:DNS record type' '--name:Record hostname' '--hostname:Record hostname' '--ip:IP address' '--content:Record content' '--tag:Record tag' '--comment:Record comment' '--proxied:Filter by proxy status' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --account --type --name --hostname --ip --content --tag --comment --proxied '
+      ;;
+    dns:proxy)
+      action_options=('--zone:Zone name or ID' '--id:Select a record by ID' '--content:Match record content' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --id --content '
+      ;;
+    dns:check|dns:diff|redirect:audit|mail:mx|mail:spf|mail:dmarc|tls:check)
+      action_options=('--zone:Zone name or ID' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone '
+      ;;
+    dns:copy)
+      action_options=('--zone:Zone name or ID' '--id:Select a record by ID' '--content:Match record content' '--priority:Match MX priority' '--target-zone:Destination zone name or ID' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --id --content --priority --target-zone '
+      ;;
+    redirect:test)
+      action_options=('--zone:Zone name or ID' '--live:Verify by sending a live HTTP request' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone '
+      ;;
+    redirect:move)
+      action_options=('--zone:Zone name or ID' '--first:Move to the first position' '--last:Move to the last position' '--before:Place before a rule' '--after:Place after a rule' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --before --after '
+      ;;
+    redirect:export)
+      action_options=('--rule:Select a rule (repeatable)' '--output:Write JSON to a file' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --rule --output '
+      ;;
+    redirect:import|redirect:copy)
+      action_options=('--rule:Select a rule (repeatable)' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --rule '
+      ;;
+    mail:check|mail:dkim)
+      action_options=('--zone:Zone name or ID' '--selector:DKIM selector' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --selector '
+      ;;
+    mail:setup)
+      action_options=('--zone:Zone name or ID' '--mx:Microsoft mail server' '--priority:MX priority' '--verification:Verification TXT value' '--yes:Confirm the changes' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --mx --priority --verification '
+      ;;
+    settings:set|setting:set)
+      action_options=('--zone:Zone name or ID' '--zone-id:Zone name or ID' '--account:Account name or ID' '--account-id:Account name or ID' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --zone --zone-id --account --account-id '
+      ;;
+    tls:status|tls:certificates|account:list)
+      action_options=('--json:JSON output' '--help:Show help' '-h:Show help')
+      ;;
+    zone:list)
+      action_options=('--account:Account name or ID' '--account-id:Account name or ID' '--status:Filter zones by status' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --account --account-id --status '
+      ;;
+    zone:info|zone:status|zone:nameservers)
+      action_options=('--account:Account name or ID' '--account-id:Account name or ID' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --account --account-id '
+      ;;
+    zone:add)
+      action_options=('--account:Account name or ID' '--account-id:Account name or ID' '--dry-run:Preview changes without writing' '-n:Preview changes without writing' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --account --account-id '
+      ;;
+    account:info)
+      action_options=('--account:Account name or ID' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --account '
+      ;;
+    account:usage)
+      action_options=('--account:Account name or ID' '--from:Start date (YYYY-MM-DD)' '--to:End date (YYYY-MM-DD)' '--zones:Show zone usage' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --account --from --to '
+      ;;
+    doctor:*)
+      action_options=('--account:Account name or ID' '--account-id:Account name or ID' '--all-zones:Check all zones in this account' '--dns:Check DNS' '--tls:Check TLS' '--mail:Check mail settings' '--redirects:Check redirect rules' '--warnings-only:Hide passing checks' '--selector:DKIM selector' '--json:JSON output' '--help:Show help' '-h:Show help')
+      action_arguments=' --account --account-id --selector '
+      ;;
+  esac
+  if (( ${#action_options[@]} )); then
+    local action_word action_flag action_seen=" " action_skip=" " action_value=0
+    local action_pos=0 action_type="" first_arg="" second_arg=""
+    local -a action_values=() action_result=()
+    for action_word in "${words[@]:$action_start:$((CURRENT-1-action_start))}"; do
+      if (( action_value )); then
+        [[ "$action_word" == "=" ]] || action_value=0
+        continue
+      fi
+      if [[ "$action_word" == -* ]]; then
+        action_flag="${action_word%%=*}"
+        action_seen+="$action_flag "
+        if [[ "$action_flag" == "$action_word" && "$action_arguments" == *" $action_flag "* ]]; then
+          action_value=1
+        fi
+        continue
+      fi
+      action_pos=$((action_pos + 1))
+      case "$action_pos" in
+        1) first_arg="$action_word";;
+        2) second_arg="$action_word";;
+      esac
+      case "${action_key}:$action_pos" in
+        dns:copy:3|dns:proxy:2) action_type="$(printf '%s' "$action_word" | tr '[:lower:]' '[:upper:]')";;
+      esac
+    done
+
+    # An option value never receives flags or positional suggestions.
+    local value_flag="$previous" value_prefix=""
+    if [[ "$current" == --*=* ]]; then
+      value_flag="${current%%=*}"
+      value_prefix="$value_flag="
+      current="${current#*=}"
+    fi
+    if [[ "$value_flag" == -* && "$action_arguments" == *" $value_flag "* ]]; then
+      case "${action_key}:$value_flag" in
+        zone:list:--status) action_values=(initializing pending active moved);;
+        dns:*:--type) action_values=(A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI);;
+        dns:*:--proxied) action_values=(true false);;
+        *:--zone|*:--zone-id) action_mode=zone;;
+        *) return 0;;
+      esac
+    elif [[ -n "$value_prefix" ]]; then
+      return 0
+    elif [[ "$current" != -* ]]; then
+      case "${action_key}:$action_pos" in
+        dns:proxy:1) action_values=(A AAAA CNAME on off);;
+        dns:proxy:2)
+          if [[ " A AAAA CNAME " == *" $action_type "* ]]; then action_values=(on off); fi;;
+        dns:copy:2|dns:check:1) action_values=(A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI);;
+        dns:diff:1|redirect:import:1) action_mode="file";;
+        mail:setup:1) action_values=(microsoft365 google-workspace cloudflare);;
+        settings:set:0|setting:set:0) action_values=(always_use_https ciphers min_tls_version security_header.strict_transport_security.enabled security_header.strict_transport_security.include_subdomains security_header.strict_transport_security.max_age security_header.strict_transport_security.preload ssl tls_1_3);;
+        settings:set:1|setting:set:1)
+          case "$first_arg" in
+            always_use_https) action_values=(on off);;
+            min_tls_version) action_values=(1.0 1.1 1.2 1.3);;
+          esac;;
+      esac
+    fi
+    if (( ${#action_values[@]} )); then
+      action_mode=values
+    fi
+
+    if [[ -z "$action_mode" ]]; then
+      action_mode=flags
+      case "$action_key" in
+        dns:proxy|dns:copy)
+          if [[ "$action_key" == dns:proxy ]]; then
+            [[ " A AAAA CNAME " == *" $action_type "* ]] || action_skip+="--content "
+          else
+            [[ " A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI " == *" $action_type "* ]] || action_skip+="--content "
+            [[ "$action_type" == MX && "$action_seen" == *" --content "* ]] || action_skip+="--priority "
+          fi
+          [[ "$action_seen" != *" --id "* ]] || action_skip+="--content --priority "
+          [[ "$action_seen" != *" --content "* ]] || action_skip+="--id ";;
+        dns:search|dns:list)
+          [[ "$action_seen" != *" --all-zones "* ]] || action_skip+="--zone "
+          [[ "$action_seen" != *" --zone "* ]] || action_skip+="--all-zones "
+          [[ "$action_seen" != *" --ip "* ]] || action_skip+="--content "
+          [[ "$action_seen" != *" --content "* ]] || action_skip+="--ip "
+          [[ "$action_key" != dns:list || "$action_pos" == 0 ]] || action_skip+="--zone ";;
+        redirect:move)
+          case "$action_seen" in
+            *" --before "*|*" --after "*|*" --first "*|*" --last "*) action_skip+="--before --after --first --last ";;
+          esac;;
+        redirect:audit) (( action_pos == 0 )) || action_skip+="--zone ";;
+        doctor:*) (( action_pos == 0 )) || action_skip+="--all-zones ";;
+        account:usage)
+          [[ "$action_seen" != *" --zones "* ]] || action_skip+="--from --to "
+          [[ "$action_seen" != *" --from "* && "$action_seen" != *" --to "* ]] || action_skip+="--zones ";;
+        mail:setup)
+          [[ -z "$second_arg" || "$second_arg" == microsoft365 ]] || action_skip+="--mx --priority "
+          [[ "$second_arg" != cloudflare ]] || action_skip+="--verification ";;
+      esac
+      for action_word in "${action_options[@]}"; do
+        action_flag="${action_word%%:*}"
+        [[ "$action_skip" != *" $action_flag "* ]] || continue
+        [[ "$action_flag" == --rule || "$action_seen" != *" $action_flag "* ]] || continue
+        action_result+=("$action_word")
+      done
+    fi
+  fi
+  case "$action_mode" in
+    zone)
+      [[ -z "$value_prefix" ]] || compset -P '*='
+      [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
+      return 0;;
+    file) _values 'stdin' '-'; _files; return;;
+    values)
+      [[ -z "$value_prefix" ]] || compset -P '*='
+      _values 'value' "${action_values[@]}"
+      return;;
+    flags) _describe -t options 'option' action_result; return;;
+  esac
 
   case "$command" in
     access)
@@ -1255,7 +1488,7 @@ _cf() {
             return
           fi
           case "${words[CURRENT-1]}" in
-            --zone|--id|--content|--priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
+            --zone|--id|--content|--priority|--set-content|--set-priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
           esac
           [[ "${words[CURRENT]}" != --*=* ]] || return 0
           local update_type="${words[5]:u}" update_skip=" " update_content=0 update_word
@@ -1264,6 +1497,7 @@ _cf() {
               --id) update_skip+="--id --content --priority ";;
               --content) update_skip+="--id --content "; update_content=1;;
               --priority) update_skip+="--id --priority ";;
+              --set-content|--set-priority|--proxied|--ttl) update_skip+="${words[index]%%=*} ";;
               --comment|--clear-comment) update_skip+="--comment --clear-comment ";;
               --requested-by|--clear-requested-by) update_skip+="--requested-by --clear-requested-by ";;
               --tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) update_skip+="--clear-tags ";;
@@ -1273,11 +1507,13 @@ _cf() {
           done
           [[ " ${record_types[*]} " == *" $update_type "* ]] || update_skip+="--content "
           [[ "$update_type" == MX && "$update_content" == 1 ]] || update_skip+="--priority "
+          [[ -z "$update_type" || "$update_type" == -* || "$update_type" == MX ]] || update_skip+="--set-priority "
+          case "$update_type" in ""|-*|A|AAAA|CNAME) ;; *) update_skip+="--proxied ";; esac
           dns_options=()
           for update_word in "${dns_update_options[@]}"; do
             [[ "$update_skip" == *" ${update_word%%:*} "* ]] || dns_options+=("$update_word")
           done
-          _describe -t options 'DNS metadata option' dns_options
+          _describe -t options 'DNS update option' dns_options
           return
         fi
 		if [[ "$subcommand" == add ]]; then
@@ -1474,7 +1710,7 @@ _cf() {
         return
       fi
       case "${words[CURRENT-1]}" in
-        --name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+        --destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
       esac
       case "${words[CURRENT]}" in
         --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;

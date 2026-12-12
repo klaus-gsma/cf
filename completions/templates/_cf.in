@@ -235,6 +235,28 @@ _cf() {
     esac
   fi
 
+  local current="${words[CURRENT]}" previous="${words[CURRENT-1]}" action_key="" action_start=3
+  if (( CURRENT == 3 )); then
+    case "$command" in
+@@SHELL_ACTIONS@@
+    esac
+  fi
+  [[ "$command" != doctor ]] || action_start=2
+  if (( CURRENT > action_start )); then action_key="${command}:${words[3]}"; fi
+@@ACTION_CONTEXT@@
+  case "$action_mode" in
+    zone)
+      [[ -z "$value_prefix" ]] || compset -P '*='
+      [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
+      return 0;;
+    file) _values 'stdin' '-'; _files; return;;
+    values)
+      [[ -z "$value_prefix" ]] || compset -P '*='
+      _values 'value' "${action_values[@]}"
+      return;;
+    flags) _describe -t options 'option' action_result; return;;
+  esac
+
   case "$command" in
     access)
       if (( CURRENT == 3 )); then
@@ -582,7 +604,7 @@ _cf() {
             return
           fi
           case "${words[CURRENT-1]}" in
-            --zone|--id|--content|--priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
+            --zone|--id|--content|--priority|--set-content|--set-priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
           esac
           [[ "${words[CURRENT]}" != --*=* ]] || return 0
           local update_type="${words[5]:u}" update_skip=" " update_content=0 update_word
@@ -591,6 +613,7 @@ _cf() {
               --id) update_skip+="--id --content --priority ";;
               --content) update_skip+="--id --content "; update_content=1;;
               --priority) update_skip+="--id --priority ";;
+              --set-content|--set-priority|--proxied|--ttl) update_skip+="${words[index]%%=*} ";;
               --comment|--clear-comment) update_skip+="--comment --clear-comment ";;
               --requested-by|--clear-requested-by) update_skip+="--requested-by --clear-requested-by ";;
               --tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) update_skip+="--clear-tags ";;
@@ -600,11 +623,13 @@ _cf() {
           done
           [[ " ${record_types[*]} " == *" $update_type "* ]] || update_skip+="--content "
           [[ "$update_type" == MX && "$update_content" == 1 ]] || update_skip+="--priority "
+          [[ -z "$update_type" || "$update_type" == -* || "$update_type" == MX ]] || update_skip+="--set-priority "
+          case "$update_type" in ""|-*|A|AAAA|CNAME) ;; *) update_skip+="--proxied ";; esac
           dns_options=()
           for update_word in "${dns_update_options[@]}"; do
             [[ "$update_skip" == *" ${update_word%%:*} "* ]] || dns_options+=("$update_word")
           done
-          _describe -t options 'DNS metadata option' dns_options
+          _describe -t options 'DNS update option' dns_options
           return
         fi
 		if [[ "$subcommand" == add ]]; then
@@ -801,7 +826,7 @@ _cf() {
         return
       fi
       case "${words[CURRENT-1]}" in
-        --name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
+        --destination|--name|--subdomain|--subdomains|--add-subdomain|--add-subdomains|--remove-subdomain|--remove-subdomains) return 0;;
       esac
       case "${words[CURRENT]}" in
         --name=*|--subdomain=*|--subdomains=*|--add-subdomain=*|--add-subdomains=*|--remove-subdomain=*|--remove-subdomains=*) return 0;;

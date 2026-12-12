@@ -9,9 +9,14 @@
     {"name": "use", "description": "Select the default Cloudflare account"},
     {"name": "list", "description": "Manage Cloudflare Rules Lists"},
     {"name": "lists", "description": "Alias for list"},
-    {"name": "settings", "description": "Inventory and audit zone settings"},
+    {"name": "settings", "description": "Read, update and audit zone settings"},
     {"name": "setting", "description": "Alias for settings"},
     {"name": "dns", "description": "Manage DNS records"},
+    {"name": "mail", "description": "Inspect mail DNS and configure providers", "actions": "mail_actions"},
+    {"name": "tls", "description": "Check TLS settings and certificate coverage", "actions": "tls_actions"},
+    {"name": "zone", "description": "Manage zones and subscription plans", "actions": "zone_actions"},
+    {"name": "account", "description": "View accounts and usage", "actions": "account_actions"},
+    {"name": "doctor", "description": "Diagnose DNS, TLS, redirects and email"},
     {"name": "redirect", "description": "Manage Single Redirects"},
     {"name": "cache", "description": "Purge cached content and manage cache rules and WordPress caching"},
     {"name": "kv", "description": "Manage Workers KV"},
@@ -33,6 +38,31 @@
     "NAPTR", "NS", "PTR", "SMIMEA", "SRV", "SSHFP", "SVCB", "TLSA", "TXT", "URI"
   ],
   "command_groups": {
+    "mail_actions": [
+      {"name": "check", "description": "Check mail DNS records"},
+      {"name": "mx", "description": "Show mail exchangers"},
+      {"name": "spf", "description": "Inspect SPF"},
+      {"name": "dmarc", "description": "Inspect DMARC"},
+      {"name": "dkim", "description": "Inspect a DKIM selector"},
+      {"name": "setup", "description": "Apply mail provider records"}
+    ],
+    "tls_actions": [
+      {"name": "status", "description": "Show TLS settings"},
+      {"name": "certificates", "description": "List zone certificates"},
+      {"name": "check", "description": "Check certificate coverage for a host"}
+    ],
+    "zone_actions": [
+      {"name": "list", "description": "List zones"},
+      {"name": "info", "description": "Show zone details"},
+      {"name": "status", "description": "Show zone status"},
+      {"name": "nameservers", "description": "Show zone nameservers"},
+      {"name": "add", "description": "Create a zone"}
+    ],
+    "account_actions": [
+      {"name": "list", "description": "List accounts"},
+      {"name": "info", "description": "Show account details"},
+      {"name": "usage", "description": "Show account usage"}
+    ],
     "auth": [
       {"name": "verify", "description": "Verify configured credentials"},
       {"name": "help", "description": "Show authentication help"}
@@ -71,6 +101,7 @@
       {"name": "list", "description": "List setting paths and values"},
       {"name": "ls", "description": "Alias for list"},
       {"name": "get", "description": "Read one setting path across zones"},
+      {"name": "set", "description": "Update one setting in a zone"},
       {"name": "show", "description": "Alias for get"},
       {"name": "find", "description": "Find zones matching a condition"},
       {"name": "export", "description": "Export the normalized inventory"},
@@ -98,7 +129,13 @@
       {"name": "backup", "description": "Export a zone or host as BIND"},
       {"name": "import", "description": "Import DNS records from a zone file or stdin"},
       {"name": "set", "description": "Create or replace a DNS record"},
-      {"name": "update", "description": "Edit the comment, requester or tags on a DNS record"},
+      {"name": "update", "description": "Edit one DNS record"},
+      {"name": "list", "description": "List records across a zone"},
+      {"name": "search", "description": "Find records by name or content"},
+      {"name": "proxy", "description": "Change proxy status"},
+      {"name": "check", "description": "Compare configured and public DNS"},
+      {"name": "diff", "description": "Compare a BIND backup with Cloudflare"},
+      {"name": "copy", "description": "Copy a record to another hostname"},
       {"name": "del", "description": "Delete a DNS record"}
     ],
     "dns_accepted": [
@@ -109,7 +146,13 @@
       {"name": "backup", "description": "Export a zone or host as BIND"},
       {"name": "import", "description": "Import DNS records from a zone file or stdin"},
       {"name": "set", "description": "Create or replace a DNS record"},
-      {"name": "update", "description": "Edit the comment, requester or tags on a DNS record"},
+      {"name": "update", "description": "Edit one DNS record"},
+      {"name": "list", "description": "List records across a zone"},
+      {"name": "search", "description": "Find records by name or content"},
+      {"name": "proxy", "description": "Change proxy status"},
+      {"name": "check", "description": "Compare configured and public DNS"},
+      {"name": "diff", "description": "Compare a BIND backup with Cloudflare"},
+      {"name": "copy", "description": "Copy a record to another hostname"},
       {"name": "delete", "description": "Delete a DNS record"},
       {"name": "del", "description": "Delete a DNS record"},
       {"name": "rm", "description": "Delete a DNS record"},
@@ -126,7 +169,13 @@
       {"name": "enable", "description": "Enable a redirect"},
       {"name": "disable", "description": "Disable a redirect"},
       {"name": "rename", "description": "Rename a redirect"},
-      {"name": "update", "description": "Edit the subdomains redirected to the apex"},
+      {"name": "update", "description": "Edit a redirect rule"},
+      {"name": "move", "description": "Reorder a redirect rule"},
+      {"name": "test", "description": "Trace redirects for a URL"},
+      {"name": "audit", "description": "Inspect redirects for conflicts"},
+      {"name": "export", "description": "Export redirect rules as JSON"},
+      {"name": "import", "description": "Import rules from a JSON file"},
+      {"name": "copy", "description": "Copy rules between zones"},
       {"name": "delete", "description": "Delete a redirect"},
       {"name": "del", "description": "Alias for delete"},
       {"name": "rm", "description": "Alias for delete"},
@@ -189,7 +238,119 @@
       {"name": "ls", "description": "Alias for list"}
     ]
   },
+  "action_options": {
+    "dns list": ["zone", "account_name", "dns_filters"],
+    "dns search": ["zone", "account_name", "all_zones", "dns_filters"],
+    "dns proxy": ["zone", "dns_select", "preview"],
+    "dns check": ["zone"],
+    "dns diff": ["zone"],
+    "dns copy": ["zone", "dns_select", "dns_copy", "preview"],
+    "redirect test": ["zone", "redirect_test"],
+    "redirect audit": ["zone"],
+    "redirect move": ["zone", "redirect_move", "preview"],
+    "redirect export": ["redirect_rules", "redirect_output", "preview"],
+    "redirect import": ["redirect_rules", "preview"],
+    "redirect copy": ["redirect_rules", "preview"],
+    "mail check": ["zone", "dkim_selector"],
+    "mail mx": ["zone"],
+    "mail spf": ["zone"],
+    "mail dmarc": ["zone"],
+    "mail dkim": ["zone", "dkim_selector"],
+    "mail setup": ["zone", "mail_setup", "preview"],
+    "settings set": ["settings_set", "account", "preview"],
+    "setting set": ["settings_set", "account", "preview"],
+    "tls status": [],
+    "tls certificates": [],
+    "tls check": ["zone"],
+    "zone list": ["account", "zone_list"],
+    "zone info": ["account"],
+    "zone status": ["account"],
+    "zone nameservers": ["account"],
+    "zone add": ["account", "preview"],
+    "account list": [],
+    "account info": ["account_name"],
+    "account usage": ["account_name", "account_usage"],
+    "doctor": ["account", "all_zones", "doctor", "dkim_selector"]
+  },
   "option_groups": {
+    "output": [
+      {"forms": ["--json"], "description": "JSON output"},
+      {"forms": ["--help", "-h"], "description": "Show help"}
+    ],
+    "preview": [
+      {"forms": ["--dry-run", "-n"], "description": "Preview changes without writing"}
+    ],
+    "zone": [
+      {"forms": ["--zone"], "description": "Zone name or ID", "argument": "zone"}
+    ],
+    "account_name": [
+      {"forms": ["--account"], "description": "Account name or ID", "argument": "account"}
+    ],
+    "account": [
+      {"forms": ["--account", "--account-id"], "description": "Account name or ID", "argument": "account"}
+    ],
+    "all_zones": [
+      {"forms": ["--all-zones"], "description": "Check all zones in this account"}
+    ],
+    "dns_filters": [
+      {"forms": ["--type"], "description": "DNS record type", "argument": "dns_record_types"},
+      {"forms": ["--name", "--hostname"], "description": "Record hostname", "argument": "text"},
+      {"forms": ["--ip"], "description": "IP address", "argument": "text"},
+      {"forms": ["--content"], "description": "Record content", "argument": "text"},
+      {"forms": ["--tag"], "description": "Record tag", "argument": "text"},
+      {"forms": ["--comment"], "description": "Record comment", "argument": "text"},
+      {"forms": ["--proxied"], "description": "Filter by proxy status", "argument": "boolean"}
+    ],
+    "dns_select": [
+      {"forms": ["--id"], "description": "Select a record by ID", "argument": "text"},
+      {"forms": ["--content"], "description": "Match record content", "argument": "text"}
+    ],
+    "dns_copy": [
+      {"forms": ["--priority"], "description": "Match MX priority", "argument": "text"},
+      {"forms": ["--target-zone"], "description": "Destination zone name or ID", "argument": "text"}
+    ],
+    "redirect_test": [
+      {"forms": ["--live"], "description": "Verify by sending a live HTTP request"}
+    ],
+    "redirect_rules": [
+      {"forms": ["--rule"], "description": "Select a rule (repeatable)", "argument": "text"}
+    ],
+    "redirect_output": [
+      {"forms": ["--output"], "description": "Write JSON to a file", "argument": "file"}
+    ],
+    "redirect_move": [
+      {"forms": ["--first"], "description": "Move to the first position"},
+      {"forms": ["--last"], "description": "Move to the last position"},
+      {"forms": ["--before"], "description": "Place before a rule", "argument": "text"},
+      {"forms": ["--after"], "description": "Place after a rule", "argument": "text"}
+    ],
+    "dkim_selector": [
+      {"forms": ["--selector"], "description": "DKIM selector", "argument": "text"}
+    ],
+    "mail_setup": [
+      {"forms": ["--mx"], "description": "Microsoft mail server", "argument": "text"},
+      {"forms": ["--priority"], "description": "MX priority", "argument": "text"},
+      {"forms": ["--verification"], "description": "Verification TXT value", "argument": "text"},
+      {"forms": ["--yes"], "description": "Confirm the changes"}
+    ],
+    "settings_set": [
+      {"forms": ["--zone", "--zone-id"], "description": "Zone name or ID", "argument": "zone"}
+    ],
+    "zone_list": [
+      {"forms": ["--status"], "description": "Filter zones by status", "argument": "zone_status"}
+    ],
+    "account_usage": [
+      {"forms": ["--from"], "description": "Start date (YYYY-MM-DD)", "argument": "text"},
+      {"forms": ["--to"], "description": "End date (YYYY-MM-DD)", "argument": "text"},
+      {"forms": ["--zones"], "description": "Show zone usage"}
+    ],
+    "doctor": [
+      {"forms": ["--dns"], "description": "Check DNS"},
+      {"forms": ["--tls"], "description": "Check TLS"},
+      {"forms": ["--mail"], "description": "Check mail settings"},
+      {"forms": ["--redirects"], "description": "Check redirect rules"},
+      {"forms": ["--warnings-only"], "description": "Hide passing checks"}
+    ],
     "auth_verify": [
       {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
       {"forms": ["--token-file"], "description": "Verify a token read from a file"},
@@ -322,6 +483,10 @@
       {"forms": ["--id"], "description": "Select a record by ID"},
       {"forms": ["--content"], "description": "Match the existing record content"},
       {"forms": ["--priority"], "description": "Match the MX priority (0–65535)"},
+      {"forms": ["--set-content"], "description": "Update record content"},
+      {"forms": ["--set-priority"], "description": "Set the MX priority (0–65535)"},
+      {"forms": ["--ttl"], "description": "Set the record TTL"},
+      {"forms": ["--proxied"], "description": "Change the proxy status"},
       {"forms": ["--comment"], "description": "Set the record comment"},
       {"forms": ["--clear-comment"], "description": "Remove the record comment"},
       {"forms": ["--requested-by"], "description": "Set the requester as Full Name <email>"},
@@ -332,7 +497,7 @@
       {"forms": ["--remove-tags"], "description": "Remove comma-separated tags (repeatable)"},
       {"forms": ["--clear-tags"], "description": "Remove all tags"},
       {"forms": ["--zone"], "description": "Zone ID or name"},
-      {"forms": ["--dry-run", "-n"], "description": "Preview metadata changes without writing"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview record changes without writing"},
       {"forms": ["--json"], "description": "JSON output"},
       {"forms": ["--help", "-h"], "description": "Show help"}
     ],
@@ -379,6 +544,10 @@
       {"forms": ["--subdomains"], "description": "Select comma-separated subdomains (repeatable)"}
     ],
     "redirect_update": [
+      {"forms": ["--destination"], "description": "Set the redirect destination"},
+      {"forms": ["--status-code"], "description": "Set the HTTP status code"},
+      {"forms": ["--preserve-query-string"], "description": "Forward the incoming query string"},
+      {"forms": ["--no-preserve-query-string"], "description": "Discard the incoming query string"},
       {"forms": ["--add-subdomain"], "description": "Add one subdomain or wildcard pattern (repeatable)"},
       {"forms": ["--add-subdomains"], "description": "Add comma-separated subdomains (repeatable)"},
       {"forms": ["--remove-subdomain"], "description": "Remove one subdomain or wildcard pattern (repeatable)"},
@@ -475,6 +644,9 @@
   },
   "value_sets": {
     "boolean": ["true", "false"],
+    "zone_status": ["initializing", "pending", "active", "moved"],
+    "mail_provider": ["microsoft365", "google-workspace", "cloudflare"],
+    "proxy_types": ["A", "AAAA", "CNAME"],
     "dns_ttl": ["auto", "60", "120", "300", "600", "1800", "3600"],
     "ttl": ["60", "300", "600", "1800", "3600", "86400"],
     "retry": ["0", "1", "2", "3", "5"],

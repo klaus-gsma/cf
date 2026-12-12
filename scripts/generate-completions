@@ -31,6 +31,7 @@ def load_spec() -> dict[str, Any]:
         "dns_record_types",
         "command_groups",
         "option_groups",
+        "action_options",
         "value_sets",
     }
     missing = sorted(required.difference(spec))
@@ -59,6 +60,13 @@ def load_spec() -> dict[str, Any]:
                 if form in seen:
                     raise ValueError(f"duplicate option form {form!r} in {group_name!r}")
                 seen.add(form)
+
+    for path, groups in spec["action_options"].items():
+        if not re.fullmatch(r"[a-z]+( [a-z]+)?", path):
+            raise ValueError(f"invalid command path: {path!r}")
+        forms = [form for group in groups + ["output"] for form in option_forms(spec, group)]
+        if len(forms) != len(set(forms)):
+            raise ValueError(f"duplicate option in {path!r}")
 
     return spec
 
@@ -194,6 +202,41 @@ def described_options(options: Iterable[dict[str, Any]]) -> list[str]:
             f'{repeatable}{form}:{option["description"]}' for form in option["forms"]
         )
     return entries
+
+
+def grouped_actions(spec: dict[str, Any]) -> Iterable[tuple[str, list[dict[str, str]]]]:
+    for command in spec["commands"]:
+        if "actions" in command:
+            yield command["name"], spec["command_groups"][command["actions"]]
+
+
+def shell_actions(spec: dict[str, Any], zsh: bool) -> str:
+    lines = []
+    for name, actions in grouped_actions(spec):
+        choices = words(names(actions))
+        complete = f"_values '{name} command' {choices}" if zsh else f'_cf_complete_words "{choices}" "$current"'
+        lines.append(f"      {name}) {complete}; return;;")
+    return "\n".join(lines)
+
+
+def shell_action_options(spec: dict[str, Any], zsh: bool) -> str:
+    """Route identical sets of flags together and keep free-text values out of option completion."""
+    paths_by_groups: dict[tuple[str, ...], list[str]] = {}
+    for path, groups in spec["action_options"].items():
+        command, _, action = path.partition(" ")
+        paths_by_groups.setdefault(tuple(groups), []).append(f"{command}:{action or '*'}")
+    lines = []
+    for groups, paths in paths_by_groups.items():
+        options = [option for group in (*groups, "output") for option in spec["option_groups"][group]]
+        entries = described_options(options) if zsh else [form for option in options for form in option["forms"]]
+        flags = words(map(zsh_quote, entries)) if zsh else words(entries)
+        arguments = words(form for option in options if option.get("argument") for form in option["forms"])
+        lines.append(f"    {'|'.join(paths)})")
+        lines.append(f"      action_options=({flags})")
+        if arguments:
+            lines.append(f"      action_arguments=' {arguments} '")
+        lines.append("      ;;")
+    return "\n".join(lines)
 
 
 def zsh_declarations(spec: dict[str, Any]) -> str:
@@ -403,6 +446,50 @@ def fish_options(
     return lines
 
 
+def fish_action_options(spec: dict[str, Any]) -> list[str]:
+    lines = []
+    for command, actions in grouped_actions(spec):
+        for action in actions:
+            lines.append(fish_complete_line(
+                "__cf_needs_action " + command, candidates=action["name"], description=action["description"]
+            ))
+    candidates = {
+        "account": "(__cf_accounts)", "zone": "$CF_ZONE_ID",
+        "dns_record_types": words(spec["dns_record_types"]),
+        "zone_status": words(spec["value_sets"]["zone_status"]),
+        "boolean": words(spec["value_sets"]["boolean"]),
+    }
+    # Coalesce equivalent actions instead of emitting every flag for every path.
+    actions: dict[tuple[str, str], list[str]] = {}
+    for path, groups in spec["action_options"].items():
+        command, _, action = path.partition(" ")
+        for group in groups + ["output"]:
+            actions.setdefault((command, group), []).append(action)
+    for (command, group), names_for_group in actions.items():
+        condition = f"__cf_action_is {command} {words(names_for_group)}".rstrip()
+        for option in spec["option_groups"][group]:
+            argument = option.get("argument")
+            for forms in fish_form_flags(option["forms"]):
+                flag = option["forms"][0]
+                lines.append(fish_complete_line(
+                    condition + " " + flag,
+                    forms=forms, description=option["description"], requires_argument=bool(argument),
+                    candidates=candidates.get(argument), force_files=argument == "file",
+                ))
+    for command, flags in [
+        ("dns proxy", "@proxy"), ("dns copy", "@type"), ("dns check", "@type"),
+        ("mail setup", "@provider"), ("settings set", "@setting"), ("setting set", "@setting"),
+    ]:
+        lines.append(fish_complete_line(
+            f"__cf_action_is {command} {flags}", candidates="(__cf_action_values)"
+        ))
+    for command in ("dns diff", "redirect import"):
+        lines.append(fish_complete_line(
+            f"__cf_action_is {command} @file", candidates="-", force_files=True, description="File or - for stdin"
+        ))
+    return lines
+
+
 def fish_completions(spec: dict[str, Any]) -> str:
     groups = spec["command_groups"]
     values = spec["value_sets"]
@@ -419,6 +506,8 @@ def fish_completions(spec: dict[str, Any]) -> str:
             )
         )
 
+    lines.append("")
+    lines.extend(fish_action_options(spec))
     lines.append("")
     auth_names = names(groups["auth"])
     auth_condition = "__fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from " + words(auth_names)
@@ -742,7 +831,9 @@ def fish_completions(spec: dict[str, Any]) -> str:
         )
     )
     update_arguments = {"--id", "--content", "--priority", "--comment", "--requested-by", "--zone",
+                        "--set-content", "--set-priority", "--ttl", "--proxied",
                         "--tag", "--tags", "--add-tag", "--add-tags", "--remove-tag", "--remove-tags"}
+    update_values = {"--ttl": words(values["dns_ttl"]), "--proxied": words(values["boolean"])}
     for option in spec["option_groups"]["dns_update"]:
         for forms in fish_form_flags(option["forms"]):
             condition = "__cf_dns_update_position " + option["forms"][0]
@@ -750,7 +841,7 @@ def fish_completions(spec: dict[str, Any]) -> str:
                 condition += " " + words(spec["dns_record_types"])
             lines.append(fish_complete_line(
                 condition, forms=forms, description=option["description"],
-                requires_argument=forms[0] in update_arguments,
+                requires_argument=forms[0] in update_arguments, candidates=update_values.get(forms[0]),
             ))
     lines.extend(
         fish_options(
@@ -782,7 +873,7 @@ def fish_completions(spec: dict[str, Any]) -> str:
     lines.append("")
     for action in groups["redirect_actions"]:
         lines.append(fish_complete_line("__cf_redirect_position action", candidates=action["name"], description=action["description"]))
-    redirect_actions = names(groups["redirect_actions"])
+    redirect_actions = [name for name in names(groups["redirect_actions"]) if "redirect " + name not in spec["action_options"]]
     zone_actions = [name for name in redirect_actions if name not in {"templates", "template"}]
     templates = words(values["redirect_template"])
     lines.append(fish_complete_line("__cf_redirect_position catalog", candidates=templates, description="Redirect template"))
@@ -795,7 +886,8 @@ def fish_completions(spec: dict[str, Any]) -> str:
     lines.extend(fish_options(spec, "redirect_write", "__cf_redirect_position add enable disable rename update " + delete_actions))
     lines.extend(fish_options(
         spec, "redirect_update", "__cf_redirect_position update",
-        argument_forms=set(option_forms(spec, "redirect_update")),
+        argument_forms=set(option_forms(spec, "redirect_update")) - {"--preserve-query-string", "--no-preserve-query-string"},
+        value_forms={"--status-code": words(values["redirect_status"])},
     ))
     lines.extend(fish_options(spec, "redirect_delete", "__cf_redirect_position " + delete_actions))
     lines.extend(fish_options(spec, "redirect_add", "__cf_redirect_position add", argument_forms={"--name"}))
@@ -996,20 +1088,41 @@ def render(template_name: str, replacements: dict[str, str]) -> str:
     return template
 
 
+def shell_context(spec: dict[str, Any], zsh: bool) -> str:
+    values = spec["value_sets"]
+    return render("action-options.sh.in", {
+        "ACTION_OPTIONS": shell_action_options(spec, zsh),
+        "ACTION_TOKENS": "${words[@]:$action_start:$((CURRENT-1-action_start))}" if zsh
+                         else "${COMP_WORDS[@]:action_start:COMP_CWORD-action_start}",
+        "ZONE_STATUS": words(values["zone_status"]),
+        "DNS_TYPES": words(spec["dns_record_types"]),
+        "PROXY_TYPES": words(values["proxy_types"]),
+        "BOOLEAN": words(values["boolean"]),
+        "PROVIDERS": words(values["mail_provider"]),
+        "SETTINGS": words(values["settings_paths"]),
+    }).rstrip()
+
+
 def generated_files(spec: dict[str, Any]) -> dict[Path, str]:
     method_words = words(spec["http_methods"])
     dns_accepted_words = words(names(spec["command_groups"]["dns_accepted"]))
     return {
         REFERENCE_DIR / "cf.bash": render(
-            "cf.bash.in", {"BASH_DECLARATIONS": bash_declarations(spec)}
+            "cf.bash.in", {"BASH_DECLARATIONS": bash_declarations(spec),
+                           "SHELL_ACTIONS": shell_actions(spec, False), "ACTION_CONTEXT": shell_context(spec, False)}
         ),
         REFERENCE_DIR / "_cf": render(
-            "_cf.in", {"ZSH_DECLARATIONS": zsh_declarations(spec)}
+            "_cf.in", {"ZSH_DECLARATIONS": zsh_declarations(spec),
+                       "SHELL_ACTIONS": shell_actions(spec, True), "ACTION_CONTEXT": shell_context(spec, True)}
         ),
         REFERENCE_DIR / "cf.fish": render(
             "cf.fish.in",
             {
                 "METHOD_WORDS": method_words,
+                "DNS_TYPES": words(spec["dns_record_types"]),
+                "PROXY_TYPES": words(spec["value_sets"]["proxy_types"]),
+                "PROVIDERS": words(spec["value_sets"]["mail_provider"]),
+                "SETTINGS": words(spec["value_sets"]["settings_paths"]),
                 "DNS_ACCEPTED_WORDS": dns_accepted_words,
                 "FISH_API_TARGETS": fish_api_targets(spec),
                 "FISH_COMPLETIONS": fish_completions(spec),

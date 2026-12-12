@@ -1,5 +1,100 @@
 complete -c cf -f
 
+function __cf_needs_action
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = "$argv[1]"
+end
+
+# Compare command paths positionally. A host, redirect name or tag can also
+# happen to be a command name such as "list".
+function __cf_action_is
+    set -l tokens (commandline -opc)
+    test "$tokens[2]" = "$argv[1]"; or return 1
+    set -l option "$argv[-1]"
+    if test "$argv[1]" != doctor
+        contains -- "$tokens[3]" $argv[2..-2]; or return 1
+    end
+    set -l count (count $tokens)
+    switch "$option"
+        case '@type'
+            if test "$tokens[3]" = copy
+                test $count -eq 5
+            else
+                test $count -eq 4
+            end
+            return
+        case '@file' '@provider'
+            test $count -eq 4
+            return
+        case '@proxy'
+            test $count -eq 4; or begin
+                test $count -eq 5; and contains -- (string upper -- "$tokens[5]") @@PROXY_TYPES@@
+            end
+            return
+        case '@setting'
+            test $count -eq 3; or test $count -eq 4
+            return
+    end
+    switch "$tokens[2]:$tokens[3]:$option"
+        case dns:proxy:--content
+            test $count -ge 5; and contains -- (string upper -- "$tokens[5]") @@PROXY_TYPES@@; or return 1
+            not __fish_seen_argument -l id
+        case dns:copy:--content
+            test $count -ge 6; and contains -- (string upper -- "$tokens[6]") @@DNS_TYPES@@; or return 1
+            not __fish_seen_argument -l id
+        case dns:copy:--priority
+            test $count -ge 6; and test (string upper -- "$tokens[6]") = MX; or return 1
+            __fish_seen_argument -l content; and not __fish_seen_argument -l id
+        case dns:copy:--id dns:proxy:--id
+            not __fish_seen_argument -l content -l priority
+        case dns:search:--zone
+            not __fish_seen_argument -l all-zones
+        case dns:search:--all-zones
+            not __fish_seen_argument -l zone
+        case dns:search:--ip dns:list:--ip
+            not __fish_seen_argument -l content
+        case dns:search:--content dns:list:--content
+            not __fish_seen_argument -l ip
+        case dns:list:--zone redirect:audit:--zone
+            test $count -eq 3; or string match -q -- '-*' "$tokens[4]"
+        case 'doctor:*:--all-zones'
+            test $count -eq 2; or string match -q -- '-*' "$tokens[3]"
+        case account:usage:--from account:usage:--to
+            not __fish_seen_argument -l zones
+        case account:usage:--zones
+            not __fish_seen_argument -l from -l to
+        case redirect:move:--before redirect:move:--after redirect:move:--first redirect:move:--last
+            not __fish_seen_argument -l before -l after -l first -l last
+        case mail:setup:--mx mail:setup:--priority
+            not contains -- "$tokens[5]" google-workspace cloudflare
+        case mail:setup:--verification
+            test "$tokens[5]" != cloudflare
+        case '*'
+            return 0
+    end
+end
+
+function __cf_action_values
+    set -l tokens (commandline -opc)
+    switch "$tokens[2]:$tokens[3]"
+        case dns:proxy
+            test (count $tokens) -ne 4; or printf '%s\n' @@PROXY_TYPES@@
+            printf '%s\n' on off
+        case dns:copy dns:check
+            printf '%s\n' @@DNS_TYPES@@
+        case mail:setup
+            printf '%s\n' @@PROVIDERS@@
+        case settings:set setting:set
+            if test (count $tokens) -eq 3
+                printf '%s\n' @@SETTINGS@@
+            else if test "$tokens[4]" = always_use_https
+                printf '%s\n' on off
+            else if test "$tokens[4]" = min_tls_version
+                printf '%s\n' 1.0 1.1 1.2 1.3
+            end
+    end
+end
+
 function __cf_redirect_position
     set -l tokens (commandline -opc)
     test "$tokens[2]" = redirect; or return 1
@@ -342,6 +437,10 @@ function __cf_dns_update_position
             test (count $tokens) -ge 5; and test (string upper -- "$tokens[5]") = MX; or return 1
             __fish_seen_argument -l content; or return 1
             not __fish_seen_argument -l id -l priority
+        case --set-priority
+            test (count $tokens) -eq 4; or string match -q -- '-*' "$tokens[5]"; or test (string upper -- "$tokens[5]") = MX
+        case --proxied
+            test (count $tokens) -eq 4; or string match -q -- '-*' "$tokens[5]"; or contains -- (string upper -- "$tokens[5]") @@PROXY_TYPES@@
         case --comment --clear-comment
             not __fish_seen_argument -l comment -l clear-comment
         case --requested-by --clear-requested-by

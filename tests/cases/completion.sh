@@ -450,6 +450,37 @@ _cf_go
   && " ${COMPREPLY[*]} " == *' r2 '* \
   && " ${COMPREPLY[*]} " == *' profile '* \
   && " ${COMPREPLY[*]} " == *' open '* ]] || fail "top-level completion"
+for added_command in mail tls doctor zone account; do
+  [[ " ${COMPREPLY[*]} " == *" $added_command "* ]] || fail "missing top-level command $added_command"
+done
+COMP_WORDS=(cf zone list --status pen)
+COMP_CWORD=4
+_cf_go
+[[ "${COMPREPLY[*]}" == pending ]] || fail "zone status filter completion"
+COMP_WORDS=(cf zone example.com set plan pro)
+COMP_CWORD=5
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' pro '* ]] || fail "zone plan completion after adding zone actions"
+COMP_WORDS=(cf settings set always_use_https o)
+COMP_CWORD=4
+_cf_go
+[[ "${COMPREPLY[*]}" == 'on off' ]] || fail "setting value completion"
+COMP_WORDS=(cf mail setup example.com '')
+COMP_CWORD=4
+_cf_go
+[[ "${COMPREPLY[*]}" == 'microsoft365 google-workspace cloudflare' ]] || fail "mail provider completion"
+COMP_WORDS=(cf dns search --type=MX)
+COMP_CWORD=3
+_cf_go
+[[ "${COMPREPLY[*]}" == '--type=MX' ]] || fail "DNS search type completion"
+COMP_WORDS=(cf dns proxy www.example.com A '')
+COMP_CWORD=5
+_cf_go
+[[ "${COMPREPLY[*]}" == 'on off' ]] || fail "DNS proxy value completion"
+COMP_WORDS=(cf redirect update example.com rule --status-code 30)
+COMP_CWORD=6
+_cf_go
+[[ "${COMPREPLY[*]}" == '301 302 307 308' ]] || fail "redirect update status code completion"
 COMP_WORDS=(cf profile set first_)
 COMP_CWORD=3
 _cf_go
@@ -573,7 +604,7 @@ COMP_WORDS=(cf dns update example.com M)
 COMP_CWORD=4
 _cf_go
 [[ "${COMPREPLY[*]}" == MX ]] || fail "DNS update type completion"
-for selector in --id --content --priority --comment --requested-by --tag --tags --add-tag --add-tags --remove-tag --remove-tags --zone; do
+for selector in --id --content --priority --set-content --set-priority --comment --requested-by --tag --tags --add-tag --add-tags --remove-tag --remove-tags --zone; do
   COMP_WORDS=(cf dns update example.com MX "$selector" '')
   COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
   _cf_go
@@ -703,7 +734,7 @@ _cf
 COMP_WORDS=(cf redirect '')
 COMP_CWORD=2
 _cf_go
-for redirect_action in add templates template list ls get show enable disable rename update delete del rm remove; do
+for redirect_action in add templates template list ls get show enable disable rename update move test audit export import copy delete del rm remove; do
   [[ " ${COMPREPLY[*]} " == *" $redirect_action "* ]] || fail "missing redirect action: $redirect_action"
 done
 for selector in --add-subdomain --add-subdomains --remove-subdomain --remove-subdomains; do

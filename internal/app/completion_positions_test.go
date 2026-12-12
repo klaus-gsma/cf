@@ -26,12 +26,21 @@ func TestCommandOptionCompletionPositions(t *testing.T) {
 		{"dns set example.com 300 IN caa 0 issue", "", "--ttl --zone"},
 		{"dns set example.com IN CAA 0 issue ca.example", "--ttl --dry-run", "--rrset"},
 		{"dns update", "", "--id --content --comment --tag --zone"},
-		{"dns update example.com", "--id --comment --clear-comment --requested-by --clear-requested-by --tag --tags --add-tag --add-tags --remove-tag --remove-tags --clear-tags --zone --dry-run --json --help", "--content --priority --ttl --proxied --yes"},
-		{"dns update example.com mx", "--id --content --comment", "--priority"},
+		{"dns update example.com", "--id --comment --clear-comment --requested-by --clear-requested-by --tag --tags --add-tag --add-tags --remove-tag --remove-tags --clear-tags --zone --dry-run --json --help --set-content --set-priority --ttl --proxied", "--content --priority --yes"},
+		{"dns update example.com mx", "--id --content --comment --set-priority --set-content --ttl", "--priority --proxied"},
+		{"dns update example.com A", "--set-content --ttl --proxied", "--set-priority"},
 		{"dns update example.com MX --content mail.example.com", "--priority --remove-tag", "--id --content"},
 		{"dns update example.com MX --content=mail.example.com --priority 0 --add-tag owner:team", "--tag --add-tag --remove-tags", "--id --content --priority --clear-tags"},
 		{"dns update example.com TXT --content=test --clear-comment --clear-tags", "--requested-by --dry-run", "--id --priority --comment --tag --tags --add-tag --remove-tags"},
 		{"dns update example.com A --id=record --clear-requested-by", "--comment --clear-tags", "--content --priority --requested-by"},
+		{"dns list example.com", "--type --name --hostname --ip --content --tag --proxied --account --json", "--all-zones --zone --dry-run"},
+		{"dns search --all-zones --ip 192.0.2.2", "--account --type --name --comment --json", "--zone --content --dry-run"},
+		{"dns proxy example.com on", "--id --dry-run --json", "--content --priority"},
+		{"dns proxy example.com AAAA off", "--id --content --zone", "--priority --ttl"},
+		{"dns copy a.example.com b.example.com MX --content mx.example.com", "--priority --zone --target-zone --dry-run", "--id"},
+		{"dns copy a.example.com b.example.com TXT --id record", "--zone --target-zone --json", "--content --priority"},
+		{"dns check example.com TXT", "--zone --json", "--type --dry-run"},
+		{"dns diff example.com backup.zone", "--zone --json", "--dry-run"},
 		{"dns delete example.com CAA", "--content --include-subdomains", "--priority"},
 		{"dns delete example.com IN CAA 0 issue", "", "--yes --zone --dry-run"},
 		{"dns delete example.com 300 IN CAA 0 issue ca.example", "--yes --dry-run", "--include-subdomains --content"},
@@ -54,9 +63,32 @@ func TestCommandOptionCompletionPositions(t *testing.T) {
 		{"redirect disable example.com rule", "--dry-run --json", "--yes --name --disabled"},
 		{"redirect enable example.com rule", "--dry-run --json", "--yes --name --disabled"},
 		{"redirect rename example.com rule new", "--dry-run --json", "--name --force"},
-		{"redirect update example.com rule", "--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --zone --dry-run --json --help", "--subdomain --subdomains --template --yes --disabled --name --force"},
+		{"redirect update example.com rule", "--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --zone --dry-run --json --help --destination --status-code --preserve-query-string --no-preserve-query-string", "--subdomain --subdomains --template --yes --disabled --name --force"},
 		{"redirect update --zone example.com rule --add-subdomain www --remove-subdomains=docs,blog", "--add-subdomain --add-subdomains --remove-subdomain --remove-subdomains --dry-run", "--template --preserve-path --yes"},
 		{"redirect rm example.com rule", "--zone --dry-run --json --yes --force", "--name --prefix"},
+		{"redirect move example.com rule", "--before --after --first --last --dry-run", "--rule --yes"},
+		{"redirect move example.com rule --before other", "--zone --json", "--after --first --last"},
+		{"redirect test https://example.com/foo", "--zone --json --live", "--dry-run --yes"},
+		{"redirect audit", "--zone --json", "--live --rule --dry-run"},
+		{"redirect copy example.com example.net --rule one", "--rule --dry-run --json", "--zone --output"},
+		{"redirect export example.com", "--output --rule --dry-run", "--zone"},
+		{"redirect import example.com redirects.json", "--rule --dry-run --json", "--output"},
+		{"settings set min_tls_version 1.2", "--zone --zone-id --account --dry-run --json", "--all-zones --all-accounts"},
+		{"mail setup example.com microsoft365", "--mx --verification --priority --yes --dry-run", "--selector"},
+		{"mail setup example.com google-workspace", "--verification --yes --dry-run", "--mx --priority"},
+		{"mail setup example.com cloudflare", "--zone --yes --dry-run", "--mx --priority --verification"},
+		{"mail check example.com", "--zone --selector --json", "--yes --dry-run"},
+		{"mail dkim example.com", "--selector --zone", "--verification"},
+		{"mail spf example.com", "--zone --json", "--selector"},
+		{"tls status example.com", "--json", "--zone --dry-run"},
+		{"tls check example.com", "--zone --json", "--live --dry-run"},
+		{"zone list", "--account --account-id --status --json", "--dry-run --yes"},
+		{"zone add example.com", "--account --dry-run --json", "--status --yes"},
+		{"account info", "--account --json", "--zones --from --to"},
+		{"account usage --zones", "--account --json", "--from --to"},
+		{"account usage --from 2025-12-01", "--to --json", "--zones"},
+		{"doctor", "--all-zones --account --dns --tls --redirects --mail --selector --warnings-only --json", "--dry-run"},
+		{"doctor example.com", "--dns --warnings-only", "--all-zones"},
 	}
 	var input strings.Builder
 	for _, tc := range cases {
@@ -77,7 +109,7 @@ while read -r -A tokens; do
   words=(cf "${tokens[@]}" --)
   CURRENT=$#words
   reply=()
-  _cf
+  _cf_go
   echo "${reply[@]%%:*}"
 done`},
 		{"fish", "cf.fish", `
