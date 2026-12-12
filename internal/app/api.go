@@ -47,14 +47,12 @@ func (a *App) runAuth(args []string) error {
 	if len(args) == 0 || args[0] != "verify" {
 		return failf("Unknown auth command '%s'.", firstOr(args, "<missing>"))
 	}
-	jsonOutput := false
-	for _, arg := range args[1:] {
-		switch arg {
-		case "--json":
-			jsonOutput = true
-		default:
-			return failf("Unknown auth verify argument: %s", arg)
-		}
+	o, err := parseAuthVerifyOptions(args[1:])
+	if err != nil {
+		return err
+	}
+	if o.accountSet || o.tokenFile != "" {
+		return a.verifyAccountToken(o.account, o.tokenFile, o.jsonOutput)
 	}
 	endpoint := a.client.base + "/user/tokens/verify"
 	if a.auth.mode == authGlobalKey {
@@ -64,22 +62,37 @@ func (a *App) runAuth(args []string) error {
 	if err != nil {
 		return err
 	}
-	if jsonOutput {
-		return writeJSON(a.out, envelope, a.terminal)
-	}
 	result, err := envelopeResultMap(envelope)
 	if err != nil {
 		return err
 	}
-	if a.auth.mode == authToken {
-		line := fmt.Sprintf("API token: %s  id=%s", stringValue(result["status"]), stringValue(result["id"]))
+	if a.auth.mode == authGlobalKey {
+		if o.jsonOutput {
+			return writeJSON(a.out, envelope, a.terminal)
+		}
+		a.println("Global API Key: active  user=%s  id=%s", stringValue(result["email"]), stringValue(result["id"]))
+		return nil
+	}
+	status, err := tokenVerificationStatus(result)
+	if err != nil {
+		return err
+	}
+	if o.jsonOutput {
+		if err := writeJSON(a.out, envelope, a.terminal); err != nil {
+			return err
+		}
+	} else {
+		line := fmt.Sprintf("API token: %s  id=%s", status, stringValue(result["id"]))
 		if expires := stringValue(result["expires_on"]); expires != "" {
 			line += "  expires=" + expires
 		}
-		a.println("%s", line)
-		return nil
+		if _, err := fmt.Fprintln(a.out, line); err != nil {
+			return err
+		}
 	}
-	a.println("Global API Key: active  user=%s  id=%s", stringValue(result["email"]), stringValue(result["id"]))
+	if status != "active" {
+		return failf("API token is %s.", status)
+	}
 	return nil
 }
 
@@ -123,14 +136,14 @@ func (a *App) runAPI(args []string) error {
 
 func (a *App) parseAPIOptions(args []string) (apiOptions, error) {
 	options := apiOptions{maxPages: 1000, account: a.env.Get("CF_ACCOUNT_ID"), zone: a.env.Get("CF_ZONE_ID")}
-	if len(args) == 0 {
+	if len(args) == 0 || args[0] == "--dry-run" {
 		return options, plainExitf(1, "%s", strings.TrimSuffix(apiUsageText, "\n"))
 	}
 	first := strings.ToUpper(args[0])
 	if isPositionalMethod(first) {
 		options.method = first
 		args = args[1:]
-		if len(args) == 0 {
+		if len(args) == 0 || args[0] == "--dry-run" {
 			return options, failf("Missing API endpoint after method.")
 		}
 	}
@@ -141,7 +154,7 @@ func (a *App) parseAPIOptions(args []string) (apiOptions, error) {
 		arg := args[0]
 		args = args[1:]
 		value := func(option string) (string, error) {
-			if len(args) == 0 {
+			if len(args) == 0 || args[0] == "--dry-run" {
 				return "", failf("%s requires a value.", option)
 			}
 			result := args[0]

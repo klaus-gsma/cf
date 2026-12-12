@@ -50,7 +50,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 
 	// R2's S3-compatible API uses separate SigV4 access credentials. Do not
 	// require or attach Cloudflare REST API authentication for that command.
-	required := !isOfflineCommand(args) && !isScopedUsageOnlyCommand(args) && args[0] != "r2"
+	required := !isOfflineCommand(args) && !isScopedUsageOnlyCommand(args) && args[0] != "r2" && !tokenFileVerificationRequested(args)
 	auth, authErr := configureAuth(env, required)
 	if authErr != nil {
 		return a.report(authErr)
@@ -105,13 +105,14 @@ func isOfflineCommand(args []string) bool {
 func isScopedUsageOnlyCommand(args []string) bool {
 	if len(args) == 1 {
 		switch args[0] {
-		case "dns", "kv", "cache", "aig", "waf", "zone", "user":
+		case "dns", "kv", "cache", "aig", "waf", "zone", "user", "token":
 			return true
 		}
 	}
 	if len(args) == 2 {
 		return (args[0] == "dns" && (args[1] == "caa" || args[1] == "spf")) ||
 			(args[0] == "user" && args[1] == "permissions") ||
+			(args[0] == "token" && args[1] == "permissions") ||
 			(args[0] == "cache" && (args[1] == "rules" || args[1] == "rule")) ||
 			(args[0] == "waf" && args[1] == "managed")
 	}
@@ -152,6 +153,8 @@ func (a *App) dispatch(args []string) error {
 		return a.runZone(rest)
 	case "user":
 		return a.runUser(rest)
+	case "token":
+		return a.runToken(rest)
 	case "list", "lists":
 		return a.runLists(rest)
 	case "settings", "setting":

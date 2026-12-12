@@ -1,9 +1,14 @@
 Usage:
-  cf auth verify [--json]
+  cf auth verify [--account <name|id>] [--token-file <path>] [--json]
 
-Verify the configured Cloudflare credentials. API tokens are checked with
-GET /user/tokens/verify; Global API Keys are checked with GET /user.
+Verify the configured Cloudflare credentials. By default, API tokens use
+GET /user/tokens/verify and Global API Keys use GET /user. With --account,
+account tokens use GET /accounts/{account_id}/tokens/verify.
+--token-file reads a private token file and requires an account ID through
+--account or CF_ACCOUNT_ID. Verification checks validity, not policy access.
 
 Options:
-  --json  Print Cloudflare's complete JSON response.
-  --help  Show this help.
+  --account, --account-id <name|id>  Verify an account-owned token.
+  --token-file <path>               Read a private token secret file.
+  --json                           Print structured verification results.
+  --help                           Show this help.

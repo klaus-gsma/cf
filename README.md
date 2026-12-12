@@ -2,7 +2,7 @@
 
 `cf` is a Go command-line client for Cloudflare. It provides focused commands
 for DNS, zone settings, Rules Lists, Cache Rules, WAF managed rules, WordPress caching, Workers KV,
-user profiles, dashboard navigation, AI Gateway and its billing, and R2, plus a generic client for every
+account members and API tokens, user profiles, dashboard navigation, AI Gateway and its billing, and R2, plus a generic client for every
 Cloudflare REST API endpoint below `https://api.cloudflare.com/client/v4`.
 
 The examples use a fictional account named `Example`. Substitute your own
@@ -622,6 +622,113 @@ Legacy role assignments can be copied between members using legacy roles.
 Adding scoped policies to a legacy membership, or merging legacy roles with
 policies, requires migrating those assignments first. Cloudflare's member-update
 API accepts one of these request formats at a time. [Member update API](https://developers.cloudflare.com/api/resources/accounts/subresources/members/methods/update/)
+
+## Account API tokens
+
+`token` creates and manages account-owned API tokens. The configured credential
+needs **Account API Tokens Write** for creation, rotation, and revocation.
+Account members must have token-provisioning capabilities or Super Administrator
+status and can grant only permissions they may provision.
+[Account-owned tokens](https://developers.cloudflare.com/fundamentals/api/get-started/account-owned-tokens/)
+
+Discover available token permissions before creating a token:
+
+```bash
+cf token permissions list Access --account Example
+cf token permissions get "Access: Policies Write" --account Example --json
+cf token permissions get "Individual Access Policy Admin" --account Example --json
+```
+
+These commands read the account-token permission catalogue, including permission
+IDs, scopes, and `is_selectable` when supplied. This is separate from the
+account-member IAM catalogue exposed by `cf user permissions`. Selectability
+describes what the caller can request; Cloudflare makes the authoritative
+permission check during creation.
+[Token permission groups](https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/subresources/permission_groups/methods/list/)
+
+Creation requires one or more `--permission` values and exactly one scope form.
+Use `--scope account` to grant the selected permissions throughout the selected
+account. For `Access: Policies Write`, this includes reading, creating, updating,
+and deleting applicable Access policies in that account. It does not restrict
+the token to any one policy.
+[Access policy permissions](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/policies/methods/update/)
+
+Preview the named token with account scope:
+
+```bash
+cf token create "Access Policy Sync" \
+  --account Example \
+  --permission "Access: Policies Write" \
+  --scope account \
+  --dry-run
+```
+
+The dry run performs read-only discovery and prints the proposed JSON body. It
+does not create a token, write a secret file, or ask Cloudflare to validate the
+body. A duplicate name among visible tokens is rejected before creation. To
+create the token, remove `--dry-run` and save its secret to a new private file:
+
+```bash
+cf token create "Access Policy Sync" \
+  --account Example \
+  --permission "Access: Policies Write" \
+  --scope account \
+  --secret-file "$HOME/.access-policy-sync.token"
+```
+
+`--expires` and `--not-before` accept RFC3339 timestamps, such as
+`2027-01-01T00:00:00Z`. The secret file is created with owner-only permissions
+(`0600`); an existing file or symlink is refused. The raw secret is written only
+to that file and is never included in normal or JSON reports. Creation and
+rotation are not retried automatically. If their outcome is uncertain, inspect
+the account's token list before retrying.
+[Create-token API](https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/create/)
+
+For a resource expression confirmed by Cloudflare, `--resources-file <path>`
+can replace `--scope account`. The file must contain a non-empty token
+`resources` JSON object: a mapping to strings, or a mapping to nested string
+maps. The supplied expressions are sent unchanged after local shape checks.
+The command does not infer an individual Access-policy expression, establish
+that Cloudflare supports it, or fall back to account-wide access. Confirm the
+exact expression and its enforcement before relying on single-policy scope.
+[Token resource syntax](https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/#resources)
+
+Inspect and manage tokens by their IDs:
+
+```bash
+cf token list --account Example
+cf token list --account Example --include-expired --json
+cf token get <token-id> --account Example --json
+cf token rotate <token-id> --account Example --dry-run
+cf token revoke <token-id> --account Example --dry-run
+```
+
+Rotation requires a new `--secret-file` path when applied. The preview shows
+the current metadata. After a rotation attempt, the report identifies the
+token by ID and name when available. Run `cf token get <token-id>` to read
+the current suffix and modification time.
+[Cloudflare token rotation](https://developers.cloudflare.com/fundamentals/api/how-to/roll-token/)
+
+Revocation permanently deletes the selected token when `--dry-run` is omitted.
+Neither operation uses automatic retries.
+
+Use the account ID printed in the creation report when verifying the saved
+secret. File-based verification requires an ID, since a restricted token may
+not have permission to list accounts by name:
+
+```bash
+cf token verify --account <account-id> \
+  --token-file "$HOME/.access-policy-sync.token"
+cf auth verify --account <account-id> \
+  --token-file "$HOME/.access-policy-sync.token"
+```
+
+Verification checks token status through the account-token endpoint without
+changing configured credentials. It does not prove access to a particular
+Access policy or prove that writes to other policies would be refused.
+User and account token checks print the status in text or JSON. Only
+`active` succeeds. Both `disabled` and `expired` return exit code 1.
+[Verify-token API](https://developers.cloudflare.com/api/resources/accounts/subresources/tokens/methods/verify/)
 
 ## Open a zone in the dashboard
 

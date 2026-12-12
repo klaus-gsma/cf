@@ -54,14 +54,22 @@ Cloudflare API reference and OpenAPI schema:
 		},
 		"auth": {Summary: "Verify configured Cloudflare credentials."},
 		"auth verify": {
-			Summary: "Verify the configured API token or Global API Key.",
-			Usage:   []string{"cf auth verify [--json]"},
-			Details: `API tokens are checked with GET /user/tokens/verify; Global API Keys use
+			Summary: "Verify a user token, account token, or Global API Key.",
+			Usage:   []string{"cf auth verify [--account <name|id>] [--token-file <path>] [--json]"},
+			Details: `Without --account or --token-file, API tokens use GET /user/tokens/verify; Global API Keys use
 GET /user. Set CF_API_TOKEN (or CLOUDFLARE_API_TOKEN), or CF_API_KEY together
 with CF_API_EMAIL (aliases CLOUDFLARE_API_KEY and CLOUDFLARE_EMAIL). Tokens
-take precedence. Credentials may also be loaded from the configured .env file.`,
-			Options:  []helpOption{{Forms: []string{"--json"}, Description: "Print Cloudflare's complete JSON response envelope."}},
-			Examples: []string{"cf auth verify", "cf auth verify --json"},
+take precedence. Credentials may also be loaded from the configured .env file.
+Use --account to check an account-owned token with GET /accounts/{account_id}/tokens/verify.
+--token-file reads a private token secret file without changing configured credentials;
+it requires an account ID through --account or CF_ACCOUNT_ID. Verification checks
+token validity, not resource-level read or write authorization.`,
+			Options: []helpOption{
+				{Forms: []string{"--json"}, Description: "Print structured verification results."},
+				{Forms: []string{"--account", "--account-id"}, Value: "<name|id>", Description: "Verify an account-owned token in this account."},
+				{Forms: []string{"--token-file"}, Value: "<path>", Description: "Read a token from a private regular file. Requires an account ID; uses no other credentials."},
+			},
+			Examples: []string{"cf auth verify", "cf auth verify --account Example", `cf auth verify --account <account-id> --token-file "$HOME/.access-policy-sync.token"`},
 		},
 		"profile": {
 			Summary: "View or update the authenticated Cloudflare user's profile.",

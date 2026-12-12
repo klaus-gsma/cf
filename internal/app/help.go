@@ -117,7 +117,7 @@ Cloudflare API:
 `
 
 func addGoProfileUsage(text, command string) string {
-	usageAnchor := "  " + command + " auth verify [--json]\n"
+	usageAnchor := "  " + command + " auth verify [--account <name|id>] [--token-file <path>] [--json]\n"
 	usage := "  " + command + " profile [get|show] [--json]\n" +
 		"  " + command + " profile set <field=value>... [--json]\n"
 	if strings.Contains(text, usageAnchor) {
