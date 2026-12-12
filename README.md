@@ -1325,6 +1325,33 @@ whitespace remain unchanged. This follows Cloudflare's guidance on
 [records with the same name](https://developers.cloudflare.com/dns/manage-dns-records/troubleshooting/records-with-same-name/)
 and [TXT character-string splitting](https://developers.cloudflare.com/dns/faq/#why-does-my-txt-record-show-a-double-quote-in-the-middle-of-the-value).
 
+## Edit, copy and check individual DNS records
+
+Match an existing record by value with `--content`. For MX, use `--priority`
+to match the current priority, including zero. The `--set-content` and
+`--set-priority` flags specify the replacement values.
+
+```bash
+cf dns update example.com MX --content mx.example.net --priority 0 --set-priority 10 -n
+cf dns update www.example.com A --content 192.0.2.10 --set-content 192.0.2.20 -n
+cf dns update www.example.com A --proxied false --ttl 300 -n
+cf dns proxy www.example.com on -n
+cf dns copy www.example.com staging.example.net A --target-zone example.net -n
+cf dns diff example.com example.com.zone
+cf dns check example.com MX --json
+```
+
+Each edit targets one record. Enabling proxying sets TTL to Auto.
+[Cloudflare proxies all addresses at a name](https://developers.cloudflare.com/dns/proxy-status/)
+if any A or AAAA at that name is proxied. The CLI warns when the effective
+proxy status of another address is involved.
+
+`copy` keeps the source value, skips an existing identical value, and
+leaves other destination records alone. `diff` compares a BIND backup with
+the current export, including metadata. `check` compares configured records
+with answers from `dig` using your system resolver. For proxied or flattened
+records, public DNS can confirm resolution but can hide the actual target.
+
 ## Edit a DNS comment, requester or tags
 
 Use `cf dns update` to correct a single record after creating it. For example,
@@ -1365,7 +1392,7 @@ Tag edits alone leave the comment untouched and skip the user profile lookup.
 
 Note and requester changes follow the [editor attribution rules](#dns-attribution).
 `dns update` refuses an edit if the complete comment would exceed 100 characters
-on Free zones or 500 on paid zones. It sends only the changed metadata in
+on Free zones or 500 on paid zones. A metadata-only edit sends just the changed fields in
 [one PATCH](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/#edit-dns-records).
 The record value, MX priority, TTL, proxy status and other records stay unchanged.
 

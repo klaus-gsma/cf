@@ -148,7 +148,7 @@ Cloudflare documentation:
 			},
 		},
 		"dns update": {
-			Summary:  "Edit one record's value, TTL, proxy, comment, requester or tags.",
+			Summary:  "Edit a record, TTL, proxy, comment, requester or tags.",
 			Keywords: "metadata attribution requested missing forgot change remove existing",
 			Usage:    []string{"cf dns update <fqdn> [<type>] [options]"},
 			Notes: []string{

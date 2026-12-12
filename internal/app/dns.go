@@ -66,6 +66,10 @@ func (a *App) runDNS(args []string) error {
 	switch action {
 	case "list", "search":
 		return a.runDNSInventory(args)
+	case "check":
+		return a.runDNSCheck(rest)
+	case "copy", "diff":
+		return a.runDNSPortability(args)
 	case "get":
 		return a.runDNSGet(rest)
 	case "backup":

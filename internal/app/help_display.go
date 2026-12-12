@@ -329,7 +329,14 @@ func (p *helpPage) topic(path string) {
 			p.line(2, p.command(note))
 		}
 	}
-	p.examples(topic.Examples[:min(3, len(topic.Examples))])
+	// Keep the command list and the links on one screen for large groups.
+	// The expanded guide always includes every example.
+	count := min(3, len(topic.Examples))
+	if len(children) > 0 {
+		const rowsForHeadingAndLinks = 5
+		count = min(count, max(0, 24-rowsForHeadingAndLinks-strings.Count(p.String(), "\n")))
+	}
+	p.examples(topic.Examples[:count])
 	if len(topic.Options) > 0 {
 		p.section("Options")
 		var rows []helpRow
