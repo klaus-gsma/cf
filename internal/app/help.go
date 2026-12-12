@@ -148,38 +148,48 @@ func addGoOpenUsage(text, command string) string {
 
 func addGoDNSUsage(text, command string) string {
 	sharedLine := "  " + command + " dns add <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]\n"
-	goLine := strings.TrimSuffix(sharedLine, "\n") + " [--requested-by 'Full Name <email>'] [--rrset|--force]\n"
+	goLine := strings.TrimSuffix(sharedLine, "\n") + " [--requested-by 'Full Name <email>'] [--rrset|--force] [--dry-run]\n"
 	dummyLine := "  " + command + " dns add <fqdn> DUMMY [options] (equivalent to A 192.0.2.1)\n"
+	dummySetLine := "  " + command + " dns set <fqdn> DUMMY [options] (replace A/AAAA/CNAME with A 192.0.2.1)\n"
 	if strings.Contains(text, sharedLine) {
-		text = strings.Replace(text, sharedLine, goLine+dummyLine, 1)
+		text = strings.Replace(text, sharedLine, goLine+dummyLine+dummySetLine, 1)
 	}
 	caaLines := "  " + command + " dns caa add <fqdn> <flags> <tag> <value> [options]\n" +
 		"  " + command + " dns caa add <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [options]\n" +
 		"  " + command + " dns caa get <fqdn> [--zone <zone>]\n" +
-		"  " + command + " dns caa delete <fqdn> <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f]\n" +
-		"  " + command + " dns caa delete <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [--zone <zone>] [--yes|--force|-f]\n" +
-		"  " + command + " dns caa delete <fqdn> --all [--zone <zone>] [--yes|--force|-f]\n"
+		"  " + command + " dns caa delete <fqdn> <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]\n" +
+		"  " + command + " dns caa delete <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [--zone <zone>] [--yes|--force|-f] [--dry-run]\n" +
+		"  " + command + " dns caa delete <fqdn> --all [--zone <zone>] [--yes|--force|-f] [--dry-run]\n"
 	if strings.Contains(text, goLine) {
 		text = strings.Replace(text, goLine, goLine+caaLines, 1)
 	}
 	sharedDeleteLine := "  " + command + " dns delete <fqdn> [<type>] [--zone <zone>] [--force|-f]\n"
-	goDeleteLine := "  " + command + " dns delete <fqdn> [<fqdn> ...] [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f]\n"
+	goDeleteLine := "  " + command + " dns delete <fqdn> [<fqdn> ...] [<type>] [--zone <zone>] [--include-subdomains] [--yes|--force|-f] [--dry-run]\n"
 	if strings.Contains(text, sharedDeleteLine) {
 		text = strings.Replace(text, sharedDeleteLine, goDeleteLine, 1)
 	}
-	bindCAADeleteLine := "  " + command + " dns remove <fqdn> [<ttl>] [IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f]\n"
+	bindCAADeleteLine := "  " + command + " dns remove <fqdn> [<ttl>] [IN] CAA <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]\n"
+	contentDeleteLines := "  " + command + " dns delete <fqdn> <type> --content <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]\n" +
+		"  " + command + " dns delete <fqdn> MX --content <mail-server> [--priority <0..65535>] [options]\n"
+	spfLine := "  " + command + " dns spf <add|remove> <fqdn> <term> [--zone <zone>] [--dry-run]\n"
 	if strings.Contains(text, goDeleteLine) {
-		text = strings.Replace(text, goDeleteLine, goDeleteLine+bindCAADeleteLine, 1)
+		text = strings.Replace(text, goDeleteLine, goDeleteLine+contentDeleteLines+bindCAADeleteLine+spfLine, 1)
 	}
 	bindLine := "  " + command + " dns add <fqdn> [<ttl>] IN <type> <content> [options]\n"
+	mxLines := "  " + command + " dns add <fqdn> [[<ttl>] IN] MX <priority> <mail-server> [options]\n" +
+		"  " + command + " dns set <fqdn> [[<ttl>] IN] MX <priority> <mail-server> [options]\n"
 	bindCAALine := "  " + command + " dns add <fqdn> [<ttl>] [IN] CAA <flags> <tag> <value> [options]\n"
 	importLine := "  " + command + " dns import [file|-] [--zone <zone>] [--proxy|--no-proxy|--proxied true|false] [--comment <text>] [--requested-by 'Full Name <email>'] [--tag <tag>] [--tags <a,b,c>] [--rrset|--force|--replace-rrset] [--dry-run] [--yes]\n"
 	backupLine := "  " + command + " dns backup <zone-or-host> [--zone <zone>] [--file [path]]\n"
 	if strings.Contains(text, bindLine) {
-		text = strings.Replace(text, bindLine, bindLine+bindCAALine+importLine+backupLine, 1)
+		text = strings.Replace(text, bindLine, bindLine+mxLines+bindCAALine+importLine+backupLine, 1)
 	}
 	anchor := "  TTL defaults to auto; a BIND-style inline TTL is used unless --ttl is set.\n"
-	guidance := "  dns add rejects duplicates. Distinct TXT values are added directly; other\n" +
+	guidance := "  Use --dry-run with dns add, set, delete, caa and spf changes to preview\n" +
+		"  the results without writing. Deletion previews list all matches.\n" +
+		"  dns set replaces a whole RRset. Multiple replacements use one batch.\n" +
+		"  dns add rejects duplicates and a second SPF policy. Use dns spf to edit SPF.\n" +
+		"  Distinct TXT values are added directly for ordinary TXT records. Other\n" +
 		"  existing RRsets require confirmation, --rrset, or --force. With a duplicate,\n" +
 		"  --rrset fails while --force warns and skips the write.\n" +
 		"  dns get accepts URL-shaped names and uses only their hostname for zone\n" +
@@ -214,6 +224,8 @@ func addGoDNSUsage(text, command string) string {
 		"  email address; paid comments retain full names and are limited to 500. An\n" +
 		"  incomplete compact segment is not treated as an identity. No comments may\n" +
 		"  contain line breaks.\n" +
+		"  dns delete opens a picker for multiple records with the same name and type.\n" +
+		"  dns delete NAME TXT also opens the picker for a single record.\n" +
 		"  dns delete --include-subdomains deletes records at the requested owner and\n" +
 		"  descendant owners in the same zone, but never sibling owners. An optional\n" +
 		"  record type applies to both the requested owner and its descendants. dns del,\n" +

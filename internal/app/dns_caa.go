@@ -9,12 +9,12 @@ import (
 )
 
 const dnsCAAUsageText = `Usage:
-  cf dns caa add <fqdn> <flags> <tag> <value> [--ttl <seconds|auto>] [--comment <text>] [--tag <metadata-tag>] [--tags <a,b,c>] [--requested-by 'Full Name <email>'] [--zone <zone>] [--force]
+  cf dns caa add <fqdn> <flags> <tag> <value> [--ttl <seconds|auto>] [--comment <text>] [--tag <metadata-tag>] [--tags <a,b,c>] [--requested-by 'Full Name <email>'] [--zone <zone>] [--force] [--dry-run]
   cf dns caa add <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [options]
   cf dns caa get <fqdn> [--zone <zone>]
-  cf dns caa delete <fqdn> <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f]
-  cf dns caa delete <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [--zone <zone>] [--yes|--force|-f]
-  cf dns caa delete <fqdn> --all [--zone <zone>] [--yes|--force|-f]
+  cf dns caa delete <fqdn> <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]
+  cf dns caa delete <fqdn> --bundle <aws|digicert|google|letsencrypt|sectigo> [--zone <zone>] [--yes|--force|-f] [--dry-run]
+  cf dns caa delete <fqdn> --all [--zone <zone>] [--yes|--force|-f] [--dry-run]
 
 Aliases:
   create (add); list, ls, show (get); del, rm, remove (delete)
@@ -169,50 +169,6 @@ func dnsCAAOptionTakesValue(option string) bool {
 	}
 }
 
-func extractDNSCAABundleOption(args []string) (string, []string, bool, error) {
-	if len(args) == 0 {
-		return "", args, false, nil
-	}
-	remaining := []string{args[0]}
-	bundleName := ""
-	for index := 1; index < len(args); index++ {
-		argument := args[index]
-		switch {
-		case argument == "--bundle":
-			if index+1 >= len(args) {
-				return "", nil, false, fmt.Errorf("--bundle requires a value")
-			}
-			if bundleName != "" {
-				return "", nil, false, fmt.Errorf("--bundle may only be specified once")
-			}
-			bundleName = args[index+1]
-			index++
-		case strings.HasPrefix(argument, "--bundle="):
-			if bundleName != "" {
-				return "", nil, false, fmt.Errorf("--bundle may only be specified once")
-			}
-			bundleName = strings.TrimPrefix(argument, "--bundle=")
-			if bundleName == "" {
-				return "", nil, false, fmt.Errorf("--bundle requires a value")
-			}
-		default:
-			remaining = append(remaining, argument)
-			if dnsCAAOptionTakesValue(argument) && index+1 < len(args) {
-				remaining = append(remaining, args[index+1])
-				index++
-			}
-		}
-	}
-	if bundleName == "" {
-		return "", args, false, nil
-	}
-	canonical, _, ok := dnsCAABundle(bundleName)
-	if !ok {
-		return "", nil, false, fmt.Errorf("unknown CAA bundle %q; available bundles: %s", bundleName, dnsCAABundleNames)
-	}
-	return canonical, remaining, true, nil
-}
-
 func extractDNSCAABundleOptions(args []string) ([]string, []string, bool, error) {
 	if len(args) == 0 {
 		return nil, args, false, nil
@@ -235,7 +191,7 @@ func extractDNSCAABundleOptions(args []string) ([]string, []string, bool, error)
 		argument := args[index]
 		switch {
 		case argument == "--bundle":
-			if index+1 >= len(args) {
+			if index+1 >= len(args) || strings.HasPrefix(args[index+1], "-") {
 				return nil, nil, false, fmt.Errorf("--bundle requires a value")
 			}
 			if err := addBundle(args[index+1]); err != nil {
@@ -323,6 +279,15 @@ func dnsCAABundleRecordKey(fields dnsCAAFields) string {
 	return strconv.Itoa(fields.flags) + "\x00" + strings.ToLower(fields.tag) + "\x00" + fields.value
 }
 
+// Check the separate CLI fields before joining them into a presentation string.
+// Otherwise a missing issuer could consume a preview flag as record data.
+func dnsCAAPositionalFields(flags, tag, value string) (dnsCAAFields, error) {
+	if strings.HasPrefix(tag, "--") || strings.HasPrefix(value, "--") {
+		return dnsCAAFields{}, fmt.Errorf("expected CAA flags, tag and value before options")
+	}
+	return newDNSCAAFields(flags, tag, value)
+}
+
 func normalizeDNSCAAWriteArguments(args []string) ([]string, error) {
 	rdataStart := -1
 	switch {
@@ -341,7 +306,7 @@ func normalizeDNSCAAWriteArguments(args []string) ([]string, error) {
 	if strings.ContainsAny(args[rdataStart], " \t\r\n") {
 		return args, nil
 	}
-	fields, err := newDNSCAAFields(args[rdataStart], args[rdataStart+1], args[rdataStart+2])
+	fields, err := dnsCAAPositionalFields(args[rdataStart], args[rdataStart+1], args[rdataStart+2])
 	if err != nil {
 		return nil, err
 	}
@@ -399,6 +364,9 @@ func (a *App) runDNSCAA(args []string) error {
 }
 
 func (a *App) runDNSCAAAdd(args []string) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return failf("Provide a DNS record name before CAA options.")
+	}
 	bundleNames, remaining, hasBundle, err := extractDNSCAABundleOptions(args)
 	if err != nil {
 		return failf("Invalid CAA bundle: %v", err)
@@ -409,7 +377,7 @@ func (a *App) runDNSCAAAdd(args []string) error {
 	if len(args) < 4 {
 		return failf("Usage: cf dns caa add <fqdn> <flags> <tag> <value> [options]")
 	}
-	fields, err := newDNSCAAFields(args[1], args[2], args[3])
+	fields, err := dnsCAAPositionalFields(args[1], args[2], args[3])
 	if err != nil {
 		return failf("Invalid CAA record: %v", err)
 	}
@@ -497,7 +465,7 @@ func normalizeDNSCAADeleteAllArguments(args []string) ([]string, bool, error) {
 				return nil, true, fmt.Errorf("--zone requires a value")
 			}
 			deleteArgs = append(deleteArgs, argument)
-		case argument == "--yes" || argument == "--force" || argument == "-f":
+		case argument == "--yes" || argument == "--force" || argument == "-f" || argument == "--dry-run":
 			deleteArgs = append(deleteArgs, argument)
 		default:
 			return nil, true, fmt.Errorf("--all cannot be combined with %q", argument)
@@ -506,7 +474,53 @@ func normalizeDNSCAADeleteAllArguments(args []string) ([]string, bool, error) {
 	return deleteArgs, true, nil
 }
 
+// CAA deletions and SPF edits both take a zone and an optional preview.
+// Confirmation flags only apply to deletions.
+type dnsChangeOptions struct {
+	zone          string
+	dryRun, force bool
+}
+
+func parseDNSChangeOptions(args []string, deleting bool) (dnsChangeOptions, error) {
+	var options dnsChangeOptions
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		switch {
+		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
+			if options.zone != "" {
+				return options, failf("--zone may only be specified once.")
+			}
+			if arg == "--zone" {
+				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+					return options, failf("--zone requires a zone name or ID.")
+				}
+				options.zone, args = args[0], args[1:]
+			} else {
+				options.zone = strings.TrimPrefix(arg, "--zone=")
+			}
+			if strings.TrimSpace(options.zone) == "" {
+				return options, failf("--zone requires a zone name or ID.")
+			}
+		case arg == "--dry-run":
+			options.dryRun = true
+		case deleting && (arg == "--yes" || arg == "--force" || arg == "-f"):
+			options.force = true
+		default:
+			return options, failf("Unknown argument: %s", arg)
+		}
+	}
+	return options, nil
+}
+
 func (a *App) runDNSCAADelete(args []string) error {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return failf("Provide a DNS record name before CAA options.")
+	}
+	name := normalizeDNSName(args[0])
+	if strings.TrimSpace(name) == "" {
+		return failf("DNS record name cannot be empty.")
+	}
 	bundleNames, remaining, hasBundle, err := extractDNSCAABundleOptions(args)
 	if err != nil {
 		return failf("Invalid CAA bundle: %v", err)
@@ -519,47 +533,32 @@ func (a *App) runDNSCAADelete(args []string) error {
 		return failf("Invalid CAA deletion: --all cannot be combined with --bundle.")
 	}
 	if hasAll {
-		return a.runDNSDelete(allDeleteArgs)
+		return a.runDNSDeleteMatching(allDeleteArgs, false)
 	}
+	var wanted []dnsCAAFields
 	if hasBundle {
-		return a.runDNSCAABundleDelete(bundleNames, remaining)
-	}
-	if len(args) < 4 {
-		return failf("Usage: cf dns caa delete <fqdn> <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f]")
-	}
-	name := normalizeDNSName(args[0])
-	if name == "" {
-		return failf("DNS record name cannot be empty.")
-	}
-	wanted, err := newDNSCAAFields(args[1], args[2], args[3])
-	if err != nil {
-		return failf("Invalid CAA record: %v", err)
-	}
-	zoneHint := a.env.Get("CF_ZONE_ID")
-	force := false
-	var unknown []string
-	remaining = args[4:]
-	for len(remaining) > 0 {
-		arg := remaining[0]
-		remaining = remaining[1:]
-		switch {
-		case arg == "--zone":
-			if len(remaining) == 0 {
-				return failf("--zone requires a value.")
-			}
-			zoneHint, remaining = remaining[0], remaining[1:]
-		case strings.HasPrefix(arg, "--zone="):
-			zoneHint = strings.TrimPrefix(arg, "--zone=")
-		case arg == "--yes" || arg == "--force" || arg == "-f":
-			force = true
-		default:
-			unknown = append(unknown, arg)
+		issuers, ok := dnsCAABundleIssuers(bundleNames)
+		if !ok {
+			return failf("Unknown CAA bundle; available bundles: %s.", dnsCAABundleNames)
 		}
+		wanted = dnsCAABundleRecords(issuers)
+		remaining = remaining[1:]
+	} else {
+		if len(args) < 4 {
+			return failf("Usage: cf dns caa delete <fqdn> <flags> <tag> <value> [--zone <zone>] [--yes|--force|-f] [--dry-run]")
+		}
+		fields, err := dnsCAAPositionalFields(args[1], args[2], args[3])
+		if err != nil {
+			return failf("Invalid CAA record: %v", err)
+		}
+		wanted = []dnsCAAFields{fields}
+		remaining = args[4:]
 	}
-	if len(unknown) > 0 {
-		return failf("Unknown argument: %s", strings.Join(unknown, " "))
+	options, err := parseDNSChangeOptions(remaining, true)
+	if err != nil {
+		return err
 	}
-	zone, err := a.resolveZone(a.ctx, name, zoneHint)
+	zone, err := a.resolveZone(a.ctx, name, options.zone)
 	if err != nil {
 		return err
 	}
@@ -567,129 +566,48 @@ func (a *App) runDNSCAADelete(args []string) error {
 	if err != nil {
 		return err
 	}
-	matches := make([]map[string]any, 0, len(records))
-	seenIDs := make(map[string]bool, len(records))
-	for _, record := range records {
-		id := stringValue(record["id"])
-		fields, ok := dnsCAAFieldsFromRecord(record)
-		if id == "" || seenIDs[id] || normalizeDNSName(stringValue(record["name"])) != name || !strings.EqualFold(stringValue(record["type"]), "CAA") || !ok || !fields.equal(wanted) {
-			continue
-		}
-		seenIDs[id] = true
-		matches = append(matches, record)
-	}
-	if len(matches) == 0 {
-		return failf("No matching CAA record found for %s: %s.", name, wanted.content())
-	}
-	if !force {
-		noun := "records"
-		if len(matches) == 1 {
-			noun = "record"
-		}
-		fmt.Fprintf(a.err, "The following CAA %s will be permanently deleted:\n", noun)
-		printDNSRecords(a.err, matches)
-		fmt.Fprintf(a.err, "Delete %d CAA %s? [y/N] ", len(matches), noun)
-		answer, readErr := bufio.NewReader(a.in).ReadString('\n')
-		if readErr != nil {
-			fmt.Fprintln(a.err)
-			return failf("Confirmation input is unavailable; rerun with --yes (or --force) for non-interactive deletion.")
-		}
-		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "y", "yes":
-		default:
-			return plainExitf(1, "Cancelled.")
-		}
-	}
-	for _, record := range matches {
-		id := stringValue(record["id"])
-		if err := a.deleteDNSRecord(zone.ID, id); err != nil {
-			return err
-		}
-		content := stringValue(record["content"])
-		if content == "" {
-			content = wanted.content()
-		}
-		a.println("deleted CAA %s -> %s  id=%s", stringValue(record["name"]), content, id)
-	}
-	return nil
-}
-
-func (a *App) runDNSCAABundleDelete(bundleNames []string, args []string) error {
-	if len(args) == 0 {
-		return failf("Usage: cf dns caa delete <fqdn> --bundle <name> [--bundle <name> ...] [--zone <zone>] [--yes|--force|-f]")
-	}
-	name := normalizeDNSName(args[0])
-	if name == "" {
-		return failf("DNS record name cannot be empty.")
-	}
-	issuers, ok := dnsCAABundleIssuers(bundleNames)
-	if !ok {
-		return failf("Unknown CAA bundle; available bundles: %s.", dnsCAABundleNames)
-	}
-	bundleLabel := strings.Join(bundleNames, ",")
-	zoneHint := a.env.Get("CF_ZONE_ID")
-	force := false
-	var unknown []string
-	for remaining := args[1:]; len(remaining) > 0; {
-		argument := remaining[0]
-		remaining = remaining[1:]
-		switch {
-		case argument == "--zone":
-			if len(remaining) == 0 {
-				return failf("--zone requires a value.")
-			}
-			zoneHint, remaining = remaining[0], remaining[1:]
-		case strings.HasPrefix(argument, "--zone="):
-			zoneHint = strings.TrimPrefix(argument, "--zone=")
-		case argument == "--yes" || argument == "--force" || argument == "-f":
-			force = true
-		default:
-			unknown = append(unknown, argument)
-		}
-	}
-	if len(unknown) > 0 {
-		return failf("Unknown argument: %s", strings.Join(unknown, " "))
-	}
-	zone, err := a.resolveZone(a.ctx, name, zoneHint)
-	if err != nil {
-		return err
-	}
-	records, err := a.fetchDNSRecords(a.ctx, zone.ID, name, "CAA")
-	if err != nil {
-		return err
-	}
-	desired := make(map[string]bool, len(issuers)*2)
-	for _, fields := range dnsCAABundleRecords(issuers) {
+	desired := make(map[string]bool, len(wanted))
+	for _, fields := range wanted {
 		desired[dnsCAABundleRecordKey(fields)] = true
 	}
-	matches := make([]map[string]any, 0, len(desired))
+	var matches []dnsDeletion
 	found := make(map[string]bool, len(desired))
-	seenIDs := make(map[string]bool, len(records))
 	for _, record := range records {
-		id := stringValue(record["id"])
 		fields, valid := dnsCAAFieldsFromRecord(record)
 		key := dnsCAABundleRecordKey(fields)
-		if id == "" || seenIDs[id] || normalizeDNSName(stringValue(record["name"])) != name || !strings.EqualFold(stringValue(record["type"]), "CAA") || !valid || !desired[key] {
+		if !valid || !desired[key] {
 			continue
 		}
-		seenIDs[id] = true
 		found[key] = true
-		matches = append(matches, record)
+		matches = append(matches, dnsDeletion{zoneID: zone.ID, record: record})
 	}
+	bundleLabel := strings.Join(bundleNames, ",")
 	if len(matches) == 0 {
+		if !hasBundle {
+			return failf("No matching CAA record found for %s: %s.", name, wanted[0].content())
+		}
 		fmt.Fprintf(a.err, "CAA bundles %s are already absent from %s; nothing to remove.\n", bundleLabel, name)
 		return nil
 	}
 	if len(found) < len(desired) {
-		fmt.Fprintf(a.err, "Warning: found %d of %d CAA bundles %s members at %s; removing the members that are present.\n", len(found), len(desired), bundleLabel, name)
+		fmt.Fprintf(a.err, "Warning: found %d of %d CAA bundles %s members at %s. Only matching members are included.\n", len(found), len(desired), bundleLabel, name)
 	}
-	if !force {
+	if options.dryRun {
+		return a.previewDNSDeletes(matches)
+	}
+	if !options.force {
 		noun := "records"
 		if len(matches) == 1 {
 			noun = "record"
 		}
-		fmt.Fprintf(a.err, "The following %d CAA bundles %s %s will be permanently deleted:\n", len(matches), bundleLabel, noun)
-		printDNSRecords(a.err, matches)
+		if hasBundle {
+			fmt.Fprintf(a.err, "The following %d CAA bundles %s %s will be permanently deleted:\n", len(matches), bundleLabel, noun)
+		} else {
+			fmt.Fprintf(a.err, "The following CAA %s will be permanently deleted:\n", noun)
+		}
+		for _, match := range matches {
+			fmt.Fprintln(a.err, dnsDeletionRecordDetails(match.record))
+		}
 		fmt.Fprintf(a.err, "Delete %d CAA %s? [y/N] ", len(matches), noun)
 		answer, readErr := bufio.NewReader(a.in).ReadString('\n')
 		if readErr != nil {
@@ -702,18 +620,15 @@ func (a *App) runDNSCAABundleDelete(bundleNames []string, args []string) error {
 			return plainExitf(1, "Cancelled.")
 		}
 	}
-	for _, record := range matches {
-		id := stringValue(record["id"])
-		if err := a.deleteDNSRecord(zone.ID, id); err != nil {
+	suffix := ""
+	if hasBundle {
+		suffix = "  bundle=" + bundleLabel
+	}
+	for _, match := range matches {
+		if err := a.deleteDNSRecord(match.zoneID, stringValue(match.record["id"])); err != nil {
 			return err
 		}
-		content := stringValue(record["content"])
-		if content == "" {
-			if fields, valid := dnsCAAFieldsFromRecord(record); valid {
-				content = fields.content()
-			}
-		}
-		a.println("deleted CAA %s -> %s  id=%s  bundle=%s", stringValue(record["name"]), content, id, bundleLabel)
+		a.println("deleted %s%s", dnsDeletionRecordDetails(match.record), suffix)
 	}
 	return nil
 }

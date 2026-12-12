@@ -23,6 +23,8 @@ func dnsCommandHelp() map[string]commandHelp {
 			Usage:   []string{"cf dns <command> [arguments] [options]"},
 			Details: "Owner names are fully qualified hostnames. Most commands accept --zone\n" +
 				"to select a zone by name or ID, falling back to CF_ZONE_ID and zone inference.\n" +
+				"Name lookups use the selected account (CF_ACCOUNT_ID). If the most specific\n" +
+				"zone is ambiguous, select an account with cf use or pass a zone ID.\n" +
 				"Read operations require DNS Read or DNS Write; changes require DNS Write.\n" +
 				"The command help below includes all DNS subcommands and their options.",
 		},
@@ -32,17 +34,23 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns add <fqdn> <type> <content> [options]",
 				"cf dns add <fqdn> DUMMY [options]",
 				"cf dns add <fqdn> [<ttl>] IN <type> <content> [options]",
+				"cf dns add <fqdn> MX <priority> <mail-server> [options]",
+				"cf dns add <fqdn> [<ttl>] IN MX <priority> <mail-server> [options]",
 				"cf dns add <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [options]",
 			},
-			Options: []helpOption{proxy, ttl, comment, tag, tags, zone, requestedBy, rrset, force},
+			Options: []helpOption{proxy, ttl, comment, tag, tags, zone, requestedBy, rrset, force, dryRun},
 			Details: dnsWriteArgumentsHelp + "\n\n" +
-				"DUMMY is an add-only, case-insensitive shorthand for A 192.0.2.1 and\n" +
+				"DUMMY is a case-insensitive shorthand for A 192.0.2.1 and\n" +
 				"takes no content argument. Normal options and duplicate checks still apply.\n\n" +
+				dnsMXWriteArgumentsHelp + "\n" +
+				"Duplicate MX records match both the mail server and priority.\n\n" +
 				"Existing records:\n" +
 				"  An RRset is the set of records with the same owner name and record type.\n" +
 				"  Exact duplicates fail by default; --force warns and skips the write.\n" +
 				"  Duplicate identity ignores TTL, proxy status, comments, and tags.\n" +
-				"  Distinct TXT and CAA values are added directly. Other existing RRsets require\n" +
+				"  Use cf dns spf add or remove to edit an existing SPF policy. A second\n" +
+				"  policy is rejected even with --force. Distinct ordinary TXT and CAA values\n" +
+				"  are added directly. Other existing RRsets require\n" +
 				"  confirmation, --rrset, or --force. Those two flags are mutually exclusive.\n" +
 				"  A conflicting CNAME or a second distinct CNAME is rejected in every mode.\n" +
 				"  Both A and AAAA records are checked before changing effective proxy status:\n" +
@@ -53,6 +61,7 @@ func dnsCommandHelp() map[string]commandHelp {
 			Examples: []string{
 				"cf dns add www.example.com A 192.0.2.10 --proxied false --ttl 300",
 				"cf dns add example.com DUMMY",
+				"cf dns add example.com 3600 IN MX 0 mx.example.net",
 				"cf dns add selector._domainkey.example.com. 300 IN CNAME selector.provider.example.",
 				"cf dns add example.com TXT 'site-verification=token' --comment 'Domain verification'",
 				"cf dns add api.example.com A 192.0.2.20 --rrset --requested-by 'Jane Doe <jane@example.com>'",
@@ -62,20 +71,37 @@ func dnsCommandHelp() map[string]commandHelp {
 			Summary: "Create a missing record or replace an existing RRset with one record.",
 			Usage: []string{
 				"cf dns set <fqdn> <type> <content> [options]",
+				"cf dns set <fqdn> DUMMY [options]",
 				"cf dns set <fqdn> [<ttl>] IN <type> <content> [options]",
+				"cf dns set <fqdn> MX <priority> <mail-server> [options]",
+				"cf dns set <fqdn> [<ttl>] IN MX <priority> <mail-server> [options]",
 				"cf dns set <fqdn> [<ttl> IN] CAA <flags> <tag> <value> [options]",
 			},
-			Options: []helpOption{proxy, ttl, comment, tag, tags, zone},
+			Options: []helpOption{proxy, ttl, comment, tag, tags, zone, dryRun},
 			Details: dnsWriteArgumentsHelp + "\n\n" +
-				"If records of this name and type exist, update the first and delete the\n" +
-				"remaining records of that name and type. This replacement does not prompt.\n" +
-				"Without a match, create a new record. Omitted TTL and proxy options use the\n" +
-				"defaults below rather than retaining those fields from the existing record.\n\n" +
+				"If records of this name and type exist, update one and delete the rest.\n" +
+				"Replacement itself skips confirmation, including for unrelated TXT values.\n" +
+				"Use --dry-run to check the retained ID and each deletion. Multiple records\n" +
+				"are replaced in a single batch of up to 200 operations. Larger changes fail.\n" +
+				"If the RRset is empty, create one record. Omitted TTL and proxy options\n" +
+				"use the defaults below.\n\n" +
+				"If the default would also proxy the other address family, confirm the\n" +
+				"change or specify --proxied true. A DNS-only request fails when a proxied\n" +
+				"record in the other address family would remain at this name.\n\n" +
+				dnsMXWriteArgumentsHelp + "\n" +
+				"For MX, retain the ID of an existing record with the same mail server\n" +
+				"and priority when one exists. In other cases, update the first record.\n\n" +
+				"DUMMY takes no content argument and sets one A record to 192.0.2.1. It\n" +
+				"replaces A, AAAA, and CNAME records at the exact owner, preserving other\n" +
+				"record types and descendant names. Existing records are replaced in one\n" +
+				"batch without prompting. If an A record exists, its ID is retained.\n\n" +
 				dnsProxyDefaultsHelp + "\n\n" + dnsAttributionHelp + "\n\n" +
 				"Updates preserve existing attribution and add Edited by (E:<email> on\n" +
 				"Free zones) only when the current user is not already attributed.\n\n" + dnsRecordsDocsHelp,
 			Examples: []string{
 				"cf dns set www.example.com A 192.0.2.10 --proxied false --ttl 300",
+				"cf dns set example.com DUMMY",
+				"cf dns set example.com 3600 IN MX 0 mx.example.net --dry-run",
 				"cf dns set selector._domainkey.example.com. IN CNAME selector.provider.example.",
 			},
 		},
@@ -150,6 +176,32 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns delete staging.example.com --include-subdomains --yes",
 				"cf dns remove example.com IN CAA 0 issue letsencrypt.org --yes",
 			},
+		},
+		"dns spf": {
+			Summary: "Edit terms in an existing SPF policy.",
+			Usage:   []string{"cf dns spf <add|remove> <fqdn> <term> [--zone <name|id>] [--dry-run]"},
+			Details: "SPF is stored in a TXT record starting with v=spf1. Each edit requires one\n" +
+				"existing SPF record at the exact owner and updates that record's content.\n" +
+				"Use cf dns get <fqdn> TXT --no-resolve to inspect the current TXT records.\n\n" +
+				"Cloudflare documentation:\n" +
+				"  https://developers.cloudflare.com/dns/manage-dns-records/how-to/set-up-google-workspace/#spf\n" +
+				"  https://developers.cloudflare.com/api/dns/records/methods/edit/",
+		},
+		"dns spf add": {
+			Summary: "Add one term to an existing SPF policy.",
+			Usage:   []string{"cf dns spf add <fqdn> <term> [--zone <name|id>] [--dry-run]"},
+			Options: []helpOption{zone, dryRun},
+			Details: "New mechanisms are inserted before the policy's all mechanism if present.\n" +
+				"Adding a term that is already present succeeds without writing to DNS.",
+			Examples: []string{"cf dns spf add example.com include:_spf.example.net"},
+		},
+		"dns spf remove": {
+			Summary: "Remove one term from an existing SPF policy.",
+			Usage:   []string{"cf dns spf remove <fqdn> <term> [--zone <name|id>] [--dry-run]"},
+			Options: []helpOption{zone, dryRun},
+			Details: "Supply a complete SPF term, including any qualifier. Removing an absent\n" +
+				"term succeeds without writing to DNS.",
+			Examples: []string{"cf dns spf remove example.com include:_spf.example.net"},
 		},
 		"dns backup": {
 			Summary: "Export a zone or one exact hostname in BIND zone-file format.",
@@ -243,7 +295,7 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns caa add <fqdn> --bundle <name> [--bundle <name> ...] [options]",
 			},
 			Options: []helpOption{
-				bundle, ttl, comment, tag, tags, requestedBy, zone, rrset, force,
+				bundle, ttl, comment, tag, tags, requestedBy, zone, rrset, force, dryRun,
 				{Forms: []string{"--proxied"}, Value: "false", Description: "CAA records are always DNS-only; true is rejected."},
 			},
 			Details: dnsCAAArgumentsHelp + "\n\n" + dnsCAABundlesHelp + "\n\n" +
@@ -282,7 +334,7 @@ func dnsCommandHelp() map[string]commandHelp {
 			Options: []helpOption{
 				bundle,
 				{Forms: []string{"--all"}, Description: "Delete every CAA record at the exact owner. Cannot be combined with --bundle or tuple arguments."},
-				zone, confirmDelete,
+				zone, confirmDelete, dryRun,
 			},
 			Details: dnsCAAArgumentsHelp + "\n\n" + dnsCAABundlesHelp + "\n\n" +
 				"Only exact flags/tag/value matches are removed; TTL and metadata do not\n" +
@@ -309,6 +361,10 @@ const dnsWriteArgumentsHelp = `Arguments:
 
 CAA content may be one quoted flags/tag/value string or three arguments.
 Direct CNAME targets are absolute with or without a trailing dot.`
+
+const dnsMXWriteArgumentsHelp = `For MX, pass the priority (0–65535) and mail server as separate arguments.
+Give the actual hostname instead of @. Only MX 0 . requests a null MX,
+which must be the sole MX record and declares that this name accepts no mail.`
 
 const dnsProxyDefaultsHelp = `Proxy defaults:
   A, AAAA, and CNAME normally default to proxied. All other types are DNS-only.

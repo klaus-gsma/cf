@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net/netip"
 	"strconv"
 	"strings"
 )
@@ -701,11 +700,8 @@ func normalizeDNSBindRData(recordType string, tokens []dnsBindToken, origin stri
 		if err != nil {
 			return "", "", nil, nil, fmt.Errorf("invalid %s address: %w", recordType, err)
 		}
-		address, err := netip.ParseAddr(value)
-		if err != nil || (recordType == "A" && !address.Is4()) || (recordType == "AAAA" && !address.Is6()) {
-			return "", "", nil, nil, fmt.Errorf("invalid %s address %q", recordType, value)
-		}
-		return address.String(), "", nil, nil, nil
+		address, err := canonicalDNSAddress(recordType, value)
+		return address, "", nil, nil, err
 	case "CNAME", "DNAME", "NS", "PTR":
 		if err := requireFields(1); err != nil {
 			return "", "", nil, nil, err

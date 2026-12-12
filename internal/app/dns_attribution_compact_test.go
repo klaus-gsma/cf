@@ -56,16 +56,16 @@ func TestDNSAddFreeZoneUsesCompactRequestedAndAddedAttribution(t *testing.T) {
 func TestDNSSetFreeZoneMigratesLongAttributionToCompactDogCatCase(t *testing.T) {
 	const existing = "Requested by: Dog <dog@example.com>; Added by: Cat <cat@example.net>"
 	application, transport := newDNSSetAttributionTestApp(t, existing)
-	transport.record["name"] = "dog.dudas.in"
-	useDNSAttributionActor(application, "Klaus Dudas", "klaus@example.com")
-	planRequests := useDNSAttributionZonePlan(t, application, "free", "dudas.in")
+	transport.record["name"] = "dog.example.org"
+	useDNSAttributionActor(application, "Jamie Smith", "jamie@example.com")
+	planRequests := useDNSAttributionZonePlan(t, application, "free", "example.org")
 
-	if err := application.runDNSWrite("set", dnsAddArgs("dog.dudas.in", "A", "1.1.1.1")); err != nil {
+	if err := application.runDNSWrite("set", dnsAddArgs("dog.example.org", "A", "1.1.1.1")); err != nil {
 		t.Fatalf("free-zone dns set: %v", err)
 	}
 
 	put := dnsSetAttributionPut(t, transport.requests)
-	want := "R:<dog@example.com>;A:<cat@example.net>;E:<klaus@example.com>"
+	want := "R:<dog@example.com>;A:<cat@example.net>;E:<jamie@example.com>"
 	if got := stringValue(put.body["comment"]); got != want {
 		t.Fatalf("updated comment = %q, want compact migrated attribution %q", got, want)
 	}
@@ -80,16 +80,16 @@ func TestDNSSetFreeZoneMigratesLongAttributionToCompactDogCatCase(t *testing.T) 
 func TestDNSSetPaidZoneKeepsFullAttributionNames(t *testing.T) {
 	const existing = "Requested by: Dog <dog@example.com>; Added by: Cat <cat@example.net>"
 	application, transport := newDNSSetAttributionTestApp(t, existing)
-	transport.record["name"] = "dog.dudas.in"
-	useDNSAttributionActor(application, "Klaus Dudas", "klaus@example.com")
-	planRequests := useDNSAttributionZonePlan(t, application, "business", "dudas.in")
+	transport.record["name"] = "dog.example.org"
+	useDNSAttributionActor(application, "Jamie Smith", "jamie@example.com")
+	planRequests := useDNSAttributionZonePlan(t, application, "business", "example.org")
 
-	if err := application.runDNSWrite("set", dnsAddArgs("dog.dudas.in", "A", "1.1.1.1")); err != nil {
+	if err := application.runDNSWrite("set", dnsAddArgs("dog.example.org", "A", "1.1.1.1")); err != nil {
 		t.Fatalf("paid-zone dns set: %v", err)
 	}
 
 	put := dnsSetAttributionPut(t, transport.requests)
-	want := existing + "; Edited by: Klaus Dudas <klaus@example.com>"
+	want := existing + "; Edited by: Jamie Smith <jamie@example.com>"
 	if got := stringValue(put.body["comment"]); got != want {
 		t.Fatalf("updated comment = %q, want full paid-zone attribution %q", got, want)
 	}
@@ -101,7 +101,7 @@ func TestDNSSetPaidZoneKeepsFullAttributionNames(t *testing.T) {
 func TestDNSSetFreeZoneTruncatesCompactAttributionAtOneHundredCharacters(t *testing.T) {
 	existing := strings.Repeat("x", 93)
 	application, transport := newDNSSetAttributionTestApp(t, existing)
-	useDNSAttributionActor(application, "Klaus Dudas", "klaus@example.com")
+	useDNSAttributionActor(application, "Jamie Smith", "jamie@example.com")
 	useDNSAttributionZonePlan(t, application, "free", "example.com")
 
 	if err := application.runDNSWrite("set", dnsAddArgs("www.example.com", "A", "192.0.2.2")); err != nil {
@@ -109,7 +109,7 @@ func TestDNSSetFreeZoneTruncatesCompactAttributionAtOneHundredCharacters(t *test
 	}
 
 	put := dnsSetAttributionPut(t, transport.requests)
-	want := existing + ";E:<kla"
+	want := existing + ";E:<jam"
 	comment := stringValue(put.body["comment"])
 	if comment != want {
 		t.Fatalf("updated comment = %q, want truncated compact attribution %q", comment, want)
@@ -117,7 +117,7 @@ func TestDNSSetFreeZoneTruncatesCompactAttributionAtOneHundredCharacters(t *test
 	if got := len([]rune(comment)); got != 100 {
 		t.Fatalf("updated comment length = %d, want 100 characters", got)
 	}
-	if dnsCommentHasAttribution(comment, []dnsAttributionRole{dnsAttributionEdited}, "klaus@example.com") {
+	if dnsCommentHasAttribution(comment, []dnsAttributionRole{dnsAttributionEdited}, "jamie@example.com") {
 		t.Fatalf("truncated attribution %q must not count as a complete editor identity", comment)
 	}
 }
@@ -125,7 +125,7 @@ func TestDNSSetFreeZoneTruncatesCompactAttributionAtOneHundredCharacters(t *test
 func TestDNSSetFreeZoneTruncatesCompactAttributionByUnicodeCharacters(t *testing.T) {
 	existing := strings.Repeat("界", 93)
 	application, transport := newDNSSetAttributionTestApp(t, existing)
-	useDNSAttributionActor(application, "Klaus Dudas", "klaus@example.com")
+	useDNSAttributionActor(application, "Jamie Smith", "jamie@example.com")
 	useDNSAttributionZonePlan(t, application, "free", "example.com")
 
 	if err := application.runDNSWrite("set", dnsAddArgs("www.example.com", "A", "192.0.2.2")); err != nil {
@@ -133,7 +133,7 @@ func TestDNSSetFreeZoneTruncatesCompactAttributionByUnicodeCharacters(t *testing
 	}
 
 	put := dnsSetAttributionPut(t, transport.requests)
-	want := existing + ";E:<kla"
+	want := existing + ";E:<jam"
 	comment := stringValue(put.body["comment"])
 	if comment != want {
 		t.Fatalf("updated comment = %q, want rune-truncated compact attribution %q", comment, want)
@@ -147,9 +147,9 @@ func TestDNSSetFreeZoneTruncatesCompactAttributionByUnicodeCharacters(t *testing
 }
 
 func TestDNSSetFreeZoneCompleteCompactActorSuppressesEditedAttribution(t *testing.T) {
-	const existing = "A:<klaus@example.com>"
+	const existing = "A:<jamie@example.com>"
 	application, transport := newDNSSetAttributionTestApp(t, existing)
-	useDNSAttributionActor(application, "Klaus Dudas", "klaus@example.com")
+	useDNSAttributionActor(application, "Jamie Smith", "jamie@example.com")
 	useDNSAttributionZonePlan(t, application, "free", "example.com")
 
 	if err := application.runDNSWrite("set", dnsAddArgs("www.example.com", "A", "192.0.2.2")); err != nil {
@@ -165,7 +165,7 @@ func TestDNSSetFreeZoneCompleteCompactActorSuppressesEditedAttribution(t *testin
 func TestDNSSetFreeZoneCanonicalizesExactRoleDuplicatesButPreservesDistinctRoles(t *testing.T) {
 	const existing = "Requested by: Dog <dog@example.com>;R:<DOG@example.com>;Added by: Dog <dog@example.com>;A:<DOG@example.com>"
 	application, transport := newDNSSetAttributionTestApp(t, existing)
-	useDNSAttributionActor(application, "Klaus Dudas", "klaus@example.com")
+	useDNSAttributionActor(application, "Jamie Smith", "jamie@example.com")
 	useDNSAttributionZonePlan(t, application, "free", "example.com")
 
 	if err := application.runDNSWrite("set", dnsAddArgs("www.example.com", "A", "192.0.2.2")); err != nil {
@@ -173,7 +173,7 @@ func TestDNSSetFreeZoneCanonicalizesExactRoleDuplicatesButPreservesDistinctRoles
 	}
 
 	put := dnsSetAttributionPut(t, transport.requests)
-	want := "R:<dog@example.com>;A:<dog@example.com>;E:<klaus@example.com>"
+	want := "R:<dog@example.com>;A:<dog@example.com>;E:<jamie@example.com>"
 	if got := stringValue(put.body["comment"]); got != want {
 		t.Fatalf("updated comment = %q, want exact-role deduplication with R and A retained as %q", got, want)
 	}
@@ -195,10 +195,10 @@ func TestDNSAddFreeZoneRejectsExplicitCommentOverOneHundredCharactersWithoutMuta
 }
 
 func TestDNSCommentCompactAttributionRequiresClosingAngleBracket(t *testing.T) {
-	if dnsCommentHasAttribution("E:<klaus@example.com", []dnsAttributionRole{dnsAttributionEdited}, "klaus@example.com") {
+	if dnsCommentHasAttribution("E:<jamie@example.com", []dnsAttributionRole{dnsAttributionEdited}, "jamie@example.com") {
 		t.Fatal("compact attribution without a closing angle bracket must not be treated as complete")
 	}
-	if !dnsCommentHasAttribution("E:<KLAUS@EXAMPLE.COM>", []dnsAttributionRole{dnsAttributionEdited}, "klaus@example.com") {
+	if !dnsCommentHasAttribution("E:<JAMIE@EXAMPLE.COM>", []dnsAttributionRole{dnsAttributionEdited}, "jamie@example.com") {
 		t.Fatal("complete compact attribution should match its email case-insensitively")
 	}
 }

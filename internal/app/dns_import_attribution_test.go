@@ -183,12 +183,12 @@ func TestDNSImportPaidAttributionUsesOneAPIIdentityForAllPosts(t *testing.T) {
 func TestDNSImportFreeAttributionUsesLocalIdentityAndCompactsBindComment(t *testing.T) {
 	path := writeDNSImportTestFile(t, strings.Join([]string{
 		"one.example.com. A 192.0.2.10 ; operator note; Requested by: Grace Hopper <grace@example.com>",
-		"two.example.com. A 192.0.2.11 ; Added by: Klaus Dudas <KLAUS@example.com>",
+		"two.example.com. A 192.0.2.11 ; Added by: Jamie Smith <JAMIE@example.com>",
 	}, "\n")+"\n")
 	transport := &dnsImportAttributionTransport{t: t, plan: "free"}
 	application, output, _ := newDNSImportAttributionTestApp(t, transport)
 	application.env.values = map[string]string{
-		"CF_FIRST_NAME": "Klaus", "CF_LAST_NAME": "Dudas", "CF_API_EMAIL": "klaus@example.com",
+		"CF_FIRST_NAME": "Jamie", "CF_LAST_NAME": "Smith", "CF_API_EMAIL": "jamie@example.com",
 	}
 
 	if err := application.runDNSImport(dnsImportTestArgs(path, "--yes")); err != nil {
@@ -203,8 +203,8 @@ func TestDNSImportFreeAttributionUsesLocalIdentityAndCompactsBindComment(t *test
 	}
 	posts := dnsImportPostedRecords(t, dnsImportBatchRequest(t, transport.requests))
 	wantComments := map[string]string{
-		"one.example.com": "operator note;R:<grace@example.com>;A:<klaus@example.com>",
-		"two.example.com": "A:<KLAUS@example.com>",
+		"one.example.com": "operator note;R:<grace@example.com>;A:<jamie@example.com>",
+		"two.example.com": "A:<JAMIE@example.com>",
 	}
 	for _, post := range posts {
 		name := stringValue(post["name"])
@@ -304,7 +304,7 @@ func TestDNSImportReplaceRRSetAttributesMatchedRecordsAsEdits(t *testing.T) {
 		}
 		application, _, _ := newDNSImportAttributionTestApp(t, transport)
 		application.env.values = map[string]string{
-			"CF_FIRST_NAME": "Klaus", "CF_LAST_NAME": "Dudas", "CF_API_EMAIL": "klaus@example.com",
+			"CF_FIRST_NAME": "Jamie", "CF_LAST_NAME": "Smith", "CF_API_EMAIL": "jamie@example.com",
 		}
 
 		if err := application.runDNSImport(dnsImportTestArgs(path, "--replace-rrset", "--yes")); err != nil {
@@ -314,7 +314,7 @@ func TestDNSImportReplaceRRSetAttributesMatchedRecordsAsEdits(t *testing.T) {
 		if len(posts) != 1 {
 			t.Fatalf("batch posts = %#v, want one", posts)
 		}
-		want := "replacement note;R:<grace@example.com>;A:<previous@example.com>;E:<klaus@example.com>"
+		want := "replacement note;R:<grace@example.com>;A:<previous@example.com>;E:<jamie@example.com>"
 		if got := stringValue(posts[0]["comment"]); got != want {
 			t.Fatalf("Free replacement comment = %q, want %q", got, want)
 		}
@@ -429,7 +429,7 @@ func TestDNSImportAttributionFailuresAreAtomic(t *testing.T) {
 		transport := &dnsImportAttributionTransport{t: t}
 		application, output, _ := newDNSImportAttributionTestApp(t, transport)
 		application.env.values = map[string]string{
-			"CF_FIRST_NAME": "Klaus", "CF_LAST_NAME": "Dudas", "CF_API_EMAIL": "klaus@example.com",
+			"CF_FIRST_NAME": "Jamie", "CF_LAST_NAME": "Smith", "CF_API_EMAIL": "jamie@example.com",
 		}
 		err := application.runDNSImport(dnsImportTestArgs(path, "--yes"))
 		if err == nil || !strings.Contains(err.Error(), "plan needed to determine the DNS comment limit") {

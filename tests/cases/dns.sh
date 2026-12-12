@@ -80,6 +80,38 @@ grep -Fq 'priority=0 mx.example.net' "$test_dir/stdout" || fail "missing primary
 grep -Fq 'priority=20 mx.example.net' "$test_dir/stdout" || fail "missing secondary MX priority"
 [[ ! -s "$test_dir/stderr" ]] || fail "explicit bulk MX deletion prompted"
 pass "repeated MX deletion uses a terminal picker or explicit bulk confirmation"
+
+reset_mock dns-delete-mx-picker
+output="$("$cf" dns delete mail.example.com MX --zone "$zone_id" --dry-run </dev/null)"
+[[ "$output" == *"id=mx-primary"* && "$output" == *"id=mx-secondary"* ]] || fail "missing MX preview candidates"
+output="$("$cf" dns delete mail.example.com MX --zone "$zone_id" --content mx.example.net --priority 0 --yes --dry-run)"
+[[ "$output" == *"id=mx-primary"* && "$output" != *"id=mx-secondary"* ]] || fail "targeted MX preview"
+! grep -Fq 'METHOD=DELETE' "$MOCK_CURL_LOG" || fail "MX preview deleted records"
+pass "DNS deletion previews all matching IDs and respects exact MX priority zero"
+
+reset_mock dns-delete
+empty_type=""
+if "$cf" dns delete www.example.com "$empty_type" --include-subdomains --zone "$zone_id" --yes \
+  >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "empty type silently broadened deletion"
+fi
+grep -Fq 'cannot be empty' "$test_dir/stderr" || fail "empty type diagnostic"
+if "$cf" dns import - --zone "$zone_id" --yes --comment --dry-run </dev/null \
+  >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "missing DNS import comment accepted"
+fi
+grep -Fq -- '--comment requires' "$test_dir/stderr" || fail "missing comment diagnostic"
+[[ ! -s "$MOCK_CURL_LOG" ]] || fail "invalid DNS arguments reached the API"
+pass "empty deletion types and missing import comments stop before any lookup"
+
+reset_mock dns
+if CF_API_TOKEN="" "$cf" dns spf >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "bare SPF should return usage status"
+fi
+grep -Fq 'dns spf <add|remove>' "$test_dir/stdout" || fail "missing offline SPF usage"
+[[ ! -s "$test_dir/stderr" && ! -s "$MOCK_CURL_LOG" ]] || fail "bare SPF requested credentials"
+pass "bare SPF displays usage without credentials"
+
 reset_mock dns-delete
 output="$("$cf" dns delete www.example.com --zone "$zone_id" --include-subdomains --force)"
 [[ "$(printf '%s\n' "$output" | grep -c '^deleted ')" -eq 5 ]] \
@@ -218,8 +250,21 @@ printf '%s' "$(<"$MOCK_CURL_BODY_LOG")" | jq -e \
   >/dev/null || fail "DNS add web defaults"
 pass "DNS record creation"
 
-dkim_name='sfdcfcmwcs20260806._domainkey.mwcshanghai.com'
-dkim_target='sfdcfcmwcs20260806.2a338h.custdkim.salesforce.com'
+reset_mock dns
+for dns_action in add set; do
+  output="$("$cf" dns "$dns_action" example.com 3600 IN MX 0 mx.example.net --zone "$zone_id" --dry-run)"
+  [[ "$output" == *'would create MX example.com -> priority=0 mx.example.net'* && "$output" == *'ttl=3600'* ]] \
+    || fail "DNS $dns_action MX preview"
+  if "$cf" dns "$dns_action" example.com 3600 IN MX 0 @ --zone "$zone_id" >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+    fail "DNS $dns_action accepted an implicit null MX"
+  fi
+  grep -Fq 'null MX' "$test_dir/stderr" || fail "DNS $dns_action null MX guidance"
+done
+! grep -Eq '^METHOD=(POST|PUT|PATCH|DELETE)$' "$MOCK_CURL_LOG" || fail "MX preview or invalid exchange made a write"
+pass "DNS add and set both preview BIND-style MX priority zero and reject an implicit null MX"
+
+dkim_name='selector20260806._domainkey.example.org'
+dkim_target='selector20260806.tenant.dkim.example.net'
 reset_mock dns
 output="$("$cf" dns add "$dkim_name." 300 IN CNAME "$dkim_target." --zone "$zone_id")"
 [[ "$output" == *"created CNAME $dkim_name -> $dkim_target"* \
@@ -260,7 +305,7 @@ reset_mock dns
 printf '%s' "$(<"$MOCK_CURL_BODY_LOG")" | jq -e '.proxied == false' >/dev/null \
   || fail "DMARC delegation DNS-only default"
 reset_mock dns
-"$cf" dns add _gsma_wordpress._dev._alb._infra.gsma.dev CNAME origin.example.net \
+"$cf" dns add _example_wordpress._dev._alb._infra.example.org CNAME origin.example.net \
   --zone "$zone_id" >/dev/null
 printf '%s' "$(<"$MOCK_CURL_BODY_LOG")" | jq -e '.proxied == true' >/dev/null \
   || fail "infrastructure pointer proxy default"
@@ -278,7 +323,7 @@ reset_mock dns
 printf '%s' "$(<"$MOCK_CURL_BODY_LOG")" | jq -e '.proxied == true' >/dev/null \
   || fail "explicit proxy override"
 reset_mock dns
-if "$cf" dns add example.com MX mail.example.com --proxied true --zone "$zone_id" \
+if "$cf" dns add example.com MX 0 mail.example.com --proxied true --zone "$zone_id" \
   >"$test_dir/stdout" 2>"$test_dir/stderr"; then
   fail "non-proxyable DNS type accepted --proxied true"
 fi

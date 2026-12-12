@@ -880,14 +880,14 @@ func TestDNSImportInfersAndBatchesMultipleZones(t *testing.T) {
 		secondZoneID = "22222222222222222222222222222222"
 	)
 	zones := []zoneRef{
-		{ID: firstZoneID, Name: "4yfn.com", Status: "active"},
-		{ID: secondZoneID, Name: "mwcbarcelona.com", Status: "active"},
+		{ID: firstZoneID, Name: "example.com", Status: "active"},
+		{ID: secondZoneID, Name: "example.org", Status: "active"},
 	}
 	path := writeDNSImportTestFile(t, strings.Join([]string{
-		"sfdc4yfn20260826._domainkey.4yfn.com. IN CNAME sfdc4yfn20260826.qwv26q.custdkim.salesforce.com.",
-		"sfdc4yfn20260826A._domainkey.4yfn.com. IN CNAME sfdc4yfn20260826A.pjg9ts.custdkim.salesforce.com.",
-		"sfdcmwcb20260826._domainkey.mwcbarcelona.com. IN CNAME sfdcmwcb20260826.o9h36c.custdkim.salesforce.com.",
-		"sfdcmwcb20260826A._domainkey.mwcbarcelona.com. IN CNAME sfdcmwcb20260826A.r7k39n.custdkim.salesforce.com.",
+		"first20260826._domainkey.example.com. IN CNAME first20260826.primary.dkim.example.net.",
+		"first20260826A._domainkey.example.com. IN CNAME first20260826A.secondary.dkim.example.net.",
+		"second20260826._domainkey.example.org. IN CNAME second20260826.primary.dkim.example.net.",
+		"second20260826A._domainkey.example.org. IN CNAME second20260826A.secondary.dkim.example.net.",
 	}, "\n")+"\n")
 	application, transport, output, _ := newDNSImportMultiZoneTestApp(t, zones, nil, nil)
 
@@ -906,17 +906,17 @@ func TestDNSImportInfersAndBatchesMultipleZones(t *testing.T) {
 	if len(batches) != 2 {
 		t.Fatalf("batch count = %d, want 2; requests = %#v", len(batches), transport.requests)
 	}
-	if posts := dnsImportPostedRecords(t, batches[firstZoneID]); len(posts) != 2 || !strings.HasSuffix(stringValue(posts[0]["name"]), ".4yfn.com") || !strings.HasSuffix(stringValue(posts[1]["name"]), ".4yfn.com") {
+	if posts := dnsImportPostedRecords(t, batches[firstZoneID]); len(posts) != 2 || !strings.HasSuffix(stringValue(posts[0]["name"]), ".example.com") || !strings.HasSuffix(stringValue(posts[1]["name"]), ".example.com") {
 		t.Fatalf("first-zone posts = %#v", posts)
 	}
-	if posts := dnsImportPostedRecords(t, batches[secondZoneID]); len(posts) != 2 || !strings.HasSuffix(stringValue(posts[0]["name"]), ".mwcbarcelona.com") || !strings.HasSuffix(stringValue(posts[1]["name"]), ".mwcbarcelona.com") {
+	if posts := dnsImportPostedRecords(t, batches[secondZoneID]); len(posts) != 2 || !strings.HasSuffix(stringValue(posts[0]["name"]), ".example.org") || !strings.HasSuffix(stringValue(posts[1]["name"]), ".example.org") {
 		t.Fatalf("second-zone posts = %#v", posts)
 	}
 	for _, fragment := range []string{
-		"DNS import plan for zone 4yfn.com:",
-		"DNS import plan for zone mwcbarcelona.com:",
-		"Applied DNS import to zone 4yfn.com: 2 created, 0 deleted in one batch.",
-		"Applied DNS import to zone mwcbarcelona.com: 2 created, 0 deleted in one batch.",
+		"DNS import plan for zone example.com:",
+		"DNS import plan for zone example.org:",
+		"Applied DNS import to zone example.com: 2 created, 0 deleted in one batch.",
+		"Applied DNS import to zone example.org: 2 created, 0 deleted in one batch.",
 	} {
 		if !strings.Contains(output.String(), fragment) {
 			t.Errorf("output is missing %q:\n%s", fragment, output.String())
@@ -930,14 +930,14 @@ func TestDNSImportMultiZonePreflightCompletesBeforeMutation(t *testing.T) {
 		secondZoneID = "22222222222222222222222222222222"
 	)
 	zones := []zoneRef{
-		{ID: firstZoneID, Name: "4yfn.com", Status: "active"},
-		{ID: secondZoneID, Name: "mwcbarcelona.com", Status: "active"},
+		{ID: firstZoneID, Name: "example.com", Status: "active"},
+		{ID: secondZoneID, Name: "example.org", Status: "active"},
 	}
 	path := writeDNSImportTestFile(t, strings.Join([]string{
-		"new.4yfn.com. IN CNAME target.salesforce.com.",
-		"existing.mwcbarcelona.com. IN CNAME target.salesforce.com.",
+		"new.example.com. IN CNAME target.example.net.",
+		"existing.example.org. IN CNAME target.example.net.",
 	}, "\n")+"\n")
-	existing := dnsImportExistingRecord("existing-cname", "CNAME", "existing.mwcbarcelona.com", "target.salesforce.com")
+	existing := dnsImportExistingRecord("existing-cname", "CNAME", "existing.example.org", "target.example.net")
 	application, transport, _, _ := newDNSImportMultiZoneTestApp(t, zones, map[string][]map[string]any{
 		secondZoneID: {existing},
 	}, nil)

@@ -47,8 +47,13 @@ func TestCommandHelpScopesAndDetails(t *testing.T) {
 		},
 		{
 			args:    []string{"dns", "--help"},
-			include: []string{"cf dns add", "cf dns set", "cf dns get", "cf dns import", "cf dns backup", "cf dns delete", "cf dns caa add", "cf dns caa get", "cf dns caa delete", "--requested-by", "--replace-rrset", "--include-subdomains", "--bundle"},
+			include: []string{"cf dns add", "cf dns set", "cf dns get", "cf dns import", "cf dns backup", "cf dns delete", "cf dns caa add", "cf dns caa get", "cf dns caa delete", "cf dns spf add", "cf dns spf remove", "--requested-by", "--replace-rrset", "--include-subdomains", "--content", "--bundle"},
 			exclude: []string{"cf kv", "cf cache", "cf r2"},
+		},
+		{
+			args:    []string{"dns", "spf", "remove", "--help"},
+			include: []string{"cf dns spf remove <fqdn> <term>", "--zone", "qualifier"},
+			exclude: []string{"cf dns spf add", "cf dns delete", "--content"},
 		},
 		{
 			args:    []string{"dns", "caa", "--help"},

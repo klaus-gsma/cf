@@ -104,11 +104,22 @@ func TestDNSCAARemoveAllDeletesOnlyCAAAtExactOwner(t *testing.T) {
 		{"id": "keep-a", "type": "A", "name": "example.com", "content": "192.0.2.10"},
 		{"id": "keep-child", "type": "CAA", "name": "child.example.com", "content": `0 issue "amazontrust.com"`, "data": map[string]any{"flags": 0, "tag": "issue", "value": "amazontrust.com"}},
 	}}
-	got := runDNSDeleteNonInteractiveTest(t, pages, []string{
-		"caa", "remove", "example.com", "--all", "--zone", dnsAddTestZoneID, "--yes",
-	})
-	if want := "remove-issue,remove-wild"; strings.Join(got.deletes, ",") != want {
+	args := []string{"caa", "remove", "example.com", "--all", "--zone", dnsAddTestZoneID}
+	want := "remove-issue,remove-wild"
+	got := runDNSDeleteNonInteractiveTest(t, pages, append(args, "--yes"))
+	if strings.Join(got.deletes, ",") != want {
 		t.Fatalf("deleted IDs = %#v, want %s", got.deletes, want)
+	}
+
+	application, transport, _, stderr := newDNSDeleteSubdomainsTestApp(t, pages, strings.NewReader("yes\n"))
+	if err := application.runDNS(args); err != nil {
+		t.Fatalf("dns caa remove --all with confirmation: %v", err)
+	}
+	if !strings.Contains(stderr.String(), "Delete 2 DNS records? [y/N]") {
+		t.Fatalf("stderr = %q, want confirmation for both CAA records", stderr.String())
+	}
+	if strings.Join(transport.deletes, ",") != want {
+		t.Fatalf("deleted IDs = %#v, want %s", transport.deletes, want)
 	}
 }
 
@@ -260,7 +271,7 @@ func TestDNSCAAAddAWSBundleCreatesEightRecords(t *testing.T) {
 func TestDNSCAAAddCombinesAndDeduplicatesBundles(t *testing.T) {
 	application, transport, _, _ := newDNSAddTestApp(t, nil, nil)
 	if err := application.runDNS([]string{
-		"caa", "add", "mobilewordlive.dev",
+		"caa", "add", "example.org",
 		"--bundle", "digicert", "--bundle", "google", "--bundle", "gts",
 		"--tag", "owner:dns",
 		"--zone", dnsAddTestZoneID,
@@ -293,14 +304,14 @@ func TestDNSCAAAddCombinesAndDeduplicatesBundles(t *testing.T) {
 
 func TestDNSCAARemoveCombinesBundles(t *testing.T) {
 	pages := [][]map[string]any{{
-		{"id": "digicert-issue", "type": "CAA", "name": "mobilewordlive.dev", "content": `0 issue "digicert.com"`, "data": map[string]any{"flags": float64(0), "tag": "issue", "value": "digicert.com"}},
-		{"id": "google-issue", "type": "CAA", "name": "mobilewordlive.dev", "content": `0 issue "pki.goog"`, "data": map[string]any{"flags": float64(0), "tag": "issue", "value": "pki.goog"}},
-		{"id": "digicert-wild", "type": "CAA", "name": "mobilewordlive.dev", "content": `0 issuewild "digicert.com"`, "data": map[string]any{"flags": float64(0), "tag": "issuewild", "value": "digicert.com"}},
-		{"id": "google-wild", "type": "CAA", "name": "mobilewordlive.dev", "content": `0 issuewild "pki.goog"`, "data": map[string]any{"flags": float64(0), "tag": "issuewild", "value": "pki.goog"}},
-		{"id": "keep", "type": "CAA", "name": "mobilewordlive.dev", "content": `0 issue "amazontrust.com"`, "data": map[string]any{"flags": float64(0), "tag": "issue", "value": "amazontrust.com"}},
+		{"id": "digicert-issue", "type": "CAA", "name": "example.org", "content": `0 issue "digicert.com"`, "data": map[string]any{"flags": float64(0), "tag": "issue", "value": "digicert.com"}},
+		{"id": "google-issue", "type": "CAA", "name": "example.org", "content": `0 issue "pki.goog"`, "data": map[string]any{"flags": float64(0), "tag": "issue", "value": "pki.goog"}},
+		{"id": "digicert-wild", "type": "CAA", "name": "example.org", "content": `0 issuewild "digicert.com"`, "data": map[string]any{"flags": float64(0), "tag": "issuewild", "value": "digicert.com"}},
+		{"id": "google-wild", "type": "CAA", "name": "example.org", "content": `0 issuewild "pki.goog"`, "data": map[string]any{"flags": float64(0), "tag": "issuewild", "value": "pki.goog"}},
+		{"id": "keep", "type": "CAA", "name": "example.org", "content": `0 issue "amazontrust.com"`, "data": map[string]any{"flags": float64(0), "tag": "issue", "value": "amazontrust.com"}},
 	}}
 	got := runDNSDeleteNonInteractiveTest(t, pages, []string{
-		"caa", "remove", "mobilewordlive.dev",
+		"caa", "remove", "example.org",
 		"--bundle", "digicert", "--bundle=google",
 		"--zone", dnsAddTestZoneID, "--yes",
 	})
@@ -386,5 +397,86 @@ func TestDNSCAARemoveAbsentBundleIsIdempotent(t *testing.T) {
 	}
 	if !strings.Contains(got.errors, "already absent") {
 		t.Fatalf("stderr = %q, want idempotent no-op message", got.errors)
+	}
+}
+
+func TestDNSCAADryRunAdd(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		count int
+	}{
+		{"single", []string{"caa", "create", "example.com", "0", "issue", "digicert.com", "--dry-run"}, 1},
+		{"bundle", []string{"caa", "add", "example.com", "--dry-run", "--bundle", "digicert", "--bundle=digicert"}, 2},
+		{"BIND", []string{"add", "example.com", "300", "IN", "CAA", "0", "issue", "digicert.com", "--dry-run"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, transport, out, _ := newDNSAddTestApp(t, nil, dnsPanicReader{})
+			if err := app.runDNS(append(tc.args, "--zone", dnsAddTestZoneID)); err != nil {
+				t.Fatal(err)
+			}
+			if len(transport.requests) == 0 || dnsAddMutationCount(transport.requests) != 0 {
+				t.Fatalf("expected reads only, got %#v", transport.requests)
+			}
+			if strings.Count(out.String(), "Dry run: would create") != tc.count || !strings.Contains(out.String(), "digicert.com") || (tc.count > 1 && !strings.Contains(out.String(), "issuewild")) {
+				t.Fatalf("unexpected creation preview: %q", out)
+			}
+		})
+	}
+}
+
+func TestDNSCAADryRunDelete(t *testing.T) {
+	pages := [][]map[string]any{{
+		{"id": "single", "type": "CAA", "name": "example.com", "data": map[string]any{"flags": 0, "tag": "issue", "value": "digicert.com"}},
+		{"id": "wild", "type": "CAA", "name": "example.com", "data": map[string]any{"flags": 0, "tag": "issuewild", "value": "digicert.com"}},
+		{"id": "other", "type": "CAA", "name": "example.com", "content": `0 issue "pki.goog"`},
+		{"id": "child", "type": "CAA", "name": "sub.example.com", "content": `0 issue "digicert.com"`},
+	}}
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		count int
+	}{
+		{"exact", []string{"caa", "delete", "example.com", "0", "issue", "digicert.com", "--dry-run"}, 1},
+		{"bundle", []string{"caa", "rm", "example.com", "--dry-run", "--bundle=digicert", "--force"}, 2},
+		{"all", []string{"caa", "remove", "example.com", "--dry-run", "--all", "--yes"}, 3},
+		{"BIND", []string{"del", "example.com", "3600", "IN", "CAA", "0", "issue", "digicert.com", "--yes", "--dry-run"}, 1},
+		{"generic", []string{"delete", "example.com", "CAA", "--dry-run"}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := runDNSDeleteNonInteractiveTest(t, pages, append(tc.args, "--zone", dnsAddTestZoneID))
+			if len(got.deletes) != 0 || strings.Contains(got.errors, "[y/N]") {
+				t.Fatalf("unexpected deletion or prompt: %#v", got)
+			}
+			if strings.Count(got.output, "Dry run: would delete") != tc.count || !strings.Contains(got.output, "digicert.com") || strings.Contains(got.output, "id=child") {
+				t.Fatalf("unexpected deletion preview: %q", got.output)
+			}
+			for i, id := range []string{"single", "wild", "other"} {
+				if strings.Contains(got.output, "id="+id) != (i < tc.count) {
+					t.Errorf("unexpected selection for %s: %q", id, got.output)
+				}
+			}
+		})
+	}
+}
+
+func TestDNSCAARejectsMissingValuesBeforeDryRun(t *testing.T) {
+	for _, args := range [][]string{
+		{"add", "example.com", "CAA", "0", "issue", "--dry-run"},
+		{"set", "example.com", "300", "IN", "CAA", "0", "issue", "--dry-run"},
+		{"delete", "example.com", "CAA", "0", "issue", "--dry-run", "--yes"},
+		{"caa", "add", "example.com", "0", "issue", "--dry-run"},
+		{"caa", "remove", "example.com", "0", "issue", "--dry-run", "--yes"},
+		{"caa", "add", "example.com", "--bundle", "--dry-run"},
+		{"caa", "add", "example.com", "--bundle", "google", "--comment", "--dry-run"},
+		{"caa", "delete", "example.com", "--all", "--zone", "--dry-run"},
+		{"caa", "delete", "example.com", "--bundle", "google", "--zone", "--dry-run"},
+		{"caa", "remove", "example.com", "0", "issue", "pki.goog", "--zone", "--dry-run"},
+	} {
+		app, transport, _, _ := newDNSAddTestApp(t, nil, dnsPanicReader{})
+		app.env.values["CF_ZONE_ID"] = dnsAddTestZoneID
+		if err := app.runDNS(args); err == nil || len(transport.requests) != 0 {
+			t.Errorf("expected invalid %q to fail before requests, got err=%v requests=%v", args, err, transport.requests)
+		}
 	}
 }

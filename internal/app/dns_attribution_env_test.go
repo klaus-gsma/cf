@@ -11,9 +11,9 @@ import (
 func TestDNSAddUsesConfiguredIdentityWithoutUserLookup(t *testing.T) {
 	application, transport, _, _ := newDNSAddTestApp(t, nil, nil)
 	application.env.values = map[string]string{
-		"CF_FIRST_NAME": "Klaus",
-		"CF_LAST_NAME":  "Dudas",
-		"CF_API_EMAIL":  "klaus@example.com",
+		"CF_FIRST_NAME": "Jamie",
+		"CF_LAST_NAME":  "Smith",
+		"CF_API_EMAIL":  "jamie@example.com",
 	}
 
 	if err := application.runDNSWrite("add", dnsAddArgs("www.example.com", "A", "192.0.2.10")); err != nil {
@@ -27,7 +27,7 @@ func TestDNSAddUsesConfiguredIdentityWithoutUserLookup(t *testing.T) {
 	if postIndex < 0 {
 		t.Fatalf("requests = %#v, want DNS POST", transport.requests)
 	}
-	if got, want := stringValue(transport.requests[postIndex].body["comment"]), "Added by: Klaus Dudas <klaus@example.com>"; got != want {
+	if got, want := stringValue(transport.requests[postIndex].body["comment"]), "Added by: Jamie Smith <jamie@example.com>"; got != want {
 		t.Fatalf("created comment = %q, want %q", got, want)
 	}
 }
@@ -35,9 +35,9 @@ func TestDNSAddUsesConfiguredIdentityWithoutUserLookup(t *testing.T) {
 func TestDNSSetUsesConfiguredIdentityWithoutUserLookup(t *testing.T) {
 	application, transport := newDNSSetAttributionTestApp(t, "Provisioned by migration")
 	application.env.values = map[string]string{
-		"CF_FIRST_NAME": "Klaus",
-		"CF_LAST_NAME":  "Dudas",
-		"CF_API_EMAIL":  "klaus@example.com",
+		"CF_FIRST_NAME": "Jamie",
+		"CF_LAST_NAME":  "Smith",
+		"CF_API_EMAIL":  "jamie@example.com",
 	}
 
 	if err := application.runDNSWrite("set", dnsAddArgs("www.example.com", "A", "192.0.2.2")); err != nil {
@@ -50,7 +50,7 @@ func TestDNSSetUsesConfiguredIdentityWithoutUserLookup(t *testing.T) {
 		}
 	}
 	put := dnsSetAttributionPut(t, transport.requests)
-	if got, want := stringValue(put.body["comment"]), "Provisioned by migration; Edited by: Klaus Dudas <klaus@example.com>"; got != want {
+	if got, want := stringValue(put.body["comment"]), "Provisioned by migration; Edited by: Jamie Smith <jamie@example.com>"; got != want {
 		t.Fatalf("updated comment = %q, want %q", got, want)
 	}
 }
@@ -63,37 +63,37 @@ func TestDNSConfiguredIdentityRejectsPartialOrInvalidValuesWithoutUserLookup(t *
 		{
 			name: "first name only",
 			values: map[string]string{
-				"CF_FIRST_NAME": "Klaus", "CF_API_EMAIL": "klaus@example.com",
+				"CF_FIRST_NAME": "Jamie", "CF_API_EMAIL": "jamie@example.com",
 			},
 		},
 		{
 			name: "last name only",
 			values: map[string]string{
-				"CF_LAST_NAME": "Dudas", "CF_API_EMAIL": "klaus@example.com",
+				"CF_LAST_NAME": "Smith", "CF_API_EMAIL": "jamie@example.com",
 			},
 		},
 		{
 			name: "missing email",
 			values: map[string]string{
-				"CF_FIRST_NAME": "Klaus", "CF_LAST_NAME": "Dudas",
+				"CF_FIRST_NAME": "Jamie", "CF_LAST_NAME": "Smith",
 			},
 		},
 		{
 			name: "whitespace-only names",
 			values: map[string]string{
-				"CF_FIRST_NAME": "   ", "CF_LAST_NAME": "\t", "CF_API_EMAIL": "klaus@example.com",
+				"CF_FIRST_NAME": "   ", "CF_LAST_NAME": "\t", "CF_API_EMAIL": "jamie@example.com",
 			},
 		},
 		{
 			name: "invalid name",
 			values: map[string]string{
-				"CF_FIRST_NAME": "Klaus; Edited by", "CF_LAST_NAME": "Dudas", "CF_API_EMAIL": "klaus@example.com",
+				"CF_FIRST_NAME": "Jamie; Edited by", "CF_LAST_NAME": "Smith", "CF_API_EMAIL": "jamie@example.com",
 			},
 		},
 		{
 			name: "invalid email",
 			values: map[string]string{
-				"CF_FIRST_NAME": "Klaus", "CF_LAST_NAME": "Dudas", "CF_API_EMAIL": "not-an-email",
+				"CF_FIRST_NAME": "Jamie", "CF_LAST_NAME": "Smith", "CF_API_EMAIL": "not-an-email",
 			},
 		},
 	}

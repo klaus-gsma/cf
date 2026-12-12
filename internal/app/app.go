@@ -110,7 +110,7 @@ func isScopedUsageOnlyCommand(args []string) bool {
 		}
 	}
 	if len(args) == 2 {
-		return (args[0] == "dns" && args[1] == "caa") ||
+		return (args[0] == "dns" && (args[1] == "caa" || args[1] == "spf")) ||
 			(args[0] == "user" && args[1] == "permissions") ||
 			(args[0] == "cache" && (args[1] == "rules" || args[1] == "rule")) ||
 			(args[0] == "waf" && args[1] == "managed")

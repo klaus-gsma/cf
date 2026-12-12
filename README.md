@@ -130,8 +130,9 @@ examples. A parent command includes the full instructions for every descendant:
 
 ```bash
 cf dns add --help              # Only DNS record creation
-cf dns --help                  # All DNS commands, including CAA subcommands
+cf dns --help                  # All DNS commands, including CAA and SPF
 cf dns caa --help              # Only the CAA command family
+cf dns spf --help              # Only the SPF command family
 cf list items add --help       # One nested subcommand
 cf dns add www.example.com A 192.0.2.1 --help
 ```
@@ -664,32 +665,88 @@ The completed backup atomically replaces the destination; new files use mode
 produces no DNS payload on stdout. Exports and exact-owner filters are completed
 in private temporary spools before anything is published.
 
-The zone is inferred from the longest matching zone visible to the configured
-credentials. `--zone <zone-name|zone-id>` remains available when an explicit
-zone is needed. The command uses Cloudflare's documented
+Backup uses the same zone selection as other DNS commands and Cloudflare's
 [Export DNS Records API](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/export/),
 which accepts DNS Read or DNS Write permission.
 
-## DNS add safety
+## DNS zone selection and previews
 
-`DUMMY` is an add-only shorthand for an A record pointing to `192.0.2.1`:
+DNS commands use `--zone`, then `CF_ZONE_ID`, then the most specific zone
+containing the owner. A selected account (`cf use` or `CF_ACCOUNT_ID`)
+scopes both named and inferred [zone lookups](https://developers.cloudflare.com/api/zones/methods/list/).
+If the best match is ambiguous, select the intended account or supply the
+zone ID. A saved zone ID is checked against the selected account. Passing a
+different ID with `--zone` explicitly overrides the saved selection.
+
+Preview a change with `--dry-run`. These commands read the current records
+and show the proposed changes without prompting or writing to Cloudflare.
 
 ```bash
-cf dns add the-horizon-institute.com DUMMY
-# Equivalent to:
-cf dns add the-horizon-institute.com A 192.0.2.1
+cf dns add example.com 3600 IN MX 0 mx.example.net --dry-run
+cf dns set example.com 3600 IN MX 0 mx.example.net --dry-run
+cf dns delete example.com MX --content mx.example.net --priority 0 --dry-run
+cf dns spf add example.com include:_spf.example.net --dry-run
+cf dns caa add example.com --bundle letsencrypt --dry-run
 ```
 
-The type is case-insensitive and takes no content argument. All normal add
-options, proxy defaults, attribution, and duplicate checks apply. Cloudflare's
+`dns set` replaces **every record of the given type at that name** with
+one record. For TXT this includes verification records and SPF. A preview
+shows the retained ID, the value being overwritten and each deletion. Multi-record
+replacements use one [Cloudflare batch](https://developers.cloudflare.com/dns/manage-dns-records/how-to/batch-record-changes/).
+The CLI refuses more than 200 operations on all plans to keep the replacement
+in one database transaction. Individual records can propagate at different times.
+
+## DNS add safety
+
+`DUMMY` is shorthand for an A record pointing to `192.0.2.1`:
+
+```bash
+cf dns add example.com DUMMY
+# Equivalent to:
+cf dns add example.com A 192.0.2.1
+```
+
+The type is case-insensitive and takes no content argument. Normal options,
+proxy defaults, attribution, and add duplicate checks apply. Cloudflare's
 [placeholder record guidance](https://developers.cloudflare.com/rules/page-rules/#page-rules-require-proxied-dns-records)
 uses this reserved IPv4 address for hostnames without a real origin server.
+
+Use `set` to replace the existing A, AAAA, and CNAME records at that exact name
+with one placeholder A record, or create it if none exist:
+
+```bash
+cf dns set example.com DUMMY
+```
+
+Replacement does not prompt. Other record types and descendant names are
+preserved. An existing A record keeps its ID; replacing another type uses a
+delete and create in one batch, following Cloudflare's
+[DNS record type change guidance](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/#2026-01-23).
+If Cloudflare rejects any operation, the batch applies no changes.
+
+For MX records, `dns add` and `dns set` both take the priority and mail
+server as separate arguments. Priority accepts `0` through `65535`.
+[Cloudflare MX record example](https://developers.cloudflare.com/dns/manage-dns-records/how-to/email-records/#send-and-receive-email)
+
+```bash
+cf dns add example.com 3600 IN MX 0 mx.example.net
+cf dns set example.com 3600 IN MX 0 mx.example.net
+```
+
+`dns set` reduces the MX record set at that hostname to the specified record.
+It retains the ID of an existing record with that mail server and priority.
+Use the mail server hostname with or without a trailing dot. Direct commands
+reject `@` as the exchange. Only an explicit `MX 0 .` requests a
+[null MX](https://www.rfc-editor.org/rfc/rfc7505#section-3), which must be
+the only MX and declares that the domain accepts no mail.
 
 `dns add` reads the existing same-name, same-type RRset before creating a
 record. An exact duplicate is rejected. `--force` instead reports and skips a
 duplicate as a successful no-op, while `--rrset` remains strict and fails.
-Distinct TXT values are added directly because multiple TXT values at one name
-are normal. Other distinct RRset members are displayed for confirmation; use
+Distinct ordinary TXT and CAA values are added directly. A second
+[SPF policy](https://developers.cloudflare.com/email-service/reference/troubleshooting/#multiple-spf-records)
+is rejected even with `--force`. Use `dns spf add` or `dns spf remove` to
+edit an existing policy. Other distinct RRset members are displayed for confirmation. Use
 `--rrset` or `--force` for intentional non-interactive additions. The two flags
 are mutually exclusive. Cloudflare's documented CNAME/A/AAAA conflicts, and a
 second distinct CNAME at the same owner, fail before any create request in every
@@ -705,6 +762,12 @@ proxied sibling makes DNS-only impossible. `--rrset` aborts either case;
 `--force` warns and proceeds with the former, but warns and skips the
 unachievable DNS-only addition. Existing records' stored proxy flags are never
 silently rewritten.
+
+`dns set` checks which records in the other address family will remain.
+It rejects a DNS-only request if a proxied sibling would keep the name
+proxied. When the default would also proxy DNS-only siblings, the CLI asks
+for confirmation. Use `--proxied true` to explicitly accept that effect or
+`--proxied false` to keep the whole group DNS-only.
 
 For `dns add`, `dns set`, and `dns import`, a CNAME whose normalized target is
 exactly `view.ceros.com` defaults to DNS-only. An explicit `--proxied true`
@@ -739,9 +802,9 @@ For local attribution without a profile lookup, set `CF_FIRST_NAME` and
 setting for the email address:
 
 ```dotenv
-CF_FIRST_NAME=Klaus
-CF_LAST_NAME=Dudas
-CF_API_EMAIL=klaus@example.com
+CF_FIRST_NAME=Jamie
+CF_LAST_NAME=Smith
+CF_API_EMAIL=jamie@example.com
 ```
 
 When either name is configured, all three values must be present; an incomplete
@@ -786,7 +849,7 @@ normal Free-zone forms are `A:<email>` for a new record,
 new editor. The assembled Free-zone comment is hard-truncated to 100 Unicode
 characters. The
 cut can therefore occur within a marker or email address, for example ending
-with `;E:<klaus@exam`. An incomplete final segment is never treated as a
+with `;E:<jamie@exam`. An incomplete final segment is never treated as a
 complete identity during later de-duplication. Paid-zone comments keep the full
 `Requested by`, `Added by`, and `Edited by` names and email addresses and may
 contain up to 500 characters. Comments on either plan cannot contain line
@@ -801,29 +864,29 @@ CAA records use dedicated commands so their flags, property tag, and value are
 sent through Cloudflare's structured `data` fields:
 
 ```bash
-cf dns caa add gsma.app 0 issue amazontrust.com
-cf dns caa add gsma.app 0 issuewild amazontrust.com
-cf dns caa list gsma.app
-cf dns caa remove gsma.app 0 issue amazontrust.com --yes
+cf dns caa add example.com 0 issue amazontrust.com
+cf dns caa add example.com 0 issuewild amazontrust.com
+cf dns caa list example.com
+cf dns caa remove example.com 0 issue amazontrust.com --yes
 ```
 
 The generic `dns add` and `dns remove` commands accept BIND zone-file field
 order. `IN` and an inline TTL are optional for direct additions:
 
 ```bash
-cf dns add gsma.app. CAA 0 issue "amazontrust.com"
-cf dns add gsma.app. IN CAA 0 issuewild "awstrust.com"
-cf dns add gsma.app. 300 IN CAA 0 issue "amazonaws.com"
-cf dns remove gsma.app. CAA 0 issue "amazontrust.com" --yes
+cf dns add example.com. CAA 0 issue "amazontrust.com"
+cf dns add example.com. IN CAA 0 issuewild "awstrust.com"
+cf dns add example.com. 300 IN CAA 0 issue "amazonaws.com"
+cf dns remove example.com. CAA 0 issue "amazontrust.com" --yes
 ```
 
 CAA records in a BIND zone file are supported by `dns import`, including
 multiple records in the same RRset:
 
 ```bind
-gsma.app. 300 IN CAA 0 issue "amazontrust.com"
-gsma.app. 300 IN CAA 0 issue "awstrust.com"
-gsma.app. 300 IN CAA 0 issuewild "amazonaws.com"
+example.com. 300 IN CAA 0 issue "amazontrust.com"
+example.com. 300 IN CAA 0 issue "awstrust.com"
+example.com. 300 IN CAA 0 issuewild "amazonaws.com"
 ```
 
 ```bash
@@ -836,7 +899,7 @@ then prompts unless `--yes`, `--force`, or `-f` is supplied. The generic
 presentation form also produces the same structured payload:
 
 ```bash
-cf dns add gsma.app CAA '0 issue "amazontrust.com"'
+cf dns add example.com CAA '0 issue "amazontrust.com"'
 ```
 
 Flags must be in Cloudflare's documented `0..255` range. The payload shape
@@ -851,14 +914,14 @@ which defines CAA records with `data.flags`, `data.tag`, and `data.value`.
 bundle add idempotent by default:
 
 ```bash
-cf dns caa add gsma.app --bundle aws
-cf dns caa add gsma.app --bundle digicert
-cf dns caa add gsma.app --bundle=google
-cf dns caa add mobilewordlive.dev --bundle digicert --bundle google
-cf dns caa remove gsma.app --bundle aws --yes
-cf dns caa remove gsma.app --bundle=digicert --yes
-cf dns caa remove mobilewordlive.dev --bundle digicert --bundle google --yes
-cf dns caa remove mobilewordlive.dev --all --yes
+cf dns caa add example.com --bundle aws
+cf dns caa add example.com --bundle digicert
+cf dns caa add example.com --bundle=google
+cf dns caa add example.net --bundle digicert --bundle google
+cf dns caa remove example.com --bundle aws --yes
+cf dns caa remove example.com --bundle=digicert --yes
+cf dns caa remove example.net --bundle digicert --bundle google --yes
+cf dns caa remove example.net --all --yes
 ```
 
 Repeat `--bundle` to combine bundles. Repeated aliases and overlapping issuer
@@ -899,6 +962,41 @@ Issuer identifiers follow the certificate authorities' current documentation:
 [Google Trust Services](https://developers.google.com/public-key-infrastructure/faq/configure-caa),
 [Let's Encrypt](https://letsencrypt.org/docs/caa/), and
 [Sectigo](https://www.sectigo.com/faqs/detail/CAA-Record-Certification-Authority-Authorization-1527076091491).
+
+## DNS TXT and SPF records
+
+`dns get NAME TXT --no-resolve` lists TXT values at an exact owner.
+`dns add NAME TXT VALUE` adds a distinct value alongside existing TXT records.
+`dns set NAME TXT VALUE` replaces the entire TXT record set at that owner.
+
+```bash
+cf dns get example.com TXT --no-resolve
+cf dns add example.com TXT 'site-verification=new-token'
+cf dns delete example.com TXT
+cf dns delete example.com TXT --content 'site-verification=old-token'
+```
+
+`dns delete NAME TXT` opens the terminal picker even if there is only one TXT
+record at that hostname.
+
+TXT content matching preserves case and spaces. It accepts Cloudflare's quoted
+and split TXT presentation.
+[Cloudflare TXT record format](https://developers.cloudflare.com/dns/faq/#why-does-my-txt-record-show-a-double-quote-in-the-middle-of-the-value)
+
+```bash
+cf dns spf add example.com include:_spf.example.net
+cf dns spf remove example.com include:_spf.example.net
+```
+
+The SPF commands require one existing `v=spf1` TXT policy at the exact owner.
+Each edit updates that record by ID and preserves its TTL, comment, tags, and
+other TXT records. New mechanisms go before `all` when present. Supply a
+complete term to remove, including its qualifier. Adding a term that is already
+present or removing an absent term succeeds without a write. An edit that
+would mask a `redirect` or activate terms bypassed by `all` is rejected. Use
+`--zone` to select the zone by name or ID.
+[Cloudflare SPF guidance](https://developers.cloudflare.com/dns/manage-dns-records/how-to/set-up-google-workspace/#spf) ·
+[Cloudflare Update DNS Record API](https://developers.cloudflare.com/api/dns/records/methods/edit/)
 
 ## DNS deletion scope
 

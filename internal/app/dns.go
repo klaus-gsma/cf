@@ -32,9 +32,11 @@ type dnsWriteOptions struct {
 	name            string
 	recordType      string
 	content         string
+	priority        *int
 	data            map[string]any
 	rrset           bool
 	force           bool
+	dryRun          bool
 	proxied         bool
 	proxiedExplicit bool
 	ttl             int
@@ -69,6 +71,12 @@ func (a *App) runDNS(args []string) error {
 		return a.runDNSBackup(rest)
 	case "caa":
 		return a.runDNSCAA(rest)
+	case "spf":
+		if len(rest) == 0 {
+			io.WriteString(a.out, renderCommandHelp("dns spf", helpCommandName))
+			return silentExit(1)
+		}
+		return a.runDNSSPF(rest)
 	case "add", "set":
 		return a.runDNSWrite(action, rest)
 	case "import":
@@ -513,13 +521,14 @@ func (a *App) resolveDNSCNAMEs(initial []map[string]any, source zoneRef, verbose
 		} else {
 			if !zonesLoaded {
 				var err error
-				zones, err = a.fetchZones(a.ctx, "", "")
+				zones, err = a.dnsZoneCandidates(a.ctx, "")
 				if err != nil {
 					zones = nil
 				}
 				zonesLoaded = true
 			}
-			targetZone = bestDNSZone(zones, item.name)
+			// No unique accessible zone means we should use public DNS.
+			targetZone, _ = dnsZoneForName(item.name, zones)
 		}
 
 		var resolution []map[string]any
@@ -567,16 +576,6 @@ func (a *App) resolveDNSCNAMEs(initial []map[string]any, source zoneRef, verbose
 		}
 	}
 	return nil
-}
-
-func bestDNSZone(zones []zoneRef, name string) zoneRef {
-	best := zoneRef{}
-	for _, zone := range zones {
-		if dnsNameInZone(name, zone.Name) && len(zone.Name) > len(best.Name) {
-			best = zone
-		}
-	}
-	return best
 }
 
 func (a *App) lookupDNSRecords(name string) ([]string, int) {
@@ -869,67 +868,70 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 		options.name, options.recordType, options.content = args[0], args[1], args[2]
 		args = args[3:]
 	}
+	if options.content == "--dry-run" {
+		return options, failf("Missing DNS record content before --dry-run.")
+	}
+	if strings.EqualFold(options.recordType, "MX") {
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			return options, failf("MX requires a priority and mail server (for example, MX 0 mx.example.net).")
+		}
+		tokens := []dnsBindToken{{raw: options.content}, {raw: args[0]}}
+		content, _, priority, _, parseErr := normalizeDNSBindRData("MX", tokens, ".")
+		if parseErr != nil {
+			return options, failf("Invalid MX record: %v", parseErr)
+		}
+		// The synthetic root origin keeps undotted exchanges absolute. It
+		// must never turn BIND's @ shorthand into a null MX.
+		if content == "@" || content == "." && (args[0] != "." || *priority != 0) {
+			return options, failf("Use the full MX mail server hostname instead of @. Only an explicit MX 0 . specifies a null MX.")
+		}
+		options.content, options.priority = content, priority
+		args = args[1:]
+	}
 	var unknown []string
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
-		readValue := func() (string, error) {
-			if len(args) == 0 {
-				return "", failf("%s requires a value.", arg)
-			}
-			value := args[0]
-			args = args[1:]
-			return value, nil
+		switch arg {
+		case "--dry-run":
+			options.dryRun = true
+			continue
+		case "--rrset":
+			options.rrset = true
+			continue
+		case "--force":
+			options.force = true
+			continue
 		}
-		switch {
-		case arg == "--proxied":
-			value, err := readValue()
-			if err != nil {
-				return options, err
+		flag, value, inline := strings.Cut(arg, "=")
+		switch flag {
+		case "--proxied", "--ttl", "--comment", "--requested-by", "--tag", "--tags", "--zone":
+			if !inline {
+				if len(args) == 0 || args[0] == "--dry-run" {
+					return options, failf("%s requires a value.", flag)
+				}
+				value, args = args[0], args[1:]
 			}
+		default:
+			unknown = append(unknown, arg)
+			continue
+		}
+		switch flag {
+		case "--proxied":
 			options.proxied, err = parseDNSBool(value)
 			if err != nil {
 				return options, err
 			}
 			options.proxiedExplicit = true
-		case strings.HasPrefix(arg, "--proxied="):
-			value := strings.TrimPrefix(arg, "--proxied=")
-			proxied, err := parseDNSBool(value)
-			if err != nil {
-				return options, err
-			}
-			options.proxied = proxied
-			options.proxiedExplicit = true
-		case arg == "--ttl":
-			value, err := readValue()
-			if err != nil {
-				return options, err
-			}
+		case "--ttl":
 			options.ttl, err = parseDNSTTL(value)
 			if err != nil {
 				return options, err
 			}
 			options.ttlExplicit = true
-		case strings.HasPrefix(arg, "--ttl="):
-			value := strings.TrimPrefix(arg, "--ttl=")
-			ttl, err := parseDNSTTL(value)
-			if err != nil {
-				return options, err
-			}
-			options.ttl = ttl
-			options.ttlExplicit = true
-		case arg == "--comment":
-			value, err := readValue()
-			if err != nil {
-				return options, err
-			}
-			options.comment = value
-			options.commentExplicit = true
-		case arg == "--requested-by":
-			value, err := readValue()
-			if err != nil {
-				return options, err
-			}
+		case "--comment":
+			options.comment, options.commentExplicit = value, true
+		case "--requested-by":
 			if options.requestedBy != nil {
 				return options, failf("--requested-by may only be specified once.")
 			}
@@ -938,43 +940,19 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 				return options, failf("--requested-by must use Full Name <email> format: %v", err)
 			}
 			options.requestedBy = &requestedBy
-		case strings.HasPrefix(arg, "--requested-by="):
-			if options.requestedBy != nil {
-				return options, failf("--requested-by may only be specified once.")
-			}
-			requestedBy, err := parseDNSAttributionIdentity(strings.TrimPrefix(arg, "--requested-by="))
-			if err != nil {
-				return options, failf("--requested-by must use Full Name <email> format: %v", err)
-			}
-			options.requestedBy = &requestedBy
-		case arg == "--tag":
-			value, err := readValue()
-			if err != nil {
-				return options, err
-			}
+		case "--tag":
 			options.tags = append(options.tags, value)
-		case arg == "--tags":
-			value, err := readValue()
-			if err != nil {
-				return options, err
-			}
+		case "--tags":
 			for _, tag := range strings.Split(value, ",") {
 				if tag != "" {
 					options.tags = append(options.tags, tag)
 				}
 			}
-		case arg == "--rrset":
-			options.rrset = true
-		case arg == "--force":
-			options.force = true
-		case arg == "--zone":
-			value, err := readValue()
-			if err != nil {
-				return options, err
+		case "--zone":
+			if strings.TrimSpace(value) == "" {
+				return options, failf("--zone requires a non-empty zone name or ID.")
 			}
 			options.zone = value
-		default:
-			unknown = append(unknown, arg)
 		}
 	}
 	if len(unknown) > 0 {
@@ -992,8 +970,8 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 	}
 	options.name = normalizeDNSName(options.name)
 	options.recordType = strings.ToUpper(options.recordType)
-	if options.name == "" {
-		return options, failf("DNS record name cannot be empty.")
+	if options.name == "" || strings.HasPrefix(options.name, "-") || strings.ContainsAny(options.name, " \t\r\n") {
+		return options, failf("Provide a valid DNS record name before the options.")
 	}
 	if !dnsRecordTypePattern.MatchString(options.recordType) {
 		return options, failf("Invalid DNS record type '%s'.", options.recordType)
@@ -1006,8 +984,17 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 			return options, err
 		}
 	}
+	if dnsIsAddressType(options.recordType) {
+		options.content, err = canonicalDNSAddress(options.recordType, options.content)
+		if err != nil {
+			return options, err
+		}
+	}
 	if options.recordType == "CNAME" {
 		options.content = normalizeDNSName(options.content)
+		if err := validateDNSBindResolvedName(options.content); err != nil {
+			return options, failf("Invalid CNAME target: %v", err)
+		}
 	}
 	if options.recordType == "CAA" {
 		fields, err := parseDNSCAAContent(options.content)
@@ -1044,6 +1031,9 @@ func dnsPayload(options dnsWriteOptions) map[string]any {
 	payload := map[string]any{
 		"type": options.recordType, "name": options.name, "content": options.content,
 		"proxied": options.proxied, "ttl": options.ttl,
+	}
+	if options.priority != nil {
+		payload["priority"] = *options.priority
 	}
 	if len(options.data) > 0 {
 		delete(payload, "content")
@@ -1155,6 +1145,18 @@ func evaluateDNSAddressProxyImpact(existing []map[string]any, proposed []bool) d
 }
 
 func duplicateDNSRecord(records []map[string]any, options dnsWriteOptions) map[string]any {
+	if options.recordType == "MX" && options.priority != nil {
+		for _, record := range records {
+			data, _ := mapValue(record["data"])
+			mailServer, priority := dnsMXRecordContent(record, data)
+			preference, err := strconv.ParseUint(priority, 10, 16)
+			if err == nil && int(preference) == *options.priority && mailServer != "" &&
+				normalizeDNSName(mailServer) == normalizeDNSName(options.content) {
+				return record
+			}
+		}
+		return nil
+	}
 	if options.recordType == "CAA" {
 		wanted, err := parseDNSCAAContent(options.content)
 		if err == nil {
@@ -1201,7 +1203,11 @@ func dnsDuplicateDescription(record map[string]any) string {
 }
 
 func (a *App) confirmDNSRRSetAdd(options dnsWriteOptions) (bool, error) {
-	fmt.Fprintf(a.err, "Add %s %s -> %s as another RRset member? [y/N] ", options.recordType, options.name, options.content)
+	content := options.content
+	if options.priority != nil {
+		content += fmt.Sprintf("  priority=%d", *options.priority)
+	}
+	fmt.Fprintf(a.err, "Add %s %s -> %s as another RRset member? [y/N] ", options.recordType, options.name, content)
 	answer, err := bufio.NewReader(a.in).ReadString('\n')
 	if err != nil {
 		fmt.Fprintln(a.err)
@@ -1260,6 +1266,9 @@ func (a *App) runDNSAdd(zone zoneRef, collection string, options dnsWriteOptions
 	if conflict := conflictingDNSCNAMERecord(nameRecords, options.recordType); conflict != nil {
 		return failf("Cannot create %s record at %s because this incompatible record already exists: %s", options.recordType, options.name, dnsDuplicateDescription(conflict))
 	}
+	if err := validateDNSAddition(options, records); err != nil {
+		return err
+	}
 	proxyImpactConfirmed := false
 	if dnsIsAddressType(options.recordType) {
 		addressRecords := matchingDNSAddressRecords(nameRecords, options.name)
@@ -1269,7 +1278,7 @@ func (a *App) runDNSAdd(zone zoneRef, collection string, options dnsWriteOptions
 			switch {
 			case options.rrset:
 				return failf("Cannot add the proxied %s record with --rrset: Cloudflare would make every existing A/AAAA record at %s effectively proxied. Use interactive mode to confirm the owner-wide effect, or --force to warn and proceed.", options.recordType, options.name)
-			case options.force:
+			case options.force || options.dryRun:
 				fmt.Fprintf(a.err, "Warning: adding this proxied %s record makes every A/AAAA record at %s effectively proxied; existing stored proxy flags will not be changed.\n", options.recordType, options.name)
 			default:
 				confirmed, err := a.confirmDNSAddressProxyAdd(zone, options, addressRecords, impact)
@@ -1288,6 +1297,8 @@ func (a *App) runDNSAdd(zone zoneRef, collection string, options dnsWriteOptions
 			case options.force:
 				fmt.Fprintf(a.err, "Warning: DNS-only %s record skipped because an existing proxied A/AAAA record makes the requested DNS-only state at %s unachievable.\n", options.recordType, options.name)
 				return nil
+			case options.dryRun:
+				return failf("Cannot add a DNS-only %s record at %s while another A/AAAA record is proxied. Preview with --proxied true to add it as proxied.", options.recordType, options.name)
 			default:
 				confirmed, err := a.confirmDNSAddressProxyAdd(zone, options, addressRecords, impact)
 				if err != nil {
@@ -1301,7 +1312,7 @@ func (a *App) runDNSAdd(zone zoneRef, collection string, options dnsWriteOptions
 			}
 		}
 	}
-	if len(records) > 0 && !dnsTypeAllowsDistinctAdd(options.recordType) && !options.rrset && !options.force && !proxyImpactConfirmed {
+	if len(records) > 0 && !dnsTypeAllowsDistinctAdd(options.recordType) && !options.rrset && !options.force && !options.dryRun && !proxyImpactConfirmed {
 		fmt.Fprintf(a.err, "Existing %s RRset for %s in zone %s:\n", options.recordType, options.name, zone.Name)
 		printDNSRecords(a.err, records)
 		confirmed, err := a.confirmDNSRRSetAdd(options)
@@ -1312,10 +1323,17 @@ func (a *App) runDNSAdd(zone zoneRef, collection string, options dnsWriteOptions
 			return plainExitf(1, "Cancelled.")
 		}
 	}
+	return a.createDNSRecord(zone, collection, options)
+}
+
+func (a *App) createDNSRecord(zone zoneRef, collection string, options dnsWriteOptions) error {
 	if err := a.prepareDNSCreateAttribution(zone, &options); err != nil {
 		return err
 	}
-	_, err = a.writeDNSRecord(http.MethodPost, collection, "created", options)
+	if options.dryRun {
+		return a.previewDNSWrite("create", zone, options, nil, nil)
+	}
+	_, err := a.writeDNSRecord(http.MethodPost, collection, "created", options)
 	if err != nil && options.force {
 		current, readErr := a.fetchDNSRecords(a.ctx, zone.ID, options.name, "")
 		if readErr == nil {
@@ -1341,7 +1359,8 @@ func (a *App) runDNSAdd(zone zoneRef, collection string, options dnsWriteOptions
 }
 
 func (a *App) runDNSWrite(action string, args []string) error {
-	if action == "add" && len(args) >= 2 && strings.EqualFold(args[1], "DUMMY") {
+	dummy := len(args) >= 2 && strings.EqualFold(args[1], "DUMMY")
+	if dummy {
 		args = append([]string{args[0], "A", "192.0.2.1"}, args[2:]...)
 	}
 	options, err := a.parseDNSWrite(args)
@@ -1362,37 +1381,45 @@ func (a *App) runDNSWrite(action string, args []string) error {
 	if action == "add" {
 		return a.runDNSAdd(zone, collection, options)
 	}
-	records, err := a.fetchDNSRecords(a.ctx, zone.ID, options.name, options.recordType)
+	if dummy {
+		return a.runDNSSetDummy(zone, collection, options)
+	}
+	filterType := options.recordType
+	if dnsTypeSupportsProxy(options.recordType) {
+		// An address change can affect both families, and an existing CNAME
+		// conflicts with either family at this owner.
+		filterType = ""
+	}
+	ownerRecords, err := a.fetchDNSRecords(a.ctx, zone.ID, options.name, filterType)
 	if err != nil {
 		return err
 	}
+	if err := a.validateDNSReplacement(zone, options, ownerRecords); err != nil {
+		return err
+	}
+	records := matchingDNSRRSet(ownerRecords, options.name, options.recordType)
 	if len(records) == 0 {
-		if err := a.prepareDNSCreateAttribution(zone, &options); err != nil {
-			return err
+		return a.createDNSRecord(zone, collection, options)
+	}
+	keep := records[0]
+	if options.recordType == "MX" {
+		// Reuse an existing equivalent MX record to avoid a duplicate on update.
+		if existing := duplicateDNSRecord(records, options); existing != nil {
+			keep = existing
 		}
-		_, err = a.writeDNSRecord(http.MethodPost, collection, "created", options)
-		return err
 	}
-	if err := a.prepareDNSUpdateAttribution(zone, &options, records[0]); err != nil {
-		return err
-	}
-	keepID := stringValue(records[0]["id"])
-	_, err = a.writeDNSRecord(http.MethodPut, collection+"/"+keepID, "updated", options)
-	if err != nil {
+	if err := a.prepareDNSUpdateAttribution(zone, &options, keep); err != nil {
 		return err
 	}
 	if len(records) > 1 {
-		fmt.Fprintf(a.err, "Note: found %d existing %s record(s) for %s in zone %s; deleting extras.\n", len(records), options.recordType, options.name, zone.Name)
-		for _, record := range records[1:] {
-			if id := stringValue(record["id"]); id != "" {
-				if err := a.deleteDNSRecord(zone.ID, id); err != nil {
-					return err
-				}
-			}
-		}
-		fmt.Fprintf(a.err, "deduped: left only id=%s\n", keepID)
+		return a.replaceDNSRecordSet(zone, collection, options, records, keep)
 	}
-	return nil
+	if options.dryRun {
+		return a.previewDNSWrite("update", zone, options, keep, nil)
+	}
+	keepID := stringValue(keep["id"])
+	_, err = a.writeDNSRecord(http.MethodPut, collection+"/"+keepID, "updated", options)
+	return err
 }
 
 func (a *App) deleteDNSRecord(zoneID, recordID string) error {

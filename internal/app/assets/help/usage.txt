@@ -26,7 +26,7 @@ Usage:
   cf dns add <fqdn> [<ttl>] IN <type> <content> [options]
   cf dns delete <fqdn> [<type>] [--zone <zone>] [--force|-f]
   cf dns get <fqdn> [<type>] [--zone <zone>] [--resolve|--no-resolve] [--verbose]
-  cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>]
+  cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>] [--dry-run]
   cf dns set <fqdn> [<ttl>] IN <type> <content> [options]
   cf cache purge (<zone-name|zone-id> | --zone <name|id>) [--dry-run|-n] [--json]
   cf cache purge [<zone> | --zone <name|id>] (--url <url> | --host <hostname> | --tag <tag> | --prefix <host/path>) [--dry-run|-n] [--json]
@@ -99,7 +99,7 @@ Examples:
   cf dns get a.example.com
   cf dns get www.example.com --no-resolve
   cf dns set a.example.com A 1.2.3.4
-  cf dns set app.example.co.uk CNAME target.example.net --proxied false --ttl 300
+  cf dns set app.example.org CNAME target.example.net --proxied false --ttl 300
   cf dns set selector._domainkey.example.com. IN CNAME selector.provider.example.
   cf cache purge example.com --dry-run
   cf cache purge example.com --prefix www.example.com/images

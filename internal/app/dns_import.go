@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"runtime"
 	"sort"
@@ -14,13 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-const (
-	dnsImportMaxFileBytes = 256 * 1024
-	// Cloudflare allows 200 DNS batch operations on Free zones and 3,500 on
-	// paid zones. Keep every zone batch safe for every plan rather than risking
-	// a late, plan-dependent rejection.
-	dnsImportMaxBatchOperations = 200
-)
+const dnsImportMaxFileBytes = 256 * 1024
 
 type dnsImportMode int
 
@@ -82,7 +75,10 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 		arg := args[0]
 		args = args[1:]
 		readValue := func() (string, error) {
-			if len(args) == 0 {
+			if _, value, inline := strings.Cut(arg, "="); inline {
+				return value, nil
+			}
+			if len(args) == 0 || args[0] == "--dry-run" {
 				return "", failf("%s requires a value.", arg)
 			}
 			value := args[0]
@@ -108,14 +104,15 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 		}
 
 		switch {
-		case arg == "--zone":
+		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
 			value, err := readValue()
 			if err != nil {
 				return options, err
 			}
+			if strings.TrimSpace(value) == "" {
+				return options, failf("--zone requires a non-empty zone name or ID.")
+			}
 			options.zone = value
-		case strings.HasPrefix(arg, "--zone="):
-			options.zone = strings.TrimPrefix(arg, "--zone=")
 		case arg == "--proxy":
 			if err := setProxy(true, arg); err != nil {
 				return options, err
@@ -124,7 +121,7 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 			if err := setProxy(false, arg); err != nil {
 				return options, err
 			}
-		case arg == "--proxied":
+		case arg == "--proxied" || strings.HasPrefix(arg, "--proxied="):
 			value, err := readValue()
 			if err != nil {
 				return options, err
@@ -133,24 +130,16 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 			if err != nil {
 				return options, err
 			}
-			if err := setProxy(proxied, arg); err != nil {
-				return options, err
-			}
-		case strings.HasPrefix(arg, "--proxied="):
-			proxied, err := parseDNSBool(strings.TrimPrefix(arg, "--proxied="))
-			if err != nil {
-				return options, err
-			}
 			if err := setProxy(proxied, "--proxied"); err != nil {
 				return options, err
 			}
-		case arg == "--comment":
+		case arg == "--comment" || strings.HasPrefix(arg, "--comment="):
 			value, err := readValue()
 			if err != nil {
 				return options, err
 			}
 			options.comment = value
-		case arg == "--requested-by":
+		case arg == "--requested-by" || strings.HasPrefix(arg, "--requested-by="):
 			value, err := readValue()
 			if err != nil {
 				return options, err
@@ -163,22 +152,13 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 				return options, failf("--requested-by must use Full Name <email> format: %v", err)
 			}
 			options.requestedBy = &requestedBy
-		case strings.HasPrefix(arg, "--requested-by="):
-			if options.requestedBy != nil {
-				return options, failf("--requested-by may only be specified once.")
-			}
-			requestedBy, err := parseDNSAttributionIdentity(strings.TrimPrefix(arg, "--requested-by="))
-			if err != nil {
-				return options, failf("--requested-by must use Full Name <email> format: %v", err)
-			}
-			options.requestedBy = &requestedBy
-		case arg == "--tag":
+		case arg == "--tag" || strings.HasPrefix(arg, "--tag="):
 			value, err := readValue()
 			if err != nil {
 				return options, err
 			}
 			options.tags = append(options.tags, value)
-		case arg == "--tags":
+		case arg == "--tags" || strings.HasPrefix(arg, "--tags="):
 			value, err := readValue()
 			if err != nil {
 				return options, err
@@ -380,21 +360,18 @@ func (a *App) resolveDNSImportZonePlans(records []dnsImportRecord, hint string) 
 		return []dnsImportZonePlan{{zone: zone, records: records}}, nil
 	}
 
-	zones, err := a.fetchZones(a.ctx, "", "")
+	zones, err := a.dnsZoneCandidates(a.ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	indexes := make(map[string]int)
 	plans := make([]dnsImportZonePlan, 0)
 	for _, record := range records {
-		zone, err := dnsImportZoneForName(record.Name, zones)
+		zone, err := dnsZoneForName(record.Name, zones)
 		if err != nil {
 			return nil, failf("Line %d: %s; nothing was changed.", record.Line, err)
 		}
 		key := zone.ID
-		if key == "" {
-			key = normalizeDNSName(zone.Name)
-		}
 		index, ok := indexes[key]
 		if !ok {
 			index = len(plans)
@@ -404,34 +381,6 @@ func (a *App) resolveDNSImportZonePlans(records []dnsImportRecord, hint string) 
 		plans[index].records = append(plans[index].records, record)
 	}
 	return plans, nil
-}
-
-func dnsImportZoneForName(name string, zones []zoneRef) (zoneRef, error) {
-	var matched zoneRef
-	matchedLength := -1
-	ambiguous := false
-	for _, candidate := range zones {
-		candidateName := normalizeDNSName(candidate.Name)
-		if !dnsNameInZone(name, candidateName) {
-			continue
-		}
-		if len(candidateName) > matchedLength {
-			matched = candidate
-			matchedLength = len(candidateName)
-			ambiguous = false
-			continue
-		}
-		if len(candidateName) == matchedLength && candidate.ID != matched.ID {
-			ambiguous = true
-		}
-	}
-	if matchedLength < 0 {
-		return zoneRef{}, fmt.Errorf("no accessible Cloudflare zone contains DNS name %s", name)
-	}
-	if ambiguous {
-		return zoneRef{}, fmt.Errorf("DNS name %s matches multiple accessible Cloudflare zones named %s; pass --zone to select one", name, matched.Name)
-	}
-	return matched, nil
 }
 
 func applyDNSImportDefaults(records []dnsImportRecord, options dnsImportOptions) error {
@@ -972,7 +921,7 @@ func dnsImportRecordDescription(record dnsImportRecord) string {
 
 func dnsImportExistingDescription(record map[string]any) string {
 	line := dnsRecordLine("", record)
-	if priority := stringValue(record["priority"]); priority != "" {
+	if priority := stringValue(record["priority"]); priority != "" && !strings.EqualFold(stringValue(record["type"]), "MX") {
 		line += "  priority=" + priority
 	}
 	if data, ok := record["data"].(map[string]any); ok && len(data) > 0 {
@@ -1505,45 +1454,12 @@ func (a *App) confirmDNSImport(reader *bufio.Reader, plans []dnsImportZonePlan) 
 
 func (a *App) applyDNSImport(zone zoneRef, plan dnsImportPlan, includeZone bool) error {
 	operations := len(plan.posts) + len(plan.deletes)
-	if operations > dnsImportMaxBatchOperations {
-		return failf("DNS import needs %d batch operations, exceeding the all-plan-safe limit of %d (Cloudflare's Free-zone batch limit); nothing was changed.", operations, dnsImportMaxBatchOperations)
+	if operations > dnsMaxBatchOperations {
+		return failf("DNS import needs %d batch operations, exceeding the all-plan-safe limit of %d (Cloudflare's Free-zone batch limit); nothing was changed.", operations, dnsMaxBatchOperations)
 	}
-	deletes := plan.deletes
-	if deletes == nil {
-		deletes = []map[string]any{}
-	}
-	posts := plan.posts
-	if posts == nil {
-		posts = []map[string]any{}
-	}
-	body := map[string]any{
-		"deletes": deletes,
-		"patches": []any{},
-		"posts":   posts,
-		"puts":    []any{},
-	}
-	endpoint := fmt.Sprintf("%s/zones/%s/dns_records/batch", a.client.base, zone.ID)
-	envelope, err := a.client.requestJSON(a.ctx, http.MethodPost, endpoint, body)
-	if err != nil {
-		if strings.Contains(err.Error(), "Cloudflare API transport failed:") || strings.Contains(err.Error(), "invalid JSON response") {
-			return plainExitf(3, "%s\nThe batch outcome is uncertain. No retry was attempted; verify the zone's DNS records before retrying this import.", err)
-		}
+	collection := fmt.Sprintf("%s/zones/%s/dns_records", a.client.base, zone.ID)
+	if _, err := a.submitDNSBatch(collection, plan.deletes, nil, plan.posts); err != nil {
 		return err
-	}
-	result, err := envelopeResultMap(envelope)
-	if err != nil {
-		return failf("Cloudflare returned an unexpected batch result; the DNS outcome may need verification.")
-	}
-	expected := map[string]int{"deletes": len(plan.deletes), "patches": 0, "posts": len(plan.posts), "puts": 0}
-	for _, key := range []string{"deletes", "patches", "posts", "puts"} {
-		raw, present := result[key]
-		if expected[key] == 0 && (!present || raw == nil) {
-			continue
-		}
-		items, ok := raw.([]any)
-		if !ok || len(items) != expected[key] {
-			return failf("Cloudflare returned an unexpected %s result count; the DNS outcome may need verification.", key)
-		}
 	}
 	if includeZone {
 		fmt.Fprintf(a.out, "Applied DNS import to zone %s: %d created, %d deleted in one batch.\n", zone.Name, len(plan.posts), len(plan.deletes))
@@ -1644,16 +1560,16 @@ func (a *App) runDNSImport(args []string) error {
 	zonePlans[0].plan.skipped += inputSkipped
 	for _, zonePlan := range zonePlans {
 		operations := len(zonePlan.plan.posts) + len(zonePlan.plan.deletes)
-		if operations <= dnsImportMaxBatchOperations {
+		if operations <= dnsMaxBatchOperations {
 			continue
 		}
 		for _, printable := range zonePlans {
 			printDNSImportPlan(a.out, printable.zone, printable.plan)
 		}
 		if len(zonePlans) == 1 {
-			return failf("DNS import needs %d batch operations, exceeding the all-plan-safe limit of %d (Cloudflare's Free-zone batch limit); nothing was changed.", operations, dnsImportMaxBatchOperations)
+			return failf("DNS import needs %d batch operations, exceeding the all-plan-safe limit of %d (Cloudflare's Free-zone batch limit); nothing was changed.", operations, dnsMaxBatchOperations)
 		}
-		return failf("DNS import for zone %s needs %d batch operations, exceeding the all-plan-safe limit of %d (Cloudflare's Free-zone batch limit); nothing was changed.", zonePlan.zone.Name, operations, dnsImportMaxBatchOperations)
+		return failf("DNS import for zone %s needs %d batch operations, exceeding the all-plan-safe limit of %d (Cloudflare's Free-zone batch limit); nothing was changed.", zonePlan.zone.Name, operations, dnsMaxBatchOperations)
 	}
 	for index := range zonePlans {
 		if err := a.addDNSImportAttribution(zonePlans[index].zone, &zonePlans[index].plan, options); err != nil {
