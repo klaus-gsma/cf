@@ -171,6 +171,9 @@ func (a *App) dispatch(args []string) error {
 	case "dns":
 		return a.runDNS(rest)
 	case "mail":
+		if len(rest) > 0 && rest[0] == "setup" {
+			return a.runMailSetup(rest[1:])
+		}
 		return a.runMailCheck(rest)
 	case "access":
 		return a.runAccess(rest)

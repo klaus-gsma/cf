@@ -13,9 +13,9 @@ func mailCheckHelp() map[string]commandHelp {
 
 	return map[string]commandHelp{
 		"mail": {
-			Summary:  "Review email delivery and authentication records.",
+			Summary:  "Check mail records and set up a provider's DNS.",
 			Usage:    []string{"cf mail <command> <domain> [options]"},
-			Examples: []string{"cf mail check example.com", "cf mail dkim example.com --selector selector1"},
+			Examples: []string{"cf mail check example.com", "cf mail dkim example.com --selector selector1", "cf mail setup example.com google-workspace --dry-run"},
 			Details:  scope + docs,
 		},
 		"mail check": {
@@ -28,6 +28,7 @@ func mailCheckHelp() map[string]commandHelp {
 			Details:  scope + "\nChecks cover exact DNS names. Parent policies and aliases are not followed." + docs,
 		},
 		"mail mx": {
+			Keywords: "mail server priority",
 			Summary:  "Show mail exchangers and check their priorities.",
 			Usage:    []string{"cf mail mx <domain> [options]"},
 			Options:  []helpOption{zone, json},

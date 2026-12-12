@@ -10,11 +10,15 @@ import (
 // transactions, even when its records span multiple pages of list results.
 const dnsMaxBatchOperations = 200
 
-// submitDNSBatch sends a single non-retried request. Cloudflare can omit unused
-// result groups or return null, but each requested operation needs a result.
 func (a *App) submitDNSBatch(collection string, deletes, puts, posts []map[string]any) (map[string][]any, error) {
+	return a.submitDNSBatchWithPatches(collection, deletes, nil, puts, posts)
+}
+
+// Send a single non-retried request. Cloudflare can omit unused result groups
+// or return null, but each requested operation needs a result.
+func (a *App) submitDNSBatchWithPatches(collection string, deletes, patches, puts, posts []map[string]any) (map[string][]any, error) {
 	body := map[string][]map[string]any{
-		"deletes": deletes, "patches": {}, "puts": puts, "posts": posts,
+		"deletes": deletes, "patches": patches, "puts": puts, "posts": posts,
 	}
 	for key, items := range body {
 		if items == nil {

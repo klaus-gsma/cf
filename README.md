@@ -1609,6 +1609,23 @@ in Cloudflare. The optional selector adds DKIM to the combined report.
 Checks cover the specified DNS names. They do not send messages, validate
 signatures, follow aliases or evaluate nested SPF policies.
 
+Preview a provider's MX and SPF changes. For Microsoft 365, use the actual
+mail server shown in the Microsoft admin center.
+
+```bash
+cf mail setup example.com microsoft365 --mx example-com.mail.protection.outlook.com --priority 0
+cf mail setup example.com google-workspace --verification google-site-verification=TOKEN
+cf mail setup example.com cloudflare
+```
+
+Setup previews by default. `--yes` applies the DNS changes in
+[one batch](https://developers.cloudflare.com/dns/manage-dns-records/how-to/batch-record-changes/).
+It adds missing MX records, merges the provider into an existing SPF policy
+and stops on conflicting MX or SPF records. Cloudflare Email Routing uses
+the zone's [assigned DNS records](https://developers.cloudflare.com/api/email-routing/dns/methods/get/).
+Complete provider activation, mailbox or forwarding setup, domain
+verification and DKIM with the provider.
+
 ## DNS TXT and SPF records
 
 `dns get NAME TXT --no-resolve` lists TXT values at an exact owner.

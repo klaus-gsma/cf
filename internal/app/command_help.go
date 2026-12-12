@@ -37,7 +37,7 @@ func buildCommandHelp() map[string]commandHelp {
 		coreCommandHelp(), dnsCommandHelp(), cacheKVCommandHelp(),
 		redirectDiagnosticsHelp(), redirectPortabilityHelp(),
 		dnsInventoryHelp(), dnsPortabilityHelp(), dnsCheckHelp(),
-		accountAdminHelp(), zoneAdminHelp(), mailCheckHelp(),
+		accountAdminHelp(), zoneAdminHelp(), mailCheckHelp(), mailSetupHelp(),
 		listsSettingsCommandHelp(), aigR2CommandHelp(), wafZoneCommandHelp(), userCommandHelp(), tokenCommandHelp(), accessCommandHelp(),
 	} {
 		for path, topic := range family {
