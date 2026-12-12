@@ -76,9 +76,10 @@ type redirectDiagnosticIdentity struct {
 type redirectDiagnosticRule struct {
 	redirectDiagnosticIdentity
 	redirectHop
-	status       int
-	literal      string
-	all, unknown bool
+	status                 int
+	literal                string
+	condition, target      traceExpression
+	all, custom, canonical bool
 }
 
 // Retain the dashboard positions, even when a disabled rule is skipped.
@@ -104,15 +105,27 @@ func redirectTraceRules(rules []any) []redirectDiagnosticRule {
 		if rule["enabled"] == false {
 			continue
 		}
-		expr := strings.TrimSpace(stringValue(rule["expression"]))
+		expr := stringValue(rule["expression"])
 		match := parseRedirectMatch(expr)
 		from, literal, _ := redirectAction(rule)
+		target, _ := mapValue(from["target_url"])
+		trimmed := strings.TrimSpace(expr)
+		canonical := match.expression()
+		condition := traceExpression{text: expr}
+		// Reuse the compiled match for rules emitted by cf. Audits and
+		// loop checks may test the same rule against many sample URLs.
+		useMatch := canonical != "" && trimmed == canonical
+		if !useMatch {
+			condition = parseTraceExpression(expr)
+		}
 		active = append(active, redirectDiagnosticRule{
 			redirectDiagnosticIdentity: redirectDiagnosticIdentity{
 				Position: i + 1, RuleID: stringValue(rule["id"]), Name: stringValue(rule["description"]),
 			},
 			redirectHop: redirectRuleHop(match, rule), status: redirectStatus(from), literal: literal,
-			all: expr == "true", unknown: expr != "false" && expr != "true" && match.expression() == "",
+			condition: condition, canonical: useMatch,
+			target: parseTraceExpression(stringValue(target["expression"])),
+			all:    trimmed == "true", custom: trimmed != "true" && trimmed != "false" && canonical == "",
 		})
 	}
 	return active
@@ -128,44 +141,84 @@ type redirectTestHop struct {
 }
 
 type redirectObservation struct {
-	Status   int    `json:"status_code"`
+	Status   int    `json:"status_code,omitempty"`
 	Location string `json:"location,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+type redirectTraceBlocker struct {
+	redirectDiagnosticIdentity
+	Part        string `json:"part"`
+	Expression  string `json:"expression"`
+	Destination string `json:"destination,omitempty"`
+	Detail      string `json:"detail"`
 }
 
 type redirectTrace struct {
-	Zone        string                      `json:"zone"`
-	URL         string                      `json:"url"`
-	Hops        []redirectTestHop           `json:"hops"`
-	Stop        string                      `json:"stop"`
-	Reason      string                      `json:"reason"`
-	UnknownRule *redirectDiagnosticIdentity `json:"unknown_rule,omitempty"`
-	Live        *redirectObservation        `json:"live,omitempty"`
+	Zone        string                `json:"zone"`
+	URL         string                `json:"url"`
+	Hops        []redirectTestHop     `json:"hops"`
+	Stop        string                `json:"stop"`
+	Reason      string                `json:"reason"`
+	UnknownRule *redirectTraceBlocker `json:"unknown_rule,omitempty"`
+	Live        *redirectObservation  `json:"live,omitempty"`
 }
 
 // A redirect's Location may contain a fragment. Retain it for display,
 // but leave it out of the next HTTP request. A relative target beginning
 // with "/" is resolved against the current origin.
-func (r redirectDiagnosticRule) destination(u *url.URL) *url.URL {
-	path := u.EscapedPath()
+func (r redirectDiagnosticRule) destination(u *url.URL) (*url.URL, error) {
 	target := r.literal
-	switch {
-	case r.origin != "":
-		target = r.origin + path
-	case r.replacement != "":
-		target = r.match.pattern.pathRE.ReplaceAllString(path, r.replacement)
-	case strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//"):
+	if target == "" {
+		if r.target.err != nil {
+			return nil, r.target.err
+		}
+		var err error
+		target, err = r.target.terms.value(u)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//") {
 		target = u.Scheme + "://" + u.Host + target
-	case target == "":
-		return nil
 	}
 	out, err := parseRedirectURL(target, false)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if r.preserveQuery {
 		out.RawQuery, out.ForceQuery = u.RawQuery, u.ForceQuery
 	}
-	return out
+	return out, nil
+}
+
+func (r redirectDiagnosticRule) matchesURL(u *url.URL) (bool, error) {
+	if r.canonical {
+		if r.match.pattern != nil {
+			return r.match.pattern.matches(u), nil
+		}
+		return r.match.matches(u.String()), nil
+	}
+	if r.condition.err != nil {
+		return false, r.condition.err
+	}
+	return r.condition.terms.matches(u)
+}
+
+func (trace *redirectTrace) stopAt(rule redirectDiagnosticRule, part string, cause error) {
+	blocker := &redirectTraceBlocker{
+		redirectDiagnosticIdentity: rule.redirectDiagnosticIdentity,
+		Part:                       part, Expression: rule.condition.text, Detail: cause.Error(),
+	}
+	trace.Stop, trace.UnknownRule = "unknown", blocker
+	trace.Reason = fmt.Sprintf("Rule %d could match first. The simulation stopped before checking later rules.", rule.Position)
+	if part == "destination" {
+		blocker.Destination = rule.target.text
+		if blocker.Destination == "" {
+			blocker.Destination = rule.literal
+		}
+		trace.Reason = fmt.Sprintf("Rule %d matched, but the simulator could not determine the destination.", rule.Position)
+	}
 }
 
 func traceRedirects(zone string, rules []redirectDiagnosticRule, start *url.URL) redirectTrace {
@@ -181,26 +234,24 @@ func traceRedirects(zone string, rules []redirectDiagnosticRule, start *url.URL)
 		case seen[uri]:
 			trace.Stop, trace.Reason = "loop", "Loop detected. A request URL repeats."
 			return trace
-		case len(trace.Hops) >= 32 || len(uri) > 65536:
+		case len(trace.Hops) >= 32 || len(uri) > maxTraceURLBytes:
 			trace.Stop, trace.Reason = "limit", "Trace stopped at 32 hops or 64 KiB per URL. Check for a growing path."
 			return trace
 		}
 		seen[uri] = true
 		var next *url.URL
 		for _, rule := range rules {
-			if !rule.unknown && !rule.all && !rule.match.matches(uri) {
+			matched, err := rule.matchesURL(u)
+			if err != nil {
+				trace.stopAt(rule, "condition", err)
+				return trace
+			}
+			if !matched {
 				continue
 			}
-			if !rule.unknown {
-				next = rule.destination(u)
-			}
-			if next == nil {
-				part := "destination"
-				if rule.unknown {
-					part = "condition"
-				}
-				trace.Stop, trace.Reason = "unknown", fmt.Sprintf("Unknown %s on rule %d. Later rules may not run.", part, rule.Position)
-				trace.UnknownRule = &rule.redirectDiagnosticIdentity
+			next, err = rule.destination(u)
+			if err != nil {
+				trace.stopAt(rule, "destination", err)
 				return trace
 			}
 			trace.Hops = append(trace.Hops, redirectTestHop{
@@ -243,14 +294,26 @@ func (a *App) runRedirectTest(args []string) error {
 		defer cancel()
 		response, err := a.client.transport.Do(ctx, request{Method: http.MethodHead, URL: trace.URL})
 		if err != nil {
-			return failf("Could not verify the original URL with HEAD: %v", err)
+			trace.Live = &redirectObservation{Error: err.Error()}
+		} else {
+			trace.Live = &redirectObservation{Status: response.Status, Location: response.Headers.Get("Location")}
 		}
-		trace.Live = &redirectObservation{Status: response.Status, Location: response.Headers.Get("Location")}
 	}
 	if o.json {
-		return writeJSON(a.out, trace, a.terminal)
+		if err := writeJSON(a.out, trace, a.terminal); err != nil {
+			return err
+		}
+	} else {
+		a.printRedirectTrace(trace, o.url.Port() == "")
 	}
-	a.println("Single Redirects in %s (simulation)\n  %s", zone.Name, safeProfileText(trace.URL))
+	if trace.Live != nil && trace.Live.Error != "" {
+		return silentExit(1)
+	}
+	return nil
+}
+
+func (a *App) printRedirectTrace(trace redirectTrace, allowLive bool) {
+	a.println("Single Redirects in %s (simulation)\n  %s", safeProfileText(trace.Zone), safeProfileText(trace.URL))
 	for _, hop := range trace.Hops {
 		label := hop.Name
 		if label == "" {
@@ -265,9 +328,27 @@ func (a *App) runRedirectTest(args []string) error {
 		}
 		a.println("  %d  →  %s\n       Rule %d  %s  ·  path %s, query %s", hop.Status, safeProfileText(hop.Destination), hop.Position, safeProfileText(label), path, query)
 	}
-	a.println("%s", trace.Reason)
-	if trace.Live != nil {
-		a.println("Live HEAD  %d  %s", trace.Live.Status, safeProfileText(trace.Live.Location))
+	if b := trace.UnknownRule; b != nil {
+		a.println("\n  Rule %d  %s", b.Position, safeProfileText(defaultString(b.Name, "(unnamed)")))
+		a.println("  Condition    %s", safeProfileText(b.Expression))
+		if b.Destination != "" {
+			a.println("  Destination  %s", safeProfileText(b.Destination))
+		}
+		a.println("  Reason       %s", safeProfileText(b.Detail))
+		a.println("  Inspect      cf redirect get %s %s\n", safeProfileText(trace.Zone), b.RuleID)
 	}
-	return nil
+	a.println("%s", trace.Reason)
+	if live := trace.Live; live != nil {
+		a.println("\nLive HTTP response (HEAD, first request only)")
+		if live.Error != "" {
+			a.println("  Request failed  %s", safeProfileText(live.Error))
+			return
+		}
+		a.println("  %d  %s", live.Status, http.StatusText(live.Status))
+		if live.Location != "" {
+			a.println("  Location  %s", safeProfileText(live.Location))
+		}
+	} else if trace.UnknownRule != nil && allowLive {
+		a.println("Use --live to check the first HTTP response from the website.")
+	}
 }

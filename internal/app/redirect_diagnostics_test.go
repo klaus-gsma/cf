@@ -152,11 +152,145 @@ func TestRedirectDiagnosticsOrderUnknownAndLoop(t *testing.T) {
 	test("https://example.com/", "no_match", 1)
 
 	from, _, _ := redirectAction(original)
-	from["target_url"] = map[string]any{"expression": `concat("https://example.net/", http.request.uri.query)`}
+	from["target_url"] = map[string]any{"expression": `concat("https://example.net/", ip.src.country)`}
 	test("https://example.com/", "unknown", 0)
 	test("https://other.example.com/", "no_match", 0)
 	f.lookupStatus = 404
 	test("https://example.com/", "no_match", 0)
+}
+
+func TestRedirectDiagnosticsDashboardApex(t *testing.T) {
+	a, out, f := newRedirectFixture(t, zoneRateTestZoneID)
+	rule := diagnosticRule(t, 1, "example.com", "@", "to", "www", "--name", "Apex to www")
+	rule["expression"] = `(http.request.full_uri wildcard r"https://example.com/*")`
+	from, _, _ := redirectAction(rule)
+	from["target_url"] = map[string]any{"expression": `wildcard_replace(http.request.full_uri, r"https://example.com/*", r"https://www.example.com/${1}")`}
+	f.ruleset["rules"] = []any{rule}
+	for _, tc := range []struct {
+		suffix   string
+		preserve bool
+	}{
+		{"", true},
+		{"/foo?bar=two", true},
+		{"/a%2Fb?tag=one&tag=two&x=%26", false},
+	} {
+		out.Reset()
+		from["preserve_query_string"] = tc.preserve
+		if err := a.dispatch([]string{"redirect", "test", "https://example.com" + tc.suffix, "--json"}); err != nil {
+			t.Fatal(err)
+		}
+		var trace redirectTrace
+		want := "https://www.example.com" + defaultString(tc.suffix, "/")
+		if err := decodeJSON(out.Bytes(), &trace); err != nil || len(trace.Hops) != 1 || trace.Stop != "no_match" ||
+			trace.Hops[0].Destination != want || !trace.Hops[0].QueryPreserved || !trace.Hops[0].PathPreserved || trace.Live != nil {
+			t.Fatalf("expected %q, got %s, %v", want, out, err)
+		}
+	}
+	// The host is enough to skip this earlier rule, even without the visitor's country.
+	first := diagnosticRule(t, 2, "example.com", "@", "to", "www")
+	first["expression"] = `ip.src.country eq "GB" and http.host eq "blog.example.com"`
+	f.ruleset["rules"] = []any{first, rule}
+	out.Reset()
+	if err := a.runRedirectTest([]string{"https://example.com"}); err != nil || !strings.Contains(out.String(), "Rule 2  Apex to www") {
+		t.Fatalf("expected the second rule to match: %v %s", err, out)
+	}
+	for _, req := range f.zoneAPI.requests {
+		if req.Method != http.MethodGet || !strings.HasPrefix(req.URL, cloudflareAPIBase+"/zones") {
+			t.Fatalf("unexpected request: %v", req)
+		}
+	}
+}
+
+func TestRedirectDiagnosticsExplainsBlockers(t *testing.T) {
+	a, out, f := newRedirectFixture(t, zoneRateTestZoneID)
+	const condition = `(http.host eq "example.com" and ip.src.country eq "GB")`
+	const source = "https://example.com/"
+	first := diagnosticRule(t, 1, "example.com", "@", "to", "www", "--name", "UK visitors")
+	first["expression"] = condition
+	f.ruleset["rules"] = []any{first, diagnosticRule(t, 2, "example.com", "@", "to", "www", "--name", "Later fallback")}
+	run := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		if err := a.runRedirectTest(args); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	check := func(got string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(got, want) || strings.Contains(got, "Later fallback") {
+				t.Fatalf("wanted %q with no fallback in %s", want, got)
+			}
+		}
+	}
+	check(run(source), "Rule 1  UK visitors", condition, "cannot determine ip.src.country", "--live",
+		"cf redirect get example.com "+stringValue(first["id"]), "could match first")
+	if got := run("https://example.com:8443/"); strings.Contains(got, "--live") {
+		t.Fatalf("suggested an unsupported port for --live: %s", got)
+	}
+	var trace redirectTrace
+	if err := decodeJSON([]byte(run(source, "--json")), &trace); err != nil || trace.UnknownRule == nil || len(trace.Hops) != 0 {
+		t.Fatalf("missing condition: %s, %v", out, err)
+	}
+	if b := trace.UnknownRule; b.Part != "condition" || b.Position != 1 || b.RuleID != first["id"] || b.Name != "UK visitors" ||
+		b.Expression != condition || b.Destination != "" || !strings.Contains(b.Detail, "ip.src.country") {
+		t.Fatalf("unexpected blocker: %+v", b)
+	}
+	const target = `regex_replace(http.request.uri.path, r"^/(.*)", r"https://outside.test/${1}")`
+	first["expression"] = `http.host eq "example.com"`
+	delete(first, "description")
+	from, _, _ := redirectAction(first)
+	from["target_url"] = map[string]any{"expression": target}
+	check(run(source), "Rule 1  (unnamed)", target, "regex_replace() function", "Rule 1 matched")
+	var second redirectTrace
+	if err := decodeJSON([]byte(run(source, "--json")), &second); err != nil || second.UnknownRule == nil ||
+		second.UnknownRule.Part != "destination" || second.UnknownRule.Destination != target || len(second.Hops) != 0 {
+		t.Fatalf("missing destination: %v %s", err, out)
+	}
+	report, err := a.auditRedirects(zoneRef{Name: "example.com", ID: zoneRateTestZoneID}, []map[string]any{
+		{"type": "A", "name": "example.com", "proxied": true},
+	})
+	if err != nil || len(report.Findings) == 0 || report.Findings[0].Kind != "unknown" || !strings.Contains(report.Findings[0].Message, "regex_replace()") {
+		t.Fatalf("missing audit explanation: %+v %v", report, err)
+	}
+}
+
+func TestRedirectDiagnosticsLiveAlongsideUnknown(t *testing.T) {
+	a, out, f := newRedirectFixture(t, zoneRateTestZoneID)
+	rule := diagnosticRule(t, 1, "example.com", "@", "to", "www")
+	rule["expression"] = `http.request.method eq "GET"`
+	f.ruleset["rules"] = []any{rule}
+	original := f.zoneAPI.hook
+	heads := 0
+	f.zoneAPI.hook = func(r request) (response, error, bool) {
+		if r.Method != http.MethodHead {
+			return original(r)
+		}
+		heads++
+		if heads == 1 {
+			return response{Status: 301, Headers: http.Header{"Location": []string{"https://outside.test/"}}}, nil, true
+		}
+		return response{}, fmt.Errorf("mock HEAD failure"), true
+	}
+	args := []string{"https://example.com", "--live"}
+	if err := a.runRedirectTest(args); err != nil {
+		t.Fatal(err)
+	}
+	simulation, live, ok := strings.Cut(out.String(), "Live HTTP response (HEAD, first request only)")
+	if !ok || heads != 1 || !strings.Contains(simulation, "http.request.method") || strings.Contains(simulation, "outside.test") ||
+		!strings.Contains(live, "301") || !strings.Contains(live, "Location  https://outside.test/") {
+		t.Fatalf("unexpected output: %s", out)
+	}
+	out.Reset()
+	if err := a.runRedirectTest(append(args, "--json")); err == nil {
+		t.Fatal("expected a nonzero exit on HEAD failure")
+	}
+	var trace redirectTrace
+	if err := decodeJSON(out.Bytes(), &trace); err != nil || trace.UnknownRule == nil || trace.Live == nil ||
+		!strings.Contains(trace.Live.Error, "mock HEAD failure") || heads != 2 {
+		t.Fatalf("lost simulation or HEAD error: %v %s", err, out)
+	}
 }
 
 func TestRedirectDiagnosticsUnauthenticatedHeadOnly(t *testing.T) {

@@ -5,7 +5,7 @@ func redirectDiagnosticsHelp() map[string]commandHelp {
 	return map[string]commandHelp{
 		"redirect test": {
 			Summary:  "Trace one URL through ordered Single Redirects.",
-			Keywords: "simulate preview verify chain loops destination match query string path",
+			Keywords: "simulate preview verify chain loops destination match query string path wildcard dashboard condition unknown",
 			Usage:    []string{"cf redirect test <url> [--zone <name|id>] [--live] [--json]"},
 			Notes: []string{
 				"Reads the zone's rules. Only --live contacts the website.",
@@ -21,19 +21,23 @@ func redirectDiagnosticsHelp() map[string]commandHelp {
 				"cf redirect test https://blog.example.com/ --zone example.com --json",
 				"cf redirect test https://example.com/ --live",
 			},
-			Details: `The simulation reads Single Redirects in one zone and evaluates the
-supplied URL against known conditions and destinations. It supports exact
-and prefix matches, templates and wildcard paths created by cf. It stops
-at an unknown expression that could affect the result, a repeated request,
-the zone boundary, 32 hops or a 64 KiB URL.
+			Details: `Trace a URL through one zone's Single Redirects. Alongside cf templates,
+the simulator understands common dashboard rules, including full URL
+wildcards, grouped host and path conditions, concat() and wildcard_replace().
 
-The simulation uses the given path. Edge normalization, proxy settings,
-other products and your origin can affect the actual response. A HEAD
-response can also differ from a browser GET. For DNS checks use
-cf redirect audit.
+If the result depends on an unsupported expression or missing information
+such as the visitor's country, the trace shows the rule, expression and
+reason. Use the suggested cf redirect get command to inspect the rule.
+Tracing also stops on a loop, a zone change, 32 hops or a 64 KiB URL.
+
+The simulation uses the supplied path and query. Edge normalization, DNS,
+other products and the origin can affect the actual response. With --live,
+the first HEAD response appears separately and may differ from a browser
+GET. In JSON, see unknown_rule for details and live for the HTTP result.
 
 Cloudflare documentation:
-  https://developers.cloudflare.com/rules/url-forwarding/#execution-order
+  https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-root-to-www/
+  https://developers.cloudflare.com/ruleset-engine/rules-language/operators/
   https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/`,
 		},
 		"redirect audit": {

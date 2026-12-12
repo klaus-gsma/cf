@@ -514,12 +514,24 @@ cf redirect test 'https://example.com/foo?bar=two'
 cf redirect audit example.com
 ```
 
-The trace reads Cloudflare's configuration and evaluates recognized rules
-locally in [execution order](https://developers.cloudflare.com/rules/url-forwarding/#execution-order).
-It shows path and query handling and stops at unsupported expressions or the
-zone boundary. To compare the first response, `--live` sends an unauthenticated
-HEAD to the original URL without following redirects. The audit uses sample
-URLs for loops and overlaps. Both commands support `--json`.
+The trace reads the zone's Single Redirects and simulates them locally in
+[execution order](https://developers.cloudflare.com/rules/url-forwarding/#execution-order).
+It handles `cf` templates and common dashboard rules, including Cloudflare's
+[apex-to-www wildcard](https://developers.cloudflare.com/rules/url-forwarding/examples/redirect-root-to-www/),
+grouped hostname, path and query checks, `concat()` and `wildcard_replace()`.
+Each hop shows the destination and whether it preserved the path and query.
+
+If the result depends on an unsupported expression or information missing
+from the URL, such as a visitor's country, the trace stops and shows the rule,
+expression, reason and a `cf redirect get` command. For a separate comparison,
+`--live` sends one unauthenticated HEAD to the original URL without following
+redirects. The simulation uses the supplied URL and skips edge normalization
+and other products. A browser GET can also differ from HEAD.
+
+Both commands support `--json`. A trace reports unresolved expressions in
+`unknown_rule` and the optional HTTP response or error in `live`. The audit
+uses sample URLs for loops and overlaps. It can flag a rule's overall coverage
+as unknown even when `cf redirect test` can evaluate a specific URL.
 
 Use the rule's ID, reference or unique name to edit it or change its position.
 Moves accept `--first`, `--last`, `--before <rule>` or `--after <rule>`.

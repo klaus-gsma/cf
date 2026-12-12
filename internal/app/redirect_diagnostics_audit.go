@@ -103,8 +103,10 @@ func (a *App) auditRedirects(zone zoneRef, records []map[string]any) (redirectAu
 				redirectDiagnosticIdentity: rule.redirectDiagnosticIdentity, Kind: kind, Message: fmt.Sprintf(msg, args...),
 			})
 		}
-		if rule.unknown {
-			add("unknown", "Custom condition. This rule can preempt later matches, so some chains cannot be determined.")
+		if rule.custom {
+			// A URL can answer a predicate without establishing coverage
+			// across every possible URL, which the order audit needs.
+			add("unknown", "Cannot determine coverage for this condition. Use cf redirect test with a specific URL.")
 			continue
 		}
 		if !rule.all && rule.match.expression() == "" {
@@ -127,9 +129,6 @@ func (a *App) auditRedirects(zone zoneRef, records []map[string]any) (redirectAu
 		}
 		if overlap != 0 {
 			add("overlap", "Some URLs also match earlier rule %d, which takes priority.", overlap)
-		}
-		if rule.literal == "" && rule.origin == "" && rule.replacement == "" {
-			add("unknown", "This dynamic destination cannot be evaluated locally.")
 		}
 		hosts := rule.auditHosts()
 		for _, host := range hosts {
@@ -167,6 +166,10 @@ func (a *App) auditRedirects(zone zoneRef, records []map[string]any) (redirectAu
 				continue
 			}
 			trace := traceRedirects(zone.Name, rules, input)
+			if b := trace.UnknownRule; b != nil && b.Position == rule.Position && b.Part == "destination" {
+				add("unknown", "Cannot evaluate the destination for %s. %s", raw, b.Detail)
+				break
+			}
 			if len(trace.Hops) == 0 || trace.Hops[0].RuleID != rule.RuleID {
 				continue
 			}
@@ -196,7 +199,7 @@ func (r redirectDiagnosticRule) auditSamples(apex *url.URL) []string {
 	for _, prefix := range r.match.prefixes {
 		inputs = append(inputs, prefix+"sample")
 	}
-	if dest := r.destination(apex); dest != nil {
+	if dest, err := r.destination(apex); err == nil {
 		dest.Fragment, dest.RawFragment = "", ""
 		if r.match.matches(dest.String()) {
 			inputs = append(inputs, dest.String())
