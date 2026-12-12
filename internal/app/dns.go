@@ -409,30 +409,39 @@ func (a *App) runDNSGet(args []string) error {
 	if err != nil {
 		return failf("Invalid DNS lookup name: %v", err)
 	}
+	// An empty filter would list every record in the zone.
+	if strings.TrimSpace(normalizeDNSName(name)) == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\r\n") {
+		return failf("Provide a valid DNS record name or URL before the options.")
+	}
 	args = args[1:]
 	recordType := ""
-	if len(args) > 0 && !strings.HasPrefix(args[0], "--") {
-		recordType = args[0]
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		recordType = strings.ToUpper(args[0])
+		if !dnsRecordTypePattern.MatchString(recordType) {
+			return failf("Invalid DNS record type %q.", recordType)
+		}
 		args = args[1:]
 	}
-	zoneHint := a.env.Get("CF_ZONE_ID")
+	var zoneHint string
 	resolveCNAMEs := true
 	verbose := false
 	var unknown []string
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
-		switch arg {
-		case "--zone":
-			if len(args) == 0 {
-				return failf("--zone requires a value.")
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
+			if zoneHint != "" {
+				return failf("--zone may only be specified once.")
 			}
-			zoneHint, args = args[0], args[1:]
-		case "--resolve":
+			zoneHint, err = requiredOptionValue(args, &i)
+			if err != nil {
+				return err
+			}
+		case arg == "--resolve":
 			resolveCNAMEs = true
-		case "--no-resolve":
+		case arg == "--no-resolve":
 			resolveCNAMEs = false
-		case "--verbose":
+		case arg == "--verbose":
 			verbose = true
 		default:
 			unknown = append(unknown, arg)
@@ -852,7 +861,7 @@ func dnsWriteOptionTakesValue(option string) bool {
 }
 
 func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
-	options := dnsWriteOptions{proxied: true, ttl: 1, zone: a.env.Get("CF_ZONE_ID")}
+	options := dnsWriteOptions{proxied: true, ttl: 1}
 	normalizedArgs, err := normalizeDNSCAAWriteArguments(args)
 	if err != nil {
 		return options, failf("Invalid CAA record: %v", err)
@@ -947,6 +956,9 @@ func (a *App) parseDNSWrite(args []string) (dnsWriteOptions, error) {
 				}
 			}
 		case "--zone":
+			if options.zone != "" {
+				return options, failf("--zone may only be specified once.")
+			}
 			options.zone = value
 		}
 	}
@@ -1478,7 +1490,7 @@ func (a *App) runDNSDeleteMatching(args []string, allowPicker bool) error {
 		}
 		names = names[:len(names)-1]
 	}
-	zoneHint := a.env.Get("CF_ZONE_ID")
+	var zoneHint string
 	force := false
 	dryRun := false
 	includeSubdomains := false
@@ -1493,6 +1505,9 @@ func (a *App) runDNSDeleteMatching(args []string, allowPicker bool) error {
 		case arg == "--dry-run":
 			dryRun = true
 		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
+			if zoneHint != "" {
+				return failf("--zone may only be specified once.")
+			}
 			if arg == "--zone" {
 				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 					return failf("--zone requires a value.")

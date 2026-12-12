@@ -68,7 +68,7 @@ type dnsImportZonePlan struct {
 }
 
 func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
-	options := dnsImportOptions{zone: a.env.Get("CF_ZONE_ID")}
+	var options dnsImportOptions
 	modeSet := false
 	proxySet := false
 	for i := 0; i < len(args); i++ {
@@ -93,6 +93,9 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 
 		switch {
 		case arg == "--zone" || strings.HasPrefix(arg, "--zone="):
+			if options.zone != "" {
+				return options, failf("--zone may only be specified once.")
+			}
 			value, err := requiredOptionValue(args, &i)
 			if err != nil {
 				return options, err
@@ -186,6 +189,9 @@ func (a *App) parseDNSImportOptions(args []string) (dnsImportOptions, error) {
 		default:
 			return options, failf("Unknown argument: %s", arg)
 		}
+	}
+	if options.zone == "" {
+		options.zone = a.env.Get("CF_ZONE_ID")
 	}
 	if options.file == "" {
 		options.file = "-"

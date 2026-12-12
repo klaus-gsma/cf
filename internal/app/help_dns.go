@@ -2,7 +2,7 @@ package app
 
 func dnsCommandHelp() map[string]commandHelp {
 	dryRun := helpOption{Forms: []string{"--dry-run"}, Description: "Read the current records and show the proposed changes without writing or prompting."}
-	zone := helpOption{Forms: []string{"--zone"}, Value: "name|id", Description: "Select the zone explicitly; otherwise use CF_ZONE_ID or infer it from the owner name."}
+	zone := helpOption{Forms: []string{"--zone"}, Value: "name|id", Description: "Pass once as --zone VALUE or --zone=VALUE. Defaults to CF_ZONE_ID or the zone inferred from the owner name."}
 	proxy := helpOption{Forms: []string{"--proxied"}, Value: "true|false", Description: "Set proxy status for A, AAAA, or CNAME. Defaults to true except for the DNS-only defaults below."}
 	ttl := helpOption{Forms: []string{"--ttl"}, Value: "seconds|auto", Description: "Set the TTL (default: auto, API value 1); overrides an inline BIND TTL. Cloudflare validates numeric TTLs for the zone."}
 	comment := helpOption{Forms: []string{"--comment"}, Value: "text", Description: "Set a human comment before automatic attribution; quote spaces. Line breaks are not allowed."}
@@ -111,7 +111,8 @@ func dnsCommandHelp() map[string]commandHelp {
 			Options: []helpOption{zone, resolve, noResolve, verbose},
 			Details: "Arguments:\n" +
 				"  fqdn|url  Owner hostname, or a URL whose hostname will be used.\n" +
-				"  type      Optional DNS record type, such as A, AAAA, CNAME, TXT, or CAA.\n\n" +
+				"  type      Case-insensitive record type, such as A, AAAA, CNAME, TXT, or CAA.\n" +
+				"            Omit it to list all types at this name. Empty values are invalid.\n\n" +
 				"Print all matching records with their content and metadata. CNAME chains\n" +
 				"are followed by default, using accessible Cloudflare zones and external\n" +
 				"DNS helpers when available. Resolution stops at loops or 16 levels.\n" +

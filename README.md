@@ -133,8 +133,11 @@ cf cache wordpress plan www.example.com --zone example.com
 cf kv namespaces
 ```
 
-`dns get` accepts a hostname or a URL. For URL-shaped input, only the hostname
-is used for zone inference and DNS record filtering.
+`dns get` accepts a hostname or a URL. For URLs, only the hostname is used
+for zone inference and DNS record filtering. Record types are case-insensitive.
+Omit the type to list all types at that name. Empty names and empty types are
+rejected. To override `CF_ZONE_ID`, pass `--zone <name-or-id>` or
+`--zone=<name-or-id>` once.
 
 Use `cf --help` for the complete command summary. Add `--help` (or `-h`) to
 any command for its arguments, all supported options, defaults, behavior, and
