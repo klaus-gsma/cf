@@ -322,13 +322,7 @@ func settingsDesiredInventory(inventory []settingsInventoryEntry, results []sett
 			if finding.Zone.ID != entry.Zone.ID || finding.Status != "FAIL" {
 				continue
 			}
-			var rule settingsRule
-			for _, candidate := range baseline.Rules {
-				if candidate.Path == stringValue(finding.Rule["path"]) {
-					rule = candidate
-					break
-				}
-			}
+			rule := baseline.Rules[finding.ruleIndex]
 			if settingsCanRemediate(rule) {
 				settingsSetPath(desired[index].Settings, rule.Path, settingsRemediation(rule))
 			}
@@ -367,55 +361,49 @@ func settingsBuildPlan(inventory, desired []settingsInventoryEntry, findings, de
 				if finding.Zone.ID != entry.Zone.ID || finding.Status != "FAIL" {
 					continue
 				}
-				path := stringValue(finding.Rule["path"])
-				if strings.Split(path, ".")[0] != settingID {
+				rule := baseline.Rules[finding.ruleIndex]
+				if settingsRoot(rule.Path) != settingID || !settingsCanRemediate(rule) {
 					continue
 				}
-				for _, rule := range baseline.Rules {
-					if rule.Path == path && settingsCanRemediate(rule) {
-						update.Changes = append(update.Changes, settingsChange{Path: path, Operator: rule.Operator, Expected: rule.Value, Before: finding.Actual, After: settingsRemediation(rule)})
-						break
-					}
-				}
+				value, _ := settingsLookup(desired[index].Settings, rule.Path)
+				update.Changes = append(update.Changes, settingsChange{Path: rule.Path, Operator: rule.Operator, Expected: rule.Value, Before: finding.Actual, After: value})
 			}
 			plan.Updates = append(plan.Updates, update)
 		}
 	}
-	for _, finding := range findings {
-		if finding.Status == "UNKNOWN" {
-			plan.Errors = append(plan.Errors, settingsPlanError{Zone: finding.Zone, Path: stringValue(finding.Rule["path"]), Reason: finding.Reason})
-			continue
-		}
-		if finding.Status == "FAIL" {
-			for _, rule := range baseline.Rules {
-				if rule.Path == stringValue(finding.Rule["path"]) && !settingsCanRemediate(rule) {
-					plan.Errors = append(plan.Errors, settingsPlanError{Zone: finding.Zone, Path: rule.Path, Reason: "failing rule has no remediation value"})
-				}
-			}
+	// Recheck every rule, including previously passing rules on a parent
+	// or child of a path changed by another remediation.
+	type evaluationKey struct {
+		zoneID    string
+		ruleIndex int
+	}
+	originalFailures := make(map[evaluationKey]*settingsEvaluation)
+	for i := range findings {
+		finding := &findings[i]
+		if finding.Status != "PASS" {
+			originalFailures[evaluationKey{finding.Zone.ID, finding.ruleIndex}] = finding
 		}
 	}
-	for _, desiredFinding := range desiredFindings {
-		if desiredFinding.Status == "PASS" {
+	for _, proposed := range desiredFindings {
+		rule := baseline.Rules[proposed.ruleIndex]
+		original := originalFailures[evaluationKey{proposed.Zone.ID, proposed.ruleIndex}]
+		var reason string
+		switch {
+		case original != nil && original.Status == "UNKNOWN":
+			reason = original.Reason
+		case original != nil && !settingsCanRemediate(rule):
+			reason = "failing rule has no remediation value"
+		case proposed.Status == "UNKNOWN":
+			reason = proposed.Reason
+		case proposed.Status != "PASS":
+			reason = "remediation does not satisfy the rule"
+		case original != nil && !settingsJSONEqual(proposed.Actual, settingsRemediation(rule)):
+			reason = "another remediation overrides the requested value"
+		default:
 			continue
 		}
-		matched := false
-		for _, finding := range findings {
-			if finding.Zone.ID != desiredFinding.Zone.ID || stringValue(finding.Rule["path"]) != stringValue(desiredFinding.Rule["path"]) || finding.Status != "FAIL" {
-				continue
-			}
-			for _, rule := range baseline.Rules {
-				if rule.Path == stringValue(finding.Rule["path"]) && settingsCanRemediate(rule) {
-					matched = true
-				}
-			}
-		}
-		if matched {
-			reason := "remediation does not satisfy the rule"
-			if desiredFinding.Status == "UNKNOWN" {
-				reason = desiredFinding.Reason
-			}
-			plan.Errors = append(plan.Errors, settingsPlanError{Zone: desiredFinding.Zone, Path: stringValue(desiredFinding.Rule["path"]), Reason: reason})
-		}
+		reason = fmt.Sprintf("%s (rules[%d], %s)", reason, proposed.ruleIndex, rule.Operator)
+		plan.Errors = append(plan.Errors, settingsPlanError{Zone: proposed.Zone, Path: rule.Path, Reason: reason})
 	}
 	for _, update := range plan.Updates {
 		if !update.Editable {
@@ -557,9 +545,12 @@ func settingsPatchFailureDetails(err error) (outcomeUncertain bool, cause error)
 }
 
 func (a *App) settingsPatch(zoneID, settingID string, value any) error {
+	endpoint, err := settingsEndpoint(a.client.base, zoneID, settingID)
+	if err != nil {
+		return settingsPatchFailure(err, false)
+	}
 	payload := append([]byte(`{"value":`), settingsMarshalOrdered(value)...)
 	payload = append(payload, '}')
-	endpoint := fmt.Sprintf("%s/zones/%s/settings/%s", a.client.base, zoneID, settingID)
 	response, err := a.client.request(a.ctx, http.MethodPatch, endpoint, payload, []header{{Name: "Content-Type", Value: "application/json"}}, nil, 0)
 	if err != nil {
 		return settingsPatchFailure(err, true)
@@ -575,13 +566,8 @@ func (a *App) settingsPatch(zoneID, settingID string, value any) error {
 		return settingsPatchFailure(diagnosticRequestError(err, endpoint, a.client.auth.headers), true)
 	}
 	result, ok := envelopeResult(envelope).(map[string]any)
-	if !ok {
-		return settingsPatchFailure(failf("Cloudflare returned an invalid update result for setting '%s'.", settingID), true)
-	}
-	if id, present := result["id"]; !present || stringValue(id) != settingID {
-		return settingsPatchFailure(failf("Cloudflare returned an invalid update result for setting '%s'.", settingID), true)
-	}
-	if returned, present := result["value"]; !present || !settingsJSONEqual(returned, value) {
+	returned, present := result["value"]
+	if !ok || result["id"] != settingID || !present || !settingsJSONEqual(returned, value) {
 		return settingsPatchFailure(failf("Cloudflare returned an invalid update result for setting '%s'.", settingID), true)
 	}
 	return nil
@@ -733,7 +719,11 @@ func (a *App) runSettingsBaselineApply(args []string) error {
 		selected = scopedZones
 	}
 
-	inventory := a.settingsInventoryForZones(selected)
+	scan := settingsScan{app: a}
+	inventory, err := scan.read(selected, settingsRuleIDs(baseline))
+	if err != nil {
+		return err
+	}
 	findings := settingsEvaluate(inventory, baseline)
 	desired := settingsDesiredInventory(inventory, findings, baseline)
 	desiredFindings := settingsEvaluate(desired, baseline)

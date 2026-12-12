@@ -40,6 +40,77 @@ func newSettingsApplyPartialApp(t *testing.T, failure func(request) (response, e
 	return application, fake, output, errors
 }
 
+func TestSettingsApplyBlocksAllWritesAfterOneIncompleteRead(t *testing.T) {
+	baseline := settingsApplyRulesBaseline(t,
+		`{"path":"always_use_https","operator":"eq","value":"on"}`,
+		`{"path":"security_header.absent","operator":"missing"}`,
+	)
+	for _, tc := range []struct {
+		name string
+		read response
+	}{
+		{"failed request", response{Status: http.StatusServiceUnavailable, Body: []byte(`{"success":false,"errors":[{"message":"read unavailable"}]}`)}},
+		{"wrong setting", settingsApplyCountsResponse(map[string]any{"id": "other", "value": "off"}, nil)},
+		{"missing value", settingsApplyCountsResponse(map[string]any{"id": "security_header"}, nil)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app, fake, out, _ := newSettingsApplyCountsApp(t, []settingsApplyCountsZone{
+				{id: settingsApplyCountsAlphaID, name: "alpha.example", settings: settingsApplyCountsDetails(true, 0, "off")},
+				{id: settingsApplyCountsBetaID, name: "beta.example", settings: settingsApplyCountsDetails(true, 0, "off")},
+			})
+			app.client.transport = transportFunc(func(ctx context.Context, r request) (response, error) {
+				if r.Method == http.MethodGet && strings.HasSuffix(r.URL, "/zones/"+settingsApplyCountsBetaID+"/settings/security_header") {
+					return tc.read, nil
+				}
+				return fake.Do(ctx, r)
+			})
+			err := app.runSettingsBaselineApply([]string{baseline, "--all-zones", "--account", settingsApplyCountsAccountID, "--yes", "--json"})
+			if err == nil || len(settingsApplyCountsPatchRequests(fake.requests)) != 0 {
+				t.Fatalf("incomplete read allowed apply: error=%v requests=%v", err, fake.requests)
+			}
+			var report struct {
+				settingsApplyPlan
+				Status string `json:"status"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+				t.Fatal(err)
+			}
+			// Both zones require an update. A failed read is not evidence that
+			// the nested key is missing, so even the first zone must stay unchanged.
+			if report.Status != "preflight_failed" || len(report.Updates) != 2 || len(report.Errors) != 1 ||
+				report.Errors[0].Zone.ID != settingsApplyCountsBetaID || report.Errors[0].Path != "security_header.absent" {
+				t.Fatalf("unexpected preflight report: %s", out)
+			}
+		})
+	}
+}
+
+func TestSettingsApplyRequiresExplicitlyEditableSetting(t *testing.T) {
+	baseline := settingsApplyRulesBaseline(t, `{"path":"always_use_https","operator":"eq","value":"on"}`)
+	for _, editable := range []any{false, nil} {
+		detail := map[string]any{"id": "always_use_https", "value": "off"}
+		if editable != nil {
+			detail["editable"] = editable
+		}
+		app, fake, _, stderr := newSettingsApplyCountsApp(t, []settingsApplyCountsZone{{
+			id: settingsApplyCountsAlphaID, name: "alpha.example", settings: []any{detail},
+		}})
+		err := app.runSettingsBaselineApply([]string{baseline, "--all-zones", "--account", settingsApplyCountsAccountID, "--yes"})
+		if err == nil || !strings.Contains(stderr.String(), "not editable") || len(settingsApplyCountsPatchRequests(fake.requests)) != 0 {
+			t.Fatalf("editable=%v: error=%v stderr=%s requests=%v", editable, err, stderr, fake.requests)
+		}
+	}
+}
+
+func TestSettingsPatchRejectsInvalidIDBeforeRequest(t *testing.T) {
+	app, fake, _, _ := newSettingsApplyCountsApp(t, nil)
+	err := app.settingsPatch(settingsApplyCountsAlphaID, "invalid/setting", "on")
+	uncertain, _ := settingsPatchFailureDetails(err)
+	if err == nil || uncertain || len(fake.requests) != 0 {
+		t.Fatalf("invalid PATCH: error=%v uncertain=%t requests=%v", err, uncertain, fake.requests)
+	}
+}
+
 func TestSettingsBaselineApplyReportsPriorSuccessWhenSecondPatchFails(t *testing.T) {
 	application, fake, output, errors := newSettingsApplyPartialApp(t, func(request) (response, error) {
 		return response{

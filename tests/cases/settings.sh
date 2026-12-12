@@ -5,6 +5,19 @@ settings_baseline="$repo_dir/tests/fixtures/settings-baseline.json"
 settings_apply_baseline="$repo_dir/tests/fixtures/settings-apply-baseline.json"
 settings_scoped_apply_baseline="$repo_dir/tests/fixtures/settings-scoped-apply-baseline.json"
 
+assert_settings_reads() {
+  local zones="$1" setting_id
+  shift
+  ! grep -Eq '^URL=.*/settings([?]|$)' "$MOCK_CURL_LOG" || fail "used retired batch settings endpoint"
+  [[ "$(grep -c '^URL=.*/settings/' "$MOCK_CURL_LOG")" -eq $((zones * $#)) ]] \
+    || fail "expected one setting read per ID and zone for $*"
+  for setting_id in "$@"; do
+    [[ "$(grep -E "^URL=.*/settings/$setting_id$" "$MOCK_CURL_LOG" | sort -u | wc -l)" -eq "$zones" ]] \
+      || fail "expected $zones distinct zone reads for $setting_id"
+  done
+  ! grep -Eq '^METHOD=(POST|PUT|PATCH|DELETE)$' "$MOCK_CURL_LOG" || fail "setting reads made a mutation request"
+}
+
 reset_mock settings
 output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings get min_tls_version --json)"
 printf '%s' "$output" | jq -e '
@@ -15,9 +28,7 @@ printf '%s' "$output" | jq -e '
 ' >/dev/null || fail "settings get normalized output"
 grep -Fq "/zones?per_page=50&page=1&account.id=$settings_account_id&status=active" \
   "$MOCK_CURL_LOG" || fail "settings selected-account zone scope"
-[[ "$(grep -c '/settings$' "$MOCK_CURL_LOG")" -eq 4 ]] || fail "settings bulk endpoint request count"
-! grep -Eq '^METHOD=(POST|PUT|PATCH|DELETE)$' "$MOCK_CURL_LOG" \
-  || fail "settings get made a mutation request"
+assert_settings_reads 4 min_tls_version
 pass "settings get inventories active zones and preserves inaccessible zones"
 
 reset_mock settings
@@ -41,6 +52,7 @@ printf '%s' "$output" | jq -e '
     and (.error.message | contains("zone settings denied"))
   )] | length) == 1
 ' >/dev/null || fail "settings descendant selector JSON output"
+assert_settings_reads 4 security_header
 output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings get \
   'min_tls_version.*' --zone modern.example)"
 [[ "$output" == 'modern.example  min_tls_version.*=<no sub-keys>' ]] \
@@ -60,6 +72,7 @@ output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings list)"
 [[ "$output" == *'modern.example  security_header.strict_transport_security.enabled=true'* \
   && "$output" == *'legacy.example  min_tls_version="1.0"'* \
   && "$output" == *'denied.example  UNKNOWN'* ]] || fail "settings flattened list output"
+! grep -Eq '^URL=.*/settings([?]|$)' "$MOCK_CURL_LOG" || fail "settings list used retired batch endpoint"
 pass "settings list exposes nested Cloudflare setting paths"
 
 reset_mock settings
@@ -79,6 +92,7 @@ printf '%s' "$output" | jq -e '
   ([.[] | select(.status == "PASS") | .zone.name] | sort) == ["modern-two.example", "modern.example"]
   and ([.[] | select(.status == "UNKNOWN")] | length) == 1
 ' >/dev/null || fail "settings allow-list find JSON"
+assert_settings_reads 4 security_header ciphers min_tls_version
 pass "settings find supports booleans, arrays, comma lists, and hyphenated operators"
 
 reset_mock settings
@@ -108,6 +122,7 @@ printf '%s' "$output" | jq -e '
 grep -Fq '/zones?per_page=50&page=1&status=active' "$MOCK_CURL_LOG" \
   || fail "settings all-account request"
 ! grep -Fq 'account.id=' "$MOCK_CURL_LOG" || fail "settings all-account request retained default account"
+! grep -Eq '^URL=.*/settings([?]|$)' "$MOCK_CURL_LOG" || fail "settings export used retired batch endpoint"
 pass "settings export can inventory every accessible account"
 
 reset_mock settings
@@ -117,7 +132,7 @@ printf '%s' "$output" | jq -e '
   length == 1 and .[0].zone.name == "pending.example" and .[0].zone.status == "pending"
 ' >/dev/null || fail "settings inactive zone filter"
 ! grep -Fq 'status=active' "$MOCK_CURL_LOG" || fail "settings inactive scope sent active filter"
-[[ "$(grep -c '/settings$' "$MOCK_CURL_LOG")" -eq 1 ]] || fail "settings zone filter request count"
+assert_settings_reads 1 min_tls_version
 pass "settings scope can include inactive zones and select one zone"
 
 reset_mock settings
@@ -164,11 +179,13 @@ grep -Fq 'remediation does not satisfy its rule' "$test_dir/stderr" \
 pass "audit validates its baseline before any API request"
 
 reset_mock settings
-output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings audit "$settings_baseline")"
+output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings audit "$settings_baseline" 2>"$test_dir/stderr")"
 [[ "$(printf '%s\n' "$output" | grep -c '^legacy.example  FAIL')" -eq 3 \
   && "$(printf '%s\n' "$output" | grep -c '^denied.example  UNKNOWN')" -eq 3 \
   && "$output" != *'modern.example  PASS'* ]] || fail "settings audit default findings"
-output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings audit "$settings_baseline" --all --json)"
+grep -Fq 'Incomplete audit' "$test_dir/stderr" || fail "report-only audit omitted incomplete warning"
+assert_settings_reads 4 ciphers min_tls_version security_header
+output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings audit "$settings_baseline" --all --json 2>"$test_dir/stderr")"
 printf '%s' "$output" | jq -e '
   length == 12
   and ([.[] | select(.status == "PASS")] | length) == 6
@@ -182,7 +199,57 @@ else
   audit_status=$?
 fi
 [[ "$audit_status" -eq 2 ]] || fail "settings audit findings exit code"
+grep -Fq 'Incomplete audit' "$test_dir/stderr" || fail "audit hid unknowns alongside confirmed failures"
 pass "settings audit reports PASS, FAIL, and UNKNOWN with an optional findings exit status"
+
+reset_mock settings
+if CF_ACCOUNT_ID="$settings_account_id" "$cf" settings audit "$settings_baseline" \
+  --zone denied.example --fail-on-findings --json >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "all-denied audit reported success"
+else
+  [[ "$?" -eq 3 ]] || fail "all-denied audit exit code"
+fi
+jq -e 'length == 3 and all(.[]; .status == "UNKNOWN")' "$test_dir/stdout" >/dev/null \
+  || fail "all-denied audit lost unknown rows"
+grep -Fq 'Incomplete audit' "$test_dir/stderr" || fail "all-denied audit warning"
+assert_settings_reads 1 ciphers min_tls_version security_header
+reset_mock settings
+if CF_ACCOUNT_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa "$cf" settings audit "$settings_baseline" \
+  --fail-on-findings --json >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "empty audit reported success"
+else
+  [[ "$?" -eq 3 ]] || fail "empty audit exit code"
+fi
+jq -e '. == []' "$test_dir/stdout" >/dev/null || fail "empty audit JSON"
+grep -Fq 'Incomplete audit' "$test_dir/stderr" || fail "empty audit warning"
+! grep -Fq '/settings' "$MOCK_CURL_LOG" || fail "empty audit attempted a setting request"
+pass "audits with no usable results distinguish incomplete coverage from compliance"
+
+reset_mock settings-incomplete
+partial_baseline="$test_dir/partial-settings-baseline.json"
+jq '.rules += [{path:"security_header.strict_transport_security.max_age",operator:"min",value:3600}]' \
+  "$settings_baseline" >"$partial_baseline"
+if CF_ACCOUNT_ID="$settings_account_id" "$cf" settings audit "$partial_baseline" \
+  --zone modern.example --all --fail-on-findings --json >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "incomplete audit reported success"
+else
+  [[ "$?" -eq 3 ]] || fail "incomplete audit exit code"
+fi
+jq -e '
+  length == 4
+  and ([.[] | select(.status == "PASS") | .rule.path] | sort) == ["ciphers","min_tls_version"]
+  and ([.[] | select(.status == "UNKNOWN" and (.rule.path | startswith("security_header.")))] | length) == 2
+' "$test_dir/stdout" >/dev/null || fail "partial audit did not preserve unrelated settings"
+grep -Fq 'Incomplete audit' "$test_dir/stderr" || fail "incomplete audit warning"
+assert_settings_reads 1 ciphers min_tls_version security_header
+reset_mock settings
+CF_ACCOUNT_ID="$settings_account_id" "$cf" settings audit "$partial_baseline" \
+  --zone modern.example --fail-on-findings --json >"$test_dir/stdout" 2>"$test_dir/stderr" \
+  || fail "passing audit reported findings"
+jq -e '. == []' "$test_dir/stdout" >/dev/null || fail "passing audit default output"
+[[ ! -s "$test_dir/stderr" ]] || fail "passing audit warned about incomplete results"
+assert_settings_reads 1 ciphers min_tls_version security_header
+pass "audits read each top-level setting once and preserve results across partial failures"
 
 reset_mock settings
 output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings baseline apply \
@@ -193,9 +260,7 @@ output="$(CF_ACCOUNT_ID="$settings_account_id" "$cf" settings baseline apply \
   && "$output" == *'legacy.example  security_header.strict_transport_security.enabled  false -> true'* \
   && "$output" == *'Dry run; Cloudflare was not changed.'* ]] \
   || fail "settings baseline direct-target dry run"
-! grep -q '^METHOD=PATCH$' "$MOCK_CURL_LOG" || fail "settings baseline dry run mutated Cloudflare"
-[[ "$(grep -c '/settings$' "$MOCK_CURL_LOG")" -eq 1 ]] \
-  || fail "settings baseline direct-target inventory scope"
+assert_settings_reads 1 min_tls_version security_header
 pass "baseline apply previews exact-zone changes without mutation"
 
 reset_mock settings
@@ -332,6 +397,13 @@ fi
 grep -Fq 'denied.example' "$test_dir/stderr" || fail "inaccessible apply preflight details"
 ! grep -q '^METHOD=PATCH$' "$MOCK_CURL_LOG" \
   || fail "failed settings preflight caused a partial mutation"
+reset_mock settings-incomplete
+if CF_ACCOUNT_ID="$settings_account_id" "$cf" settings baseline apply \
+  "$settings_apply_baseline" legacy.example --yes >"$test_dir/stdout" 2>"$test_dir/stderr"; then
+  fail "partial settings read allowed apply"
+fi
+grep -Fq 'security_header' "$test_dir/stderr" || fail "partial preflight missing failed setting"
+assert_settings_reads 1 min_tls_version security_header
 pass "baseline apply completes preflight before any Cloudflare mutation"
 
 wizard_baseline="$test_dir/wizard-settings-baseline.json"
@@ -349,6 +421,9 @@ jq -e '
 grep -Fq 'Preview:' "$test_dir/stderr" || fail "settings wizard preview"
 grep -Fq 'min_tls_version: PASS=2 FAIL=1 UNKNOWN=1' "$test_dir/stderr" \
   || fail "settings wizard preview counts"
+[[ "$(grep -c '/settings/min_tls_version$' "$MOCK_CURL_LOG")" -eq 4 \
+  && "$(grep -c '/settings/security_header$' "$MOCK_CURL_LOG")" -eq 1 ]] \
+  || fail "reference wizard should only read chosen settings in preview zones"
 pass "baseline wizard can derive and preview a policy from a reference zone"
 
 scoped_wizard_baseline="$test_dir/scoped-wizard-settings-baseline.json"

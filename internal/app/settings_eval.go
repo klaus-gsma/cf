@@ -50,6 +50,9 @@ type settingsBaseline struct {
 }
 
 type settingsEvaluation struct {
+	// Several rules can constrain the same path. Keep the source rule's
+	// position across sorting without adding it to the audit JSON.
+	ruleIndex   int
 	Account     settingsAccount `json:"account"`
 	Zone        settingsZone    `json:"zone"`
 	Rule        map[string]any  `json:"rule"`
@@ -297,14 +300,14 @@ func settingsEvaluateLookup(found bool, actual any, rule settingsRule) (string, 
 func settingsEvaluate(inventory []settingsInventoryEntry, baseline *settingsBaseline) []settingsEvaluation {
 	results := make([]settingsEvaluation, 0, len(inventory)*len(baseline.Rules))
 	for _, entry := range inventory {
-		for _, rule := range baseline.Rules {
+		for index, rule := range baseline.Rules {
 			result := settingsEvaluation{
-				Account: entry.Account, Zone: entry.Zone, Rule: rule.Raw,
+				Account: entry.Account, Zone: entry.Zone, Rule: rule.Raw, ruleIndex: index,
 				ActualFound: false, Actual: nil,
 			}
-			if entry.Error != nil {
+			if failure := entry.readError(rule.Path); failure != nil {
 				result.Status = "UNKNOWN"
-				result.Reason = entry.Error.Message
+				result.Reason = failure.Message
 			} else {
 				result.Actual, result.ActualFound = settingsLookup(entry.Settings, rule.Path)
 				result.Status, result.Reason = settingsEvaluateLookup(result.ActualFound, result.Actual, rule)

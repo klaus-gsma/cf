@@ -22,6 +22,13 @@ Get selectors:
   Use an exact dot-separated path for one value. A final .* recursively returns
   every descendant leaf path; quote the selector to prevent shell expansion.
 
+Setting reads:
+  Each top-level setting is read separately. List and export use a local
+  catalogue of standard settings. Get and find read one setting per zone.
+  Audit and apply read each required setting only once per zone. A failed
+  read blocks apply. Export retains readable values and reports failed reads
+  by ID under setting_errors.
+
   cf settings get 'security_header.strict_transport_security.*'
 
 Operators:
@@ -46,7 +53,7 @@ Baseline apply:
   Rules List in the selected account; wildcard Rules List names are rejected.
   Use --all-zones to opt into every zone when the baseline has no stored scope.
 
-  cf settings baseline apply baseline_production.json example.net example.io --dry-run
+  cf settings baseline apply baseline_production.json example.net example.org --dry-run
   cf settings baseline apply baseline_production.json '$events' --force
 
 Stored apply scope:
@@ -74,8 +81,10 @@ Baseline format:
 
 Audit output omits PASS rows unless --all is supplied. Inaccessible zones,
 missing settings, and incompatible value types are reported as UNKNOWN.
---fail-on-findings returns status 2 when any rule fails. Baseline validate/show
-work offline and do not require Cloudflare credentials.
+An incomplete audit warns on stderr. With --fail-on-findings, a failed rule
+returns status 2 even if some results are UNKNOWN. With no failures, UNKNOWN
+results or an empty audit return status 3. A complete pass returns status 0.
+Baseline validate/show work offline and do not require Cloudflare credentials.
 
 Permissions:
   Inventory/audit: Zone Read and Zone Settings Read.

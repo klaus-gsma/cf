@@ -27,6 +27,7 @@ type settingsApplyCountsZone struct {
 type settingsApplyCountsRequest struct {
 	method string
 	url    string
+	body   string
 }
 
 type settingsApplyCountsTransport struct {
@@ -37,7 +38,7 @@ type settingsApplyCountsTransport struct {
 
 func (fake *settingsApplyCountsTransport) Do(_ context.Context, input request) (response, error) {
 	fake.t.Helper()
-	fake.requests = append(fake.requests, settingsApplyCountsRequest{method: input.Method, url: input.URL})
+	fake.requests = append(fake.requests, settingsApplyCountsRequest{method: input.Method, url: input.URL, body: string(input.Body)})
 
 	switch {
 	case input.Method == http.MethodGet && strings.Contains(input.URL, "/zones?"):
@@ -51,8 +52,12 @@ func (fake *settingsApplyCountsTransport) Do(_ context.Context, input request) (
 		return settingsApplyCountsResponse(zones, map[string]any{"total_pages": 1}), nil
 	case input.Method == http.MethodGet:
 		for _, zone := range fake.zones {
-			if strings.HasSuffix(input.URL, "/zones/"+zone.id+"/settings") {
-				return settingsApplyCountsResponse(zone.settings, nil), nil
+			prefix := "https://api.example.test/zones/" + zone.id + "/settings/"
+			for _, raw := range zone.settings {
+				setting := raw.(map[string]any)
+				if input.URL == prefix+setting["id"].(string) {
+					return settingsApplyCountsResponse(setting, nil), nil
+				}
 			}
 		}
 	case input.Method == http.MethodPatch:
@@ -180,6 +185,24 @@ func TestSettingsBaselineApplyReportsTestedAffectedAndLeafChangeCounts(t *testin
 	}
 	if expected := "Proceed with 4 Cloudflare setting updates across 2 of 3 targeted zones? [y/N] "; !strings.Contains(errors.String(), expected) {
 		t.Errorf("stderr missing %q:\n%s", expected, errors.String())
+	}
+
+	// Two nested rules share security_header. Read their parent only once,
+	// and finish all zone preflights before the first PATCH.
+	reads := make(map[string]int)
+	for _, r := range fake.requests {
+		if r.method == http.MethodPatch {
+			break
+		}
+		reads[r.url]++
+	}
+	for _, zone := range zones {
+		for _, setting := range []string{"always_use_https", "security_header"} {
+			url := "https://api.example.test/zones/" + zone.id + "/settings/" + setting
+			if reads[url] != 1 {
+				t.Errorf("preflight GET %s count = %d, want 1", url, reads[url])
+			}
+		}
 	}
 
 	patches := settingsApplyCountsPatchRequests(fake.requests)

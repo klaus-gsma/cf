@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -27,11 +26,12 @@ type settingsMessage struct {
 }
 
 type settingsInventoryEntry struct {
-	Account        settingsAccount           `json:"account"`
-	Zone           settingsZone              `json:"zone"`
-	Settings       map[string]any            `json:"settings"`
-	SettingDetails map[string]map[string]any `json:"setting_details"`
-	Error          *settingsMessage          `json:"error,omitempty"`
+	Account        settingsAccount             `json:"account"`
+	Zone           settingsZone                `json:"zone"`
+	Settings       map[string]any              `json:"settings"`
+	SettingDetails map[string]map[string]any   `json:"setting_details"`
+	SettingErrors  map[string]*settingsMessage `json:"setting_errors,omitempty"`
+	Error          *settingsMessage            `json:"error,omitempty"`
 }
 
 type settingsLeaf struct {
@@ -111,42 +111,33 @@ func (a *App) parseSettingsOptions(args []string) (*settingsOptions, error) {
 	options := &settingsOptions{accountRef: a.env.Get("CF_ACCOUNT_ID")}
 	for index := 0; index < len(args); index++ {
 		argument := args[index]
-		nextValue := func(label string) (string, error) {
-			if index+1 >= len(args) || args[index+1] == "" {
-				return "", failf("%s requires a non-empty value.", label)
-			}
-			index++
-			return args[index], nil
-		}
-		switch {
-		case argument == "--account" || argument == "--account-id":
-			value, err := nextValue(argument)
+		flag, _, _ := strings.Cut(argument, "=")
+		switch flag {
+		case "--account", "--account-id", "--zone", "--zone-id", "--scope", "--target", "--from-zone", "--name":
+			value, err := requiredOptionValue(args, &index)
 			if err != nil {
 				return nil, err
 			}
-			options.accountRef, options.accountOptionSeen, options.scopeOptionSeen = value, true, true
-		case strings.HasPrefix(argument, "--account=") || strings.HasPrefix(argument, "--account-id="):
-			value := strings.SplitN(argument, "=", 2)[1]
-			if value == "" {
-				return nil, failf("--account requires a non-empty value.")
+			switch flag {
+			case "--account", "--account-id":
+				options.accountRef, options.accountOptionSeen, options.scopeOptionSeen = value, true, true
+			case "--zone", "--zone-id":
+				options.zoneRef, options.scopeOptionSeen = value, true
+			case "--scope", "--target":
+				options.scopeTargets = append(options.scopeTargets, value)
+				options.wizardOptionSeen = true
+			case "--from-zone":
+				options.sourceZone, options.wizardOptionSeen = value, true
+			case "--name":
+				options.baselineName, options.wizardOptionSeen = value, true
 			}
-			options.accountRef, options.accountOptionSeen, options.scopeOptionSeen = value, true, true
+			continue
+		}
+		switch {
 		case argument == "--all-accounts":
 			options.allAccounts, options.accountRef, options.scopeOptionSeen = true, "", true
 		case argument == "--include-inactive":
 			options.includeInactive, options.scopeOptionSeen = true, true
-		case argument == "--zone" || argument == "--zone-id":
-			value, err := nextValue(argument)
-			if err != nil {
-				return nil, err
-			}
-			options.zoneRef, options.scopeOptionSeen = value, true
-		case strings.HasPrefix(argument, "--zone=") || strings.HasPrefix(argument, "--zone-id="):
-			value := strings.SplitN(argument, "=", 2)[1]
-			if value == "" {
-				return nil, failf("--zone requires a non-empty value.")
-			}
-			options.zoneRef, options.scopeOptionSeen = value, true
 		case argument == "--json":
 			options.jsonOutput = true
 		case argument == "--all":
@@ -155,52 +146,14 @@ func (a *App) parseSettingsOptions(args []string) (*settingsOptions, error) {
 			options.failOnFindings, options.auditOptionSeen = true, true
 		case argument == "--force" || argument == "-f" || argument == "--yes" || argument == "-y":
 			options.force, options.forceOptionSeen = true, true
-		case argument == "--dry-run" || argument == "-n":
+		case isDryRunFlag(argument):
 			options.dryRun, options.applyOptionSeen = true, true
 		case argument == "--all-zones":
 			options.allZones, options.applyOptionSeen = true, true
-		case argument == "--scope" || argument == "--target":
-			value, err := nextValue(argument)
-			if err != nil {
-				return nil, err
-			}
-			options.scopeTargets = append(options.scopeTargets, value)
-			options.wizardOptionSeen = true
-		case strings.HasPrefix(argument, "--scope=") || strings.HasPrefix(argument, "--target="):
-			value := strings.SplitN(argument, "=", 2)[1]
-			if value == "" {
-				return nil, failf("--scope requires a non-empty value.")
-			}
-			options.scopeTargets = append(options.scopeTargets, value)
-			options.wizardOptionSeen = true
-		case argument == "--from-zone":
-			value, err := nextValue(argument)
-			if err != nil {
-				return nil, err
-			}
-			options.sourceZone, options.wizardOptionSeen = value, true
-		case strings.HasPrefix(argument, "--from-zone="):
-			value := strings.SplitN(argument, "=", 2)[1]
-			if value == "" {
-				return nil, failf("--from-zone requires a non-empty value.")
-			}
-			options.sourceZone, options.wizardOptionSeen = value, true
 		case argument == "--from-consensus":
 			options.sourceConsensus, options.wizardOptionSeen = true, true
 		case argument == "--empty":
 			options.sourceEmpty, options.wizardOptionSeen = true, true
-		case argument == "--name":
-			value, err := nextValue(argument)
-			if err != nil {
-				return nil, err
-			}
-			options.baselineName, options.wizardOptionSeen = value, true
-		case strings.HasPrefix(argument, "--name="):
-			value := strings.SplitN(argument, "=", 2)[1]
-			if value == "" {
-				return nil, failf("--name requires a non-empty value.")
-			}
-			options.baselineName, options.wizardOptionSeen = value, true
 		case argument == "--":
 			options.rest = append(options.rest, args[index+1:]...)
 			index = len(args)
@@ -286,6 +239,9 @@ func (a *App) fetchSettingsZones(options *settingsOptions) ([]settingsZoneWithAc
 			Zone:    settingsZone{ID: zone.ID, Name: zone.Name, Status: defaultString(zone.Status, "unknown")},
 		})
 	}
+	if options.zoneRef != "" && len(result) == 0 {
+		return nil, failf("Could not find zone '%s' in the selected scope.", options.zoneRef)
+	}
 	sort.SliceStable(result, func(i, j int) bool {
 		return settingsSortKey(result[i].Account, result[i].Zone, "") < settingsSortKey(result[j].Account, result[j].Zone, "")
 	})
@@ -308,46 +264,6 @@ func settingsSortKey(account settingsAccount, zone settingsZone, suffix string) 
 	return account.Name + "\x00" + account.ID + "\x00" + zone.Name + "\x00" + zone.ID + "\x00" + suffix
 }
 
-func (a *App) settingsInventoryForZones(zones []settingsZoneWithAccount) []settingsInventoryEntry {
-	entries := make([]settingsInventoryEntry, 0, len(zones))
-	for _, selected := range zones {
-		entry := settingsInventoryEntry{
-			Account: selected.Account, Zone: selected.Zone,
-			Settings: make(map[string]any), SettingDetails: make(map[string]map[string]any),
-		}
-		endpoint := fmt.Sprintf("%s/zones/%s/settings", a.client.base, selected.Zone.ID)
-		envelope, err := a.client.requestJSON(a.ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			entry.Error = &settingsMessage{Message: settingsNormalizeError(err)}
-			entries = append(entries, entry)
-			continue
-		}
-		items, arrayOK := envelopeResult(envelope).([]any)
-		if !arrayOK {
-			entry.Error = &settingsMessage{Message: "Cloudflare returned an invalid zone settings collection."}
-			entries = append(entries, entry)
-			continue
-		}
-		for _, raw := range items {
-			setting, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			id, ok := setting["id"].(string)
-			if !ok {
-				continue
-			}
-			entry.Settings[id] = setting["value"]
-			entry.SettingDetails[id] = setting
-		}
-		entries = append(entries, entry)
-	}
-	sort.SliceStable(entries, func(i, j int) bool {
-		return settingsSortKey(entries[i].Account, entries[i].Zone, "") < settingsSortKey(entries[j].Account, entries[j].Zone, "")
-	})
-	return entries
-}
-
 func settingsNormalizeError(err error) string {
 	message := strings.Join(strings.Fields(strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(err.Error())), " ")
 	if message == "" {
@@ -356,15 +272,13 @@ func settingsNormalizeError(err error) string {
 	return message
 }
 
-func (a *App) settingsInventory(options *settingsOptions) ([]settingsInventoryEntry, error) {
+func (a *App) settingsInventory(options *settingsOptions, ids []string) ([]settingsInventoryEntry, error) {
 	zones, err := a.fetchSettingsZones(options)
 	if err != nil {
 		return nil, err
 	}
-	if options.zoneRef != "" && len(zones) == 0 {
-		return nil, failf("Could not find zone '%s' in the selected scope.", options.zoneRef)
-	}
-	return a.settingsInventoryForZones(zones), nil
+	scan := settingsScan{app: a}
+	return scan.read(zones, ids)
 }
 
 func settingsFlattenInventory(inventory []settingsInventoryEntry) []map[string]any {
@@ -373,6 +287,9 @@ func settingsFlattenInventory(inventory []settingsInventoryEntry) []map[string]a
 		if entry.Error != nil {
 			rows = append(rows, map[string]any{"account": entry.Account, "zone": entry.Zone, "status": "UNKNOWN", "error": entry.Error})
 			continue
+		}
+		for id, failure := range entry.SettingErrors {
+			rows = append(rows, map[string]any{"account": entry.Account, "zone": entry.Zone, "path": id, "status": "UNKNOWN", "error": failure})
 		}
 		leaves := make([]settingsLeaf, 0)
 		settingsFlattenLeaves(entry.Settings, nil, &leaves)
@@ -402,8 +319,8 @@ func settingsLookupRows(inventory []settingsInventoryEntry, selector string) []m
 	rows := make([]map[string]any, 0)
 	for _, entry := range inventory {
 		base := map[string]any{"account": entry.Account, "zone": entry.Zone, "path": selector, "found": false}
-		if entry.Error != nil {
-			base["error"] = entry.Error
+		if failure := entry.readError(selector); failure != nil {
+			base["error"] = failure
 			rows = append(rows, base)
 			continue
 		}
@@ -450,7 +367,7 @@ func (a *App) runSettingsList(args []string) error {
 	if len(options.rest) != 0 {
 		return failf("settings list does not accept positional arguments.")
 	}
-	inventory, err := a.settingsInventory(options)
+	inventory, err := a.settingsInventory(options, settingsCatalog)
 	if err != nil {
 		return err
 	}
@@ -462,6 +379,9 @@ func (a *App) runSettingsList(args []string) error {
 		zone := row["zone"].(settingsZone)
 		if row["status"] == "UNKNOWN" {
 			message := row["error"].(*settingsMessage).Message
+			if path, ok := row["path"].(string); ok {
+				message = path + "  " + message
+			}
 			a.println("%s  UNKNOWN  %s", zone.Name, message)
 		} else {
 			a.println("%s  %s=%s", zone.Name, row["path"], jsonString(row["value"]))
@@ -485,7 +405,7 @@ func (a *App) runSettingsGet(args []string) error {
 	if err := settingsValidateSelector(selector); err != nil {
 		return err
 	}
-	inventory, err := a.settingsInventory(options)
+	inventory, err := a.settingsInventory(options, []string{settingsRoot(selector)})
 	if err != nil {
 		return err
 	}
@@ -543,7 +463,7 @@ func (a *App) runSettingsFind(args []string) error {
 	if len(validationErrors) > 0 {
 		return plainExitf(1, "Invalid baseline for settings query:\n  - %s", strings.Join(validationErrors, "\n  - "))
 	}
-	inventory, err := a.settingsInventory(options)
+	inventory, err := a.settingsInventory(options, settingsRuleIDs(baseline))
 	if err != nil {
 		return err
 	}
@@ -585,7 +505,7 @@ func (a *App) runSettingsExport(args []string) error {
 	if len(options.rest) != 0 {
 		return failf("settings export does not accept positional arguments.")
 	}
-	inventory, err := a.settingsInventory(options)
+	inventory, err := a.settingsInventory(options, settingsCatalog)
 	if err != nil {
 		return err
 	}
@@ -607,16 +527,19 @@ func (a *App) runSettingsAudit(args []string) error {
 	if err != nil {
 		return err
 	}
-	inventory, err := a.settingsInventory(options)
+	inventory, err := a.settingsInventory(options, settingsRuleIDs(baseline))
 	if err != nil {
 		return err
 	}
 	results := settingsEvaluate(inventory, baseline)
 	filtered := make([]settingsEvaluation, 0, len(results))
-	failures := 0
+	failures, unknown := 0, 0
 	for _, result := range results {
-		if result.Status == "FAIL" {
+		switch result.Status {
+		case "FAIL":
 			failures++
+		case "UNKNOWN":
+			unknown++
 		}
 		if options.showAll || result.Status != "PASS" {
 			filtered = append(filtered, result)
@@ -629,8 +552,19 @@ func (a *App) runSettingsAudit(args []string) error {
 	} else {
 		settingsPrintEvaluations(a, results, options.showAll)
 	}
-	if options.failOnFindings && failures > 0 {
-		return silentExit(2)
+	incomplete := unknown > 0 || len(results) == 0
+	if len(results) == 0 {
+		fmt.Fprintln(a.err, "Incomplete audit: no settings were evaluated in the selected scope.")
+	} else if unknown > 0 {
+		fmt.Fprintf(a.err, "Incomplete audit: %d of %d evaluations returned UNKNOWN.\n", unknown, len(results))
+	}
+	if options.failOnFindings {
+		if failures > 0 {
+			return silentExit(2)
+		}
+		if incomplete {
+			return silentExit(3)
+		}
 	}
 	return nil
 }

@@ -366,6 +366,24 @@ cf settings find min_tls_version not-in '["1.2","1.3"]'
 cf settings export > cloudflare-settings.json
 ```
 
+Cloudflare is [retiring the batch settings endpoints](https://developers.cloudflare.com/fundamentals/api/reference/deprecations/#2026-07-27)
+on 31 March 2027. The CLI uses [individual setting reads](https://developers.cloudflare.com/api/zones/settings/methods/get/).
+`get` and `find` read one top-level setting per zone. Audits and baseline
+apply read each required setting once, even when several rules use nested
+fields of the same setting.
+
+`list` and `export` read the [local catalogue](internal/app/settings_catalog.go)
+of standard settings in sequence for each zone. Use `--zone` to limit large
+inventories. You can request a new standard setting directly by ID before
+it appears in the catalogue. Product-specific endpoints with other response
+formats still require `cf api`.
+
+An export keeps successful values in `settings`, the original objects in
+`setting_details` and read errors by setting ID in `setting_errors`. A zone
+with no readable settings also has an `error`. HTTP 401 or
+[429](https://developers.cloudflare.com/fundamentals/api/reference/limits/)
+stops further setting requests and marks unread values as unavailable.
+
 Create a baseline from one zone, the consensus across selected zones, or an
 empty guided policy, then validate, audit, or apply it:
 
@@ -376,6 +394,23 @@ cf settings audit baseline.json --fail-on-findings
 cf settings baseline apply baseline.json '*.dev' --dry-run
 cf settings baseline apply baseline.json --all-zones
 ```
+
+The reference-zone wizard reads the catalogue for the source zone and
+only the selected settings elsewhere. Baseline apply blocks all writes
+when a required setting cannot be read.
+
+Audit reports include `UNKNOWN` for failed reads, even for `exists` and
+`missing` rules. An absent nested key in a successful response still
+supports both presence tests. An incomplete audit prints a warning to
+stderr and preserves the report on stdout. Without `--fail-on-findings`,
+the audit remains report-only. With that flag, completed reports use these
+exit codes.
+
+| Exit | Audit outcome |
+| --- | --- |
+| 0 | Every evaluation passed. |
+| 2 | At least one rule failed, including when other results are unknown. |
+| 3 | No confirmed failures, but at least one result is unknown or there were no evaluations. |
 
 Quote wildcard and `$list` targets so the shell passes them literally. Apply
 resolves and validates every target before mutation, prints the complete plan,

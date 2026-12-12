@@ -430,19 +430,35 @@ func (a *App) runSettingsBaselineCreate(args []string) error {
 		return err
 	}
 	options.sourceZone = sourceZone
-	inventory, err := a.settingsInventory(options)
+	zones, err := a.fetchSettingsZones(options)
 	if err != nil {
 		return err
 	}
+	// Only the reference zone needs the full catalogue. Read the chosen
+	// settings in the other zones once the preview rules are known.
+	var previewZones []settingsZoneWithAccount
 	if mode == "zone" {
-		matches := 0
-		for _, entry := range inventory {
+		var matches []settingsZoneWithAccount
+		for _, entry := range zones {
 			if entry.Zone.ID == sourceZone || strings.EqualFold(entry.Zone.Name, sourceZone) {
-				matches++
+				matches = append(matches, entry)
+			} else {
+				previewZones = append(previewZones, entry)
 			}
 		}
-		if matches != 1 {
+		if len(matches) != 1 {
 			return failf("Reference zone '%s' must match exactly one zone in the selected scope.", sourceZone)
+		}
+		zones = matches
+	}
+	scan := settingsScan{app: a}
+	inventory, err := scan.read(zones, settingsCatalog)
+	if err != nil {
+		return err
+	}
+	for _, entry := range inventory {
+		if n := len(entry.SettingErrors); n > 0 {
+			fmt.Fprintf(a.err, "%s  %d settings unavailable. Suggestions use readable values only.\n", entry.Zone.Name, n)
 		}
 	}
 	candidates := settingsWizardCandidates(inventory, mode, sourceZone)
@@ -488,12 +504,19 @@ func (a *App) runSettingsBaselineCreate(args []string) error {
 		fmt.Fprintf(a.err, "Invalid generated baseline:\n  - %s\n", strings.Join(validationErrors, "\n  - "))
 		return failf("The generated baseline is invalid.")
 	}
+	if len(previewZones) > 0 {
+		preview, err := scan.read(previewZones, settingsRuleIDs(baseline))
+		if err != nil {
+			return err
+		}
+		inventory = append(inventory, preview...)
+	}
 	results := settingsEvaluate(inventory, baseline)
 	fmt.Fprintln(a.err, "Preview:")
-	for _, rule := range baseline.Rules {
+	for index, rule := range baseline.Rules {
 		pass, fail, unknown := 0, 0, 0
 		for _, result := range results {
-			if stringValue(result.Rule["path"]) != rule.Path {
+			if result.ruleIndex != index {
 				continue
 			}
 			switch result.Status {

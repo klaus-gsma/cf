@@ -154,7 +154,7 @@ File input:
 		"settings list": {
 			Summary: "List all observed setting leaf paths and values for the selected zones.",
 			Usage:   []string{"cf settings list [options]"}, Aliases: []string{"ls"}, Options: scope(),
-			Details:  "Inaccessible zones are reported as UNKNOWN. Nested settings are flattened\ninto dot-separated paths.\n\n" + settingsRead,
+			Details:  "Reads the local catalogue of standard settings one setting at a time.\nNested fields use dot-separated paths. Unreadable settings appear as UNKNOWN.\n\n" + settingsRead,
 			Examples: []string{"cf settings list --account 'My Account'", "cf settings list --all-accounts --include-inactive --json"},
 		},
 		"settings get": {
@@ -170,9 +170,9 @@ File input:
 			Examples: []string{"cf settings find min_tls_version in '[\"1.0\",\"1.1\"]'", "cf settings find always_use_https eq off --json", "cf settings find security_header.strict_transport_security.enabled missing"},
 		},
 		"settings export": {
-			Summary: "Export the full settings inventory as JSON.",
+			Summary: "Export the standard settings inventory as JSON.",
 			Usage:   []string{"cf settings export [options]"}, Options: scope(),
-			Details:  "Always prints JSON, including account/zone metadata, settings, per-setting\ndetails, and any per-zone errors. --json is accepted but is unnecessary.\n\n" + settingsRead,
+			Details:  "Reads the local catalogue one setting at a time. JSON includes account and\nzone metadata, settings, setting_details and any setting_errors by ID.\nA zone with no readable settings also includes an error.\n\n" + settingsRead,
 			Examples: []string{"cf settings export --account 'My Account' > settings.json"},
 		},
 		"settings audit": {
@@ -180,9 +180,9 @@ File input:
 			Usage:   []string{"cf settings audit <baseline.json> [options]"},
 			Options: scope(
 				helpOption{Forms: []string{"--all"}, Description: "Include PASS rows; normally only FAIL and UNKNOWN rows are printed."},
-				helpOption{Forms: []string{"--fail-on-findings"}, Description: "Exit with status 2 when at least one rule has a FAIL result."},
+				helpOption{Forms: []string{"--fail-on-findings"}, Description: "Exit 2 for any FAIL, otherwise 3 for UNKNOWN or no evaluations, or 0 for a complete pass."},
 			),
-			Details: "Inaccessible zones, missing settings, and incompatible value types produce\nUNKNOWN results (exists/missing rules explicitly test presence). Auditing does\nnot change Cloudflare settings.\n\n" + baselineFormat + `
+			Details: "Each required setting is read once per zone. Failed reads are UNKNOWN,\neven for exists and missing. These operators can test an absent nested key\nin a readable setting. Incomplete audits warn on stderr. Without\n--fail-on-findings, results are report-only.\n\n" + baselineFormat + `
 
 Baseline operators:
   eq, ne, in, not_in, contains, not_contains, contains_all,
