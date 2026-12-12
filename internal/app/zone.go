@@ -106,6 +106,10 @@ func (a *App) runZone(args []string) error {
 		_, err := io.WriteString(a.out, helpText(a.out, "zone"))
 		return err
 	}
+	switch args[0] {
+	case "list", "info", "add", "nameservers", "status":
+		return a.runZoneAdmin(args)
+	}
 	o, err := parseZoneRateOptions(args)
 	if err != nil {
 		return err

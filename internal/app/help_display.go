@@ -124,8 +124,8 @@ var helpSections = []helpGroup{
 		{"dns", "Records, SPF and CAA"},
 		{"cache", "Purge, rules, WordPress"},
 		{"redirect", "Pages, hosts, wildcards"},
-		{"zone", "Zone subscription plans"},
-		{"settings", "Audits and baselines"},
+		{"zone", "Status, setup and plans"},
+		{"settings", "Set, audit and compare"},
 	}},
 	{"Security and access", []helpRow{
 		{"access", "Protect applications"},
@@ -141,6 +141,7 @@ var helpSections = []helpGroup{
 		{"api", "Direct REST requests"},
 	}},
 	{"Account and tools", []helpRow{
+		{"account", "Details and usage"},
 		{"auth", "Verify API credentials"},
 		{"use", "Select a default account"},
 		{"profile", "Edit your profile"},
@@ -294,6 +295,11 @@ func (p *helpPage) topic(path string) {
 			children = helpChildren(children[0])
 		}
 		if path == "zone" || path == "zone <zone>" {
+			if path == "zone" {
+				// Include the original plan commands alongside zone list/info.
+				children = slices.DeleteFunc(children, func(child string) bool { return child == "zone <zone>" })
+				children = append(children, helpChildren("zone <zone>")...)
+			}
 			// Both get and set require the additional rate (or plan) keyword.
 			for i, child := range children {
 				if actions := helpChildren(child); len(actions) == 1 {

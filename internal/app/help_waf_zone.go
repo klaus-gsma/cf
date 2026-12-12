@@ -127,13 +127,14 @@ Cloudflare documentation:
 			},
 		},
 		"zone": {
-			Summary:  "View or change a zone's subscription plan.",
-			Examples: []string{"cf zone example.com get plan", "cf zone example.com set rate pro --dry-run"},
+			Summary:  "Manage zones, nameservers, activation and plans.",
+			Examples: []string{"cf zone list", "cf zone info example.com", "cf zone add example.com --dry-run", "cf zone example.com get plan", "cf zone example.com set rate pro --dry-run"},
 			Usage: []string{
+				"cf zone <command> [arguments] [options]",
 				"cf zone <zone-name|id> get rate [options]",
 				"cf zone <zone-name|id> set rate <plan-id> [options]",
 			},
-			Details: "The zone name or ID comes before the action. With no arguments, show zone help. plan is an alias for rate.",
+			Details: "For subscription plans, place the zone name or ID before get or set. The plan keyword is an alias for rate.",
 		},
 		"zone <zone>": {
 			Summary:  "Choose a zone to view or change its plan.",

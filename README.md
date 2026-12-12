@@ -317,6 +317,26 @@ These commands follow Cloudflare's documentation for
 [OWASP scoring](https://developers.cloudflare.com/waf/managed-rules/reference/owasp-core-ruleset/),
 and [managed ruleset definition permissions](https://developers.cloudflare.com/api/resources/rulesets/methods/get/).
 
+## Account and zone administration
+
+```bash
+cf account list
+cf account info --account Example
+cf account usage
+cf account usage --zones --json
+cf zone list --status pending
+cf zone info example.com
+cf zone status example.com
+cf zone nameservers example.com
+cf zone add example.com --account Example --dry-run
+```
+
+`account usage` shows [metered charges](https://developers.cloudflare.com/api/billing/usage/methods/get-v1/)
+for the current billing period. Supply both `--from` and `--to` for a
+date range, or use `--zones` for a count by plan and status without billing
+access. `zone add` creates a full zone if missing and shows the assigned
+nameservers. Delegation at the registrar is a separate step.
+
 ## Zone subscription plans
 
 View a zone's current plan with `cf zone <zone> get rate`, or change it with

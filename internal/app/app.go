@@ -120,7 +120,7 @@ func allowsOptionalAuth(args []string) bool {
 func isScopedUsageOnlyCommand(args []string) bool {
 	if len(args) == 1 {
 		switch args[0] {
-		case "auth", "api", "request", "open", "dns", "kv", "cache", "aig", "waf", "zone", "user", "token", "redirect", "access", "r2":
+		case "auth", "api", "request", "open", "dns", "kv", "cache", "aig", "waf", "zone", "user", "token", "redirect", "access", "r2", "account":
 			return true
 		}
 	}
@@ -158,6 +158,8 @@ func (a *App) dispatch(args []string) error {
 	switch command {
 	case "auth":
 		return a.runAuth(rest)
+	case "account":
+		return a.runAccountAdmin(rest)
 	case "api", "request":
 		return a.runAPI(rest)
 	case "use":
