@@ -36,6 +36,7 @@ Usage:
   cf dns get <fqdn> [<type>] [--zone <zone>] [--resolve|--no-resolve] [--verbose]
   cf dns set <fqdn> <type> <content> [--proxied true|false] [--ttl <seconds|auto>] [--comment <text>] [--tag <tag>] [--tags <a,b,c>] [--zone <zone>] [--dry-run]
   cf dns set <fqdn> [<ttl>] IN <type> <content> [options]
+  cf redirect add <source> <destination> <type> [--prefix] [--ignore-trailing-slash] [--ignore-query] [--preserve-query-string] [--zone <name|id>] [--dry-run|-n] [--json]
   cf cache purge (<zone-name|zone-id> | --zone <name|id>) [--dry-run|-n] [--json]
   cf cache purge [<zone> | --zone <name|id>] (--url <url> | --host <hostname> | --tag <tag> | --prefix <host/path>) [--dry-run|-n] [--json]
   cf cache purge --dry-run [--json]

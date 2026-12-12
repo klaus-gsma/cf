@@ -100,6 +100,48 @@ Requires User Details Write; calls PATCH /user.`,
 			Options:  []helpOption{jsonOption},
 			Examples: []string{"cf profile set first_name=Jamie last_name=Smith", "cf profile set country=GB telephone='+44 20 7946 0000' zipcode='SW1A 1AA'"},
 		},
+		"redirect": {
+			Summary: "Manage Cloudflare Single Redirects.",
+			Usage:   []string{"cf redirect add <source> <destination> <type> [options]"},
+		},
+		"redirect add": {
+			Summary: "Redirect a page or path prefix to a fixed destination.",
+			Usage:   []string{"cf redirect add <source> <destination> <type> [--prefix] [--ignore-trailing-slash] [--ignore-query] [--preserve-query-string] [--zone <name|id>] [--dry-run] [--json]"},
+			Options: []helpOption{
+				{Forms: []string{"--prefix"}, Description: "Match the base path with or without its trailing slash and all paths beneath it, with any query string. Supply a source URL without a query."},
+				{Forms: []string{"--ignore-trailing-slash"}, Description: "Match the page with or without its trailing slash. Combine with --ignore-query to accept any query string."},
+				{Forms: []string{"--ignore-query"}, Description: "Match the source path with any incoming query string. Supply a source URL without a query."},
+				{Forms: []string{"--preserve-query-string"}, Description: "Replace any destination query with the incoming query. A request with no query redirects without one. Defaults to off."},
+				{Forms: []string{"--zone"}, Value: "<name|id>", Description: "Select a zone containing the source hostname. Defaults to CF_ZONE_ID, then the most specific enclosing zone visible in the selected account."},
+				{Forms: []string{"--dry-run", "-n"}, Description: "Look up the zone and its current rules, then preview the change without writing."},
+				{Forms: []string{"--json"}, Description: "Print the redirect result or preview as JSON."},
+			},
+			Details: `Supply absolute HTTP or HTTPS URLs. Matching defaults to the full request URL
+after zone URL normalization, including its scheme, path, trailing slash, and
+query string. With --prefix, /coverage matches /coverage and /coverage/maps.
+The sibling /coverage-old is a separate path. By default, the redirect uses the
+destination URL as supplied. Use --ignore-query or --prefix to match any incoming
+query and --preserve-query-string to carry that query to the destination.
+
+Use a normalized source path. If an escaped character, a dot segment or a
+repeated slash makes the path ambiguous, the error suggests a spelling.
+The preview and write both check for loops through recognized, enabled
+static redirects in the selected zone.
+
+Choose 301 or 308 for a permanent redirect, or 302 or 307 for a temporary
+redirect. Codes 307 and 308 preserve the original request method.
+
+The rule is appended to the zone's Single Redirects. Cloudflare uses the first
+matching redirect, so an earlier rule can take precedence. The source hostname
+must be proxied by Cloudflare. The token needs Zone Read for zone lookup and
+Dynamic URL Redirects Write to add the rule.
+
+https://developers.cloudflare.com/rules/url-forwarding/single-redirects/create-api/`,
+			Examples: []string{
+				"cf redirect add https://www.example.com/coverage/ https://www.example.net/coverage-maps 308 --ignore-trailing-slash --ignore-query --preserve-query-string --dry-run",
+				"cf redirect add https://www.example.com/coverage/ https://www.example.net/coverage-maps 308 --prefix --dry-run",
+			},
+		},
 		"open": {
 			Summary: "Open a Cloudflare zone in the system's default browser.",
 			Usage:   []string{"cf open <zone-name|zone-id> [dns]"},

@@ -105,7 +105,7 @@ func isOfflineCommand(args []string) bool {
 func isScopedUsageOnlyCommand(args []string) bool {
 	if len(args) == 1 {
 		switch args[0] {
-		case "dns", "kv", "cache", "aig", "waf", "zone", "user", "token", "access":
+		case "dns", "kv", "cache", "aig", "waf", "zone", "user", "token", "redirect", "access":
 			return true
 		}
 	}
@@ -143,6 +143,8 @@ func (a *App) dispatch(args []string) error {
 		return a.runAccess(rest)
 	case "cache":
 		return a.runCache(rest)
+	case "redirect":
+		return a.runRedirect(rest)
 	case "kv":
 		return a.runKV(rest)
 	case "r2":
