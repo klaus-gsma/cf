@@ -126,6 +126,7 @@ var helpSections = []helpGroup{
 		{"redirect", "Pages, hosts, wildcards"},
 		{"zone", "Status, setup and plans"},
 		{"settings", "Set, audit and compare"},
+		{"doctor", "Domain health checks"},
 	}},
 	{"Security and access", []helpRow{
 		{"tls", "SSL settings and certs"},

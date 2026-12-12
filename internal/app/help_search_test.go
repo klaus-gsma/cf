@@ -20,6 +20,7 @@ func TestSearchHelpByTask(t *testing.T) {
 		"mail check":                   "mail check",
 		"tls status":                   "tls status",
 		"tls certificates":             "tls certificates",
+		"domain health":                "doctor",
 		"dkim selector":                "mail dkim",
 		"clear cache":                  "cache purge",
 		"switch account":               "use",

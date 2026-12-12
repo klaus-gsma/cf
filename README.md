@@ -139,6 +139,25 @@ Omit the type to list all types at that name. Empty names and empty types are
 rejected. To override `CF_ZONE_ID`, pass `--zone <name-or-id>` or
 `--zone=<name-or-id>` once.
 
+## Check one domain or an account
+
+```bash
+cf doctor example.com
+cf doctor example.com --dns --redirects
+cf doctor example.com --mail --selector selector1 --json
+cf doctor --all-zones --warnings-only
+```
+
+By default, `doctor` checks DNS, TLS, redirects and mail. Combine `--dns`,
+`--tls`, `--redirects` and `--mail` for a smaller report. DNS checks use
+`dig` and your system resolver. Nameserver visibility alone cannot verify
+registrar delegation. The TLS and redirect sections inspect configuration
+without contacting the website.
+
+The report keeps successful results if a check fails. Warnings alone exit
+successfully. Incomplete results exit with status 3. Use `--account` with
+`--all-zones` to select an account explicitly.
+
 ## Finding a command
 
 Run `cf --help` for an overview grouped by task. If you know what you want
