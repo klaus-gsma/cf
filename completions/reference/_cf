@@ -33,7 +33,8 @@ _cf() {
   local api_explicit_method=0 api_has_body=0
   local index word
   local -a commands methods api_paths api_starts api_options dns_options dns_get_options dns_delete_options
-  local -a cache_options cache_read_options cache_delete_options
+  local -a dns_delete_exact_options dns_delete_mx_options
+  local -a cache_options cache_read_options cache_delete_options cache_purge_options
   local -a list_options list_common_options list_create_options list_delete_options
   local -a list_items_read_options list_items_write_options list_items_replace_options list_items_delete_options
   local -a settings_common_options settings_audit_options settings_baseline_create_options settings_baseline_apply_options settings_baseline_read_options
@@ -43,10 +44,12 @@ _cf() {
   local -a settings_actions settings_baseline_actions settings_get_path_values settings_path_values settings_operator_values
   local -a cache_resources cache_rule_actions wordpress_actions kv_actions kv_namespace_actions
   local -a boolean_values dns_ttl_values ttl_values retry_values max_pages_values wordpress_seconds_values
-  local -a list_kind_values redirect_status_values resource_dynamic
+  local -a list_kind_values redirect_status_values redirect_actions redirect_add_options resource_dynamic
   local -a api_dynamic api_dynamic_continue api_dynamic_terminal
 
   commands=(
+    'access:Manage Cloudflare Access applications'
+    'token:Manage account API tokens'
     'user:Manage account members and permissions'
     'auth:Verify configured Cloudflare credentials'
     'api:Call any Cloudflare REST API endpoint'
@@ -57,7 +60,8 @@ _cf() {
     'settings:Inventory and audit zone settings'
     'setting:Alias for settings'
     'dns:Manage DNS records'
-    'cache:Manage cache rules and WordPress caching'
+    'redirect:Manage Single Redirects'
+    'cache:Purge cached content and manage cache rules and WordPress caching'
     'kv:Manage Workers KV'
     'completion:Generate shell completion'
     'help:Show help'
@@ -131,6 +135,7 @@ _cf() {
     '--tag:Record tags'
     '--tags:Record tags'
     '--zone:Zone ID or name'
+    '--dry-run:Preview DNS changes without writing'
   )
   dns_get_options=(
     '--zone:Zone ID or name'
@@ -140,8 +145,17 @@ _cf() {
   )
   dns_delete_options=(
     '--zone:Zone ID or name'
+    '--yes:Delete without confirmation'
     '--force:Delete without confirmation'
     '-f:Delete without confirmation'
+    '--include-subdomains:Also delete descendant owner names'
+    '--dry-run:Preview DNS changes without writing'
+  )
+  dns_delete_exact_options=(
+    '--content:Exact record content'
+  )
+  dns_delete_mx_options=(
+    '--priority:Exact MX priority (0–65535)'
   )
   cache_options=(
     '--zone:Zone ID or name'
@@ -165,6 +179,30 @@ _cf() {
   cache_read_options=(
     '--zone:Zone ID or name'
     '--json:JSON output'
+  )
+  redirect_add_options=(
+    '--zone:Source zone ID or name'
+    '--prefix:Match the source path and its descendants, with any query'
+    '--ignore-trailing-slash:Match the source path with or without a final slash'
+    '--ignore-query:Match the source URL with any query string'
+    '--preserve-query-string:Forward the incoming query string to the destination'
+    '--dry-run:Preview the redirect'
+    '-n:Preview the redirect'
+    '--json:JSON output'
+    '--help:Show redirect help'
+    '-h:Show redirect help'
+  )
+  cache_purge_options=(
+    '--zone:Zone ID or name'
+    '--prefix:Hostname and path prefix to purge (repeatable)'
+    '--host:Hostname to purge (repeatable)'
+    '--tag:Cache tag to purge (repeatable)'
+    '--url:Full URL to purge (repeatable)'
+    '--dry-run:Preview the purge request'
+    '-n:Preview the purge request'
+    '--json:JSON output'
+    '--help:Show purge help'
+    '-h:Show purge help'
   )
   cache_delete_options=(
     '--zone:Zone ID or name'
@@ -255,7 +293,7 @@ _cf() {
     '--zone-id:Zone ID or name'
     '--include-inactive:Include inactive zones'
     '--all:Include passing checks'
-    '--fail-on-findings:Exit 2 when a rule fails'
+    '--fail-on-findings:Exit 2 on failures, otherwise 3 for incomplete audits'
     '--json:JSON output'
   )
   settings_baseline_create_options=(
@@ -363,6 +401,9 @@ _cf() {
     '-n:Preview deletion'
   )
   auth_verify_options=(
+    '--account:Account ID or name'
+    '--account-id:Account ID or name'
+    '--token-file:Verify a token read from a file'
     '--json:JSON output'
     '--help:Show help'
   )
@@ -423,16 +464,11 @@ _cf() {
     'refresh-accounts'
     'refresh-lists'
   )
-  dns_commands=(
+  redirect_actions=(
     'add'
-    'get'
-    'caa'
-    'backup'
-    'import'
-    'set'
-    'del'
   )
   cache_resources=(
+    'purge'
     'rules'
     'rule'
     'wordpress'
@@ -482,6 +518,16 @@ _cf() {
     'rm'
     'trunc'
     'truncate'
+  )
+  dns_commands=(
+    'add:Add a DNS record'
+    'get:Read DNS records'
+    'caa:Manage CAA records'
+    'spf:Manage SPF terms'
+    'backup:Export a zone or host as BIND'
+    'import:Import DNS records from a zone file or stdin'
+    'set:Create or replace a DNS record'
+    'del:Delete a DNS record'
   )
   kv_namespace_actions=(
     'list:List namespaces'
@@ -677,7 +723,14 @@ _cf() {
         return
       fi
       ;;
-    --proxied|--cache|--enabled) _values 'boolean' $boolean_values; return;;
+    --proxied)
+      # Direct DNS writes choose allowed values after locating the record type.
+      if [[ "$command" != dns || ( "${words[3]}" != add && "${words[3]}" != set ) ]]; then
+        _values 'boolean' $boolean_values
+        return
+      fi
+      ;;
+    --cache|--enabled) _values 'boolean' $boolean_values; return;;
     --ttl)
       if [[ "${words[2]}" == dns ]]; then
         _values 'DNS TTL' $dns_ttl_values
@@ -709,7 +762,12 @@ _cf() {
       _values 'seconds' $wordpress_seconds_values
       return
       ;;
-    -o|--output|--file|--path) _files; return;;
+    --file)
+      [[ "$command" == access ]] && _values 'stdin' '-'
+      _files
+      return
+      ;;
+    -o|--output|--path) _files; return;;
     -d|--data)
       if [[ "$command" == api || "$command" == request ]]; then
         if [[ "${words[CURRENT]}" == @* ]]; then
@@ -778,6 +836,82 @@ _cf() {
   fi
 
   case "$command" in
+    access)
+      if (( CURRENT == 3 )); then
+        _values 'Access command' add create wizard list ls get show set update delete del rm remove --help -h
+        return
+      fi
+      local access_action="${words[3]}"
+      local -a access_options
+      access_options=('--account:Account ID or name' '--account-id:Account ID or name' '--json:Print structured results' '--help:Show help' '-h:Show help')
+      case "$access_action" in
+        add|create|set|update) access_options+=('--file:Application definition JSON file, or - for stdin' '--name:Application name' '--hostname:Public hostname (repeatable)' '--host:Alias for --hostname' '--allow-email:Allowed email address (repeatable)' '--policy-name:Allow policy name' '--session-duration:Application session duration' '--dry-run:Preview requests without changes' '-n:Preview requests without changes');;
+        wizard) access_options+=('--dry-run:Preview without creating resources' '-n:Preview without creating resources');;
+        delete|del|rm|remove) access_options+=('--yes:Skip deletion confirmation' '-y:Skip deletion confirmation' '--dry-run:Preview deletion' '-n:Preview deletion');;
+        list|ls|get|show) ;;
+        *) return;;
+      esac
+      case "${words[CURRENT-1]}" in
+        --name|--hostname|--host|--allow-email|--policy-name|--session-duration) return;;
+      esac
+      case "${words[CURRENT]}" in
+        --name=*|--hostname=*|--host=*|--allow-email=*|--policy-name=*|--session-duration=*) return;;
+        --file=*) compset -P '*='; _values 'stdin' '-'; _files; return;;
+        --account=*|--account-id=*)
+          compset -P '*='
+          resource_dynamic=()
+          while IFS=$'\t' read -r candidate description; do
+            candidate="${candidate//:/\\:}"
+            description="${description//:/\\:}"
+            resource_dynamic+=("$candidate:${description:-Account}")
+          done < <(command "${words[1]}" __complete account "${words[CURRENT]}" 2>/dev/null)
+          _describe -t accounts 'Cloudflare account' resource_dynamic
+          return
+          ;;
+      esac
+      _describe -t options 'Access option' access_options
+      ;;
+    token)
+      if (( CURRENT == 3 )); then
+        _values 'token command' list get create revoke rotate verify permissions --help -h
+        return
+      fi
+      local token_action="${words[3]}"
+      local -a token_options
+      if [[ "$token_action" == permissions ]]; then
+        if (( CURRENT == 4 )); then
+          _values 'token permission command' list get --help -h
+          return
+        fi
+        token_action="permissions ${words[4]}"
+      fi
+      case "${words[CURRENT-1]}" in
+        --permission|--expires|--not-before) return;;
+        --scope) _values 'token scope' account; return;;
+        --secret-file|--resources-file|--token-file) _files; return;;
+      esac
+      case "${words[CURRENT]}" in
+        --permission=*|--expires=*|--not-before=*) return;;
+        --scope=*) compset -P '*='; _values 'token scope' account; return;;
+        --secret-file=*|--resources-file=*|--token-file=*) compset -P '*='; _files; return;;
+      esac
+      token_options=(
+        '--account:Account ID or name' '--account-id:Account ID or name'
+        '--json:Print structured results' '--help:Show help' '-h:Show help'
+      )
+      case "$token_action" in
+        create)
+          token_options+=('--permission:Account-token permission name or ID (repeatable)' '--scope:All applicable resources in the account' '--resources-file:Explicit resources JSON file' '--expires:Expiry time (RFC3339)' '--not-before:Activation time (RFC3339)' '--secret-file:Save the secret to a new file' '--dry-run:Preview without creating a token' '-n:Preview without creating a token')
+          ;;
+        list) token_options+=('--include-expired:Include expired tokens');;
+        revoke) token_options+=('--dry-run:Preview without revoking a token' '-n:Preview without revoking a token');;
+        rotate) token_options+=('--secret-file:Save the new secret to a new file' '--dry-run:Preview without rotating a token' '-n:Preview without rotating a token');;
+        verify) token_options+=('--token-file:Verify a token read from a file');;
+        get|'permissions list'|'permissions get') ;;
+        *) return;;
+      esac
+      _describe -t options 'token option' token_options
+      ;;
     user)
       if (( CURRENT == 3 )); then
         _values 'user command' list get compare create copy-permissions permissions --help -h
@@ -823,6 +957,8 @@ _cf() {
       if (( CURRENT == 3 )); then
         _values 'authentication command' $auth_commands
       elif [[ "${words[3]}" == verify ]]; then
+        case "${words[CURRENT-1]}" in --token-file) _files; return;; esac
+        case "${words[CURRENT]}" in --token-file=*) compset -P '*='; _files; return;; esac
         _describe -t options 'authentication option' auth_verify_options
       fi
       ;;
@@ -1027,15 +1163,16 @@ _cf() {
 		'--zone:Zone ID or name' '--ttl:Record TTL' '--comment:Record comment' '--tag:Record metadata tag'
 		'--tags:Comma-separated record metadata tags' '--requested-by:Requester as Full Name <email>'
 		'--bundle:Built-in CAA issuer bundle' '--rrset:Add a distinct RRset member without prompting'
-		'--force:Skip duplicate records'
+		'--force:Skip duplicate records' '--dry-run:Preview DNS changes without writing'
 	  )
 	  dns_caa_get_options=('--zone:Zone ID or name')
 	  dns_caa_delete_options=(
 		'--zone:Zone ID or name' '--bundle:Built-in CAA issuer bundle' '--all:Delete every CAA record at the owner'
 		'--yes:Delete without confirmation' '--force:Delete without confirmation' '-f:Delete without confirmation'
+		'--dry-run:Preview DNS changes without writing'
 	  )
       if (( CURRENT == 3 )); then
-        _values 'DNS command' $dns_commands
+        _describe -t commands 'DNS command' dns_commands
       else
         subcommand="${words[3]}"
 		if [[ "$subcommand" == add ]]; then
@@ -1059,9 +1196,20 @@ _cf() {
 		  _describe -t options 'DNS backup option' dns_backup_options
 		  return
 		fi
+        if [[ "$subcommand" == spf ]]; then
+          if (( CURRENT == 4 )); then
+            _values 'SPF command' 'add[Add an SPF term]' 'remove[Remove an SPF term]'
+          elif [[ "${words[CURRENT-1]}" != --zone ]] && { (( CURRENT >= 7 )) || [[ "${words[CURRENT]}" == --* ]]; }; then
+            local -a dns_spf_options=('--zone:Zone ID or name' '--dry-run:Preview DNS changes without writing')
+            case "${words[4]}" in
+              add|remove) _describe -t options 'SPF option' dns_spf_options;;
+            esac
+          fi
+          return
+        fi
 		if [[ "$subcommand" == caa ]]; then
 		  if (( CURRENT == 4 )); then
-			_values 'CAA command' $dns_caa_actions
+			_describe -t commands 'CAA command' dns_caa_actions
 			return
 		  fi
 		  action="${words[4]}"
@@ -1078,20 +1226,28 @@ _cf() {
 		fi
         case "$subcommand" in
           add|set)
+            local dns_type_position=5 dns_option_start
+            if [[ "${words[5]:u}" == IN ]]; then
+              dns_type_position=6
+            elif [[ "${words[5]}" == <-> && "${words[6]:u}" == IN ]]; then
+              dns_type_position=7
+            fi
+            dns_option_start=$((dns_type_position + 2))
+            case "${words[dns_type_position]:u}" in
+              DUMMY) dns_option_start=6;;
+              MX) dns_option_start=$((dns_type_position + 3)); boolean_values=(false);;
+              A|AAAA|CNAME) ;;
+              *) boolean_values=(false);;
+            esac
             if (( CURRENT == 5 )); then
-              if [[ "$subcommand" == add ]]; then
-                _values 'DNS record type' $record_types DUMMY
-              else
-                _values 'DNS record type' $record_types
-              fi
-            elif (( CURRENT == 6 )) && [[ "${words[5]:u}" == "IN" ]]; then
+              _values 'DNS record type' $record_types DUMMY
+            elif (( CURRENT == dns_type_position )); then
               _values 'DNS record type' $record_types
-            elif (( CURRENT == 7 )) && [[ "${words[5]}" == <-> && "${words[6]:u}" == "IN" ]]; then
-              _values 'DNS record type' $record_types
-            elif { [[ "$subcommand" == add && "${words[5]:u}" == DUMMY ]] && (( CURRENT >= 6 )); } \
-              || { [[ "${words[5]:u}" == "IN" ]] && (( CURRENT >= 8 )); } \
-              || { [[ "${words[5]}" == <-> && "${words[6]:u}" == "IN" ]] && (( CURRENT >= 9 )); } \
-              || { [[ "${words[5]:u}" != "IN" && "${words[5]}" != <-> ]] && (( CURRENT >= 7 )); }; then
+            elif (( CURRENT < dns_option_start )); then
+              return 0
+            elif [[ "${words[CURRENT-1]}" == --proxied ]]; then
+              _values 'boolean' $boolean_values
+            else
               _describe -t options 'DNS option' dns_options
             fi
             ;;
@@ -1110,15 +1266,72 @@ _cf() {
 			elif (( CURRENT == 7 )) && [[ "${words[5]}" == <-> && "${words[6]:u}" == "IN" ]]; then
 			  _values 'DNS record type' CAA
             elif (( CURRENT >= 5 )); then
+              if (( CURRENT == 6 )) || [[ "${words[6]}" == -* ]]; then
+                [[ "${words[CURRENT-1]}" != --content && "${words[CURRENT]}" != --content=* ]] || return 0
+                [[ "${words[CURRENT-1]}" != --priority && "${words[CURRENT]}" != --priority=* ]] || return 0
+                for (( index = 6; index < CURRENT; index++ )); do
+                  case "${words[index]}" in
+                    --include-subdomains) dns_delete_exact_options=(); dns_delete_mx_options=();;
+                    --content|--content=*) dns_delete_exact_options=();;
+                    --priority|--priority=*) dns_delete_mx_options=();;
+                    *) continue;;
+                  esac
+                  dns_delete_options=("${(@)dns_delete_options:#--include-subdomains:*}")
+                done
+                if [[ " ${record_types[*]} " == *" ${words[5]:u} "* ]]; then
+                  dns_delete_options+=("${dns_delete_exact_options[@]}")
+                fi
+                if [[ "${words[5]:u}" == MX ]]; then
+                  dns_delete_options+=("${dns_delete_mx_options[@]}")
+                fi
+              fi
               _describe -t options 'DNS deletion option' dns_delete_options
             fi
             ;;
         esac
       fi
       ;;
+    redirect)
+      if (( CURRENT == 3 )); then
+        _values 'redirect command' $redirect_actions
+      elif [[ "${words[3]}" == add ]]; then
+        if [[ "${words[CURRENT-1]}" == --zone || "${words[CURRENT]}" == --zone=* ]]; then
+          [[ "${words[CURRENT]}" != --zone=* ]] || compset -P '--zone='
+          [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
+        else
+          local positional=0
+          for (( index=4; index<CURRENT; index++ )); do
+            case "${words[index]}" in
+              --zone) (( index++ ));;
+              -*) ;;
+              *) (( positional++ ));;
+            esac
+          done
+          if (( positional == 2 )); then
+            _values 'HTTP redirect status' $redirect_status_values
+          fi
+          _describe -t options 'redirect option' redirect_add_options
+        fi
+      fi
+      ;;
     cache)
       if (( CURRENT == 3 )); then
         _values 'cache resource' $cache_resources
+      elif [[ "${words[3]}" == purge ]]; then
+        case "${words[CURRENT-1]}" in
+          --zone) [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"; return 0;;
+          --prefix|--host|--tag|--url) return 0;;
+        esac
+        if [[ "${words[CURRENT]}" == --zone=* ]]; then
+          compset -P '--zone='
+          [[ -z "${CF_ZONE_ID:-}" ]] || compadd -- "$CF_ZONE_ID"
+          return 0
+        fi
+        case "${words[CURRENT]}" in --prefix=*|--host=*|--tag=*|--url=*) return 0;; esac
+        if (( CURRENT == 4 )) && [[ -n "${CF_ZONE_ID:-}" ]]; then
+          compadd -- "$CF_ZONE_ID"
+        fi
+        _describe -t options 'cache purge option' cache_purge_options
       elif [[ "${words[3]}" == rules || "${words[3]}" == rule ]]; then
         if (( CURRENT == 4 )); then
           _values 'cache rules command' $cache_rule_actions

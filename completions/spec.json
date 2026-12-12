@@ -1,5 +1,7 @@
 {
   "commands": [
+    {"name": "access", "description": "Manage Cloudflare Access applications"},
+    {"name": "token", "description": "Manage account API tokens"},
     {"name": "user", "description": "Manage account members and permissions"},
     {"name": "auth", "description": "Verify configured Cloudflare credentials"},
     {"name": "api", "description": "Call any Cloudflare REST API endpoint"},
@@ -10,7 +12,8 @@
     {"name": "settings", "description": "Inventory and audit zone settings"},
     {"name": "setting", "description": "Alias for settings"},
     {"name": "dns", "description": "Manage DNS records"},
-    {"name": "cache", "description": "Manage cache rules and WordPress caching"},
+    {"name": "redirect", "description": "Manage Single Redirects"},
+    {"name": "cache", "description": "Purge cached content and manage cache rules and WordPress caching"},
     {"name": "kv", "description": "Manage Workers KV"},
     {"name": "completion", "description": "Generate shell completion"},
     {"name": "help", "description": "Show help"}
@@ -91,6 +94,7 @@
       {"name": "add", "description": "Add a DNS record"},
       {"name": "get", "description": "Read DNS records"},
       {"name": "caa", "description": "Manage CAA records"},
+      {"name": "spf", "description": "Manage SPF terms"},
       {"name": "backup", "description": "Export a zone or host as BIND"},
       {"name": "import", "description": "Import DNS records from a zone file or stdin"},
       {"name": "set", "description": "Create or replace a DNS record"},
@@ -100,6 +104,7 @@
       {"name": "add", "description": "Add a DNS record"},
       {"name": "get", "description": "Read DNS records"},
       {"name": "caa", "description": "Manage CAA records"},
+      {"name": "spf", "description": "Manage SPF terms"},
       {"name": "backup", "description": "Export a zone or host as BIND"},
       {"name": "import", "description": "Import DNS records from a zone file or stdin"},
       {"name": "set", "description": "Create or replace a DNS record"},
@@ -108,7 +113,11 @@
       {"name": "rm", "description": "Delete a DNS record"},
       {"name": "remove", "description": "Delete a DNS record"}
     ],
+    "redirect_actions": [
+      {"name": "add", "description": "Add a static URL redirect"}
+    ],
     "cache_resources": [
+      {"name": "purge", "description": "Purge all or selected cached content in a zone"},
       {"name": "rules", "description": "Manage cache rules"},
       {"name": "rule", "description": "Alias for rules"},
       {"name": "wordpress", "description": "Manage WordPress HTML caching"},
@@ -166,6 +175,8 @@
   },
   "option_groups": {
     "auth_verify": [
+      {"forms": ["--account", "--account-id"], "description": "Account ID or name"},
+      {"forms": ["--token-file"], "description": "Verify a token read from a file"},
       {"forms": ["--json"], "description": "JSON output"},
       {"forms": ["--help"], "description": "Show help"}
     ],
@@ -231,7 +242,7 @@
       {"forms": ["--zone", "--zone-id"], "description": "Zone ID or name"},
       {"forms": ["--include-inactive"], "description": "Include inactive zones"},
       {"forms": ["--all"], "description": "Include passing checks"},
-      {"forms": ["--fail-on-findings"], "description": "Exit 2 when a rule fails"},
+      {"forms": ["--fail-on-findings"], "description": "Exit 2 on failures, otherwise 3 for incomplete audits"},
       {"forms": ["--json"], "description": "JSON output"}
     ],
     "settings_baseline_create": [
@@ -282,7 +293,8 @@
       {"forms": ["--ttl"], "description": "DNS TTL"},
       {"forms": ["--comment"], "description": "Record comment"},
       {"forms": ["--tag", "--tags"], "description": "Record tags"},
-      {"forms": ["--zone"], "description": "Zone ID or name"}
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--dry-run"], "description": "Preview DNS changes without writing"}
     ],
     "dns_get": [
       {"forms": ["--zone"], "description": "Zone ID or name"},
@@ -292,7 +304,15 @@
     ],
     "dns_delete": [
       {"forms": ["--zone"], "description": "Zone ID or name"},
-      {"forms": ["--force", "-f"], "description": "Delete without confirmation"}
+      {"forms": ["--yes", "--force", "-f"], "description": "Delete without confirmation"},
+      {"forms": ["--include-subdomains"], "description": "Also delete descendant owner names"},
+      {"forms": ["--dry-run"], "description": "Preview DNS changes without writing"}
+    ],
+    "dns_delete_exact": [
+      {"forms": ["--content"], "description": "Exact record content"}
+    ],
+    "dns_delete_mx": [
+      {"forms": ["--priority"], "description": "Exact MX priority (0–65535)"}
     ],
     "cache": [
       {"forms": ["--zone"], "description": "Zone ID or name"},
@@ -312,6 +332,26 @@
     "cache_read": [
       {"forms": ["--zone"], "description": "Zone ID or name"},
       {"forms": ["--json"], "description": "JSON output"}
+    ],
+    "redirect_add": [
+      {"forms": ["--zone"], "description": "Source zone ID or name"},
+      {"forms": ["--prefix"], "description": "Match the source path and its descendants, with any query"},
+      {"forms": ["--ignore-trailing-slash"], "description": "Match the source path with or without a final slash"},
+      {"forms": ["--ignore-query"], "description": "Match the source URL with any query string"},
+      {"forms": ["--preserve-query-string"], "description": "Forward the incoming query string to the destination"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview the redirect"},
+      {"forms": ["--json"], "description": "JSON output"},
+      {"forms": ["--help", "-h"], "description": "Show redirect help"}
+    ],
+    "cache_purge": [
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--prefix"], "description": "Hostname and path prefix to purge (repeatable)"},
+      {"forms": ["--host"], "description": "Hostname to purge (repeatable)"},
+      {"forms": ["--tag"], "description": "Cache tag to purge (repeatable)"},
+      {"forms": ["--url"], "description": "Full URL to purge (repeatable)"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview the purge request"},
+      {"forms": ["--json"], "description": "JSON output"},
+      {"forms": ["--help", "-h"], "description": "Show purge help"}
     ],
     "cache_delete": [
       {"forms": ["--zone"], "description": "Zone ID or name"},

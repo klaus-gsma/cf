@@ -355,12 +355,12 @@ COMP_WORDS=(cf aig ""); COMP_CWORD=2; _cf_go
 has_reply topup
 has_reply list
 has_reply billing
-COMP_WORDS=(cf aig topup 10.00 --p); COMP_CWORD=4; _cf_go
-has_reply --payment-method
-COMP_WORDS=(cf aig topup 10.00 --y); COMP_CWORD=4; _cf_go
-has_reply --yes
-COMP_WORDS=(cf aig billing topup 10.00 -y); COMP_CWORD=5; _cf_go
-has_reply -y
+COMP_WORDS=(cf aig topup -); COMP_CWORD=3; _cf_go
+has_reply --account
+if has_reply --payment-method || has_reply --yes || has_reply -y; then exit 1; fi
+COMP_WORDS=(cf aig billing topup -); COMP_CWORD=4; _cf_go
+has_reply --account
+if has_reply --payment-method || has_reply --yes || has_reply -y; then exit 1; fi
 COMP_WORDS=(cf aig balance --y); COMP_CWORD=3; _cf_go
 ! has_reply --yes
 COMP_WORDS=(cf aig billing ""); COMP_CWORD=3; _cf_go
@@ -396,7 +396,7 @@ func TestAIGCompletionDefinitions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, fragment := range []string{"aig", "topup", "topup-status", "payment-method", "workers_ai_billing_mode=unified", "auto-topup"} {
+		for _, fragment := range []string{"aig", "topup", "topup-status", "workers_ai_billing_mode=unified", "auto-topup"} {
 			if !strings.Contains(string(definition), fragment) {
 				t.Fatalf("%s completion is missing %s", shell, fragment)
 			}

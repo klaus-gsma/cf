@@ -315,12 +315,91 @@ zsh -n "$test_dir/cf.zsh"
 zsh -fc 'source "$1"; [[ "${_comps[cf]-}" == _cf_go ]]' \
   -- "$test_dir/cf.zsh" \
   || fail "Zsh completion activates the complete cf command"
+output="$(zsh -fc '
+  source "$1"
+  _describe() { print -rl -- "${dns_delete_options[@]}"; }
+  words=(cf dns remove example.com mx --)
+  CURRENT=6
+  _cf
+' -- "$test_dir/cf.zsh")"
+[[ "$output" == *'--content:Exact record content'* && "$output" == *'--priority:Exact MX priority'* ]] \
+  || fail "Zsh targeted MX deletion completion"
+output="$(zsh -fc '
+  source "$1"
+  _describe() { print -rl -- "${dns_delete_options[@]}"; }
+  words=(cf dns delete example.com MX --content=mail.example.com --)
+  CURRENT=$#words
+  _cf
+' -- "$test_dir/cf.zsh")"
+[[ "$output" == *'--dry-run:'* && "$output" == *'--priority:'* && "$output" != *'--include-subdomains:'* ]] \
+  || fail "Zsh MX deletion options after --content"
+output="$(zsh -fc '
+  source "$1"
+  _describe() { print -rl -- "${dns_delete_options[@]}"; }
+  words=(cf dns delete example.com MX --include-subdomains --)
+  CURRENT=$#words
+  _cf
+' -- "$test_dir/cf.zsh")"
+[[ "$output" == *'--dry-run:'* && "$output" != *'--content:'* && "$output" != *'--priority:'* ]] \
+  || fail "Zsh MX deletion options after --include-subdomains"
+for mx_action in add set; do
+  output="$(zsh -fc '
+    source "$1"
+    _describe() { (( CURRENT == 10 )) || exit 1; print -rl -- "${dns_options[@]}"; }
+    words=(cf dns "$2" example.com 3600 IN mx 0 --)
+    CURRENT=9
+    _cf
+    words=(cf dns "$2" example.com 3600 IN mx 0 mail.example.com --)
+    CURRENT=10
+    _cf
+  ' -- "$test_dir/cf.zsh" "$mx_action")" || fail "Zsh offered $mx_action flags before the MX exchange"
+  [[ "$output" == *'--ttl:'* && "$output" == *'--dry-run:'* ]] || fail "Zsh MX $mx_action flags after the exchange"
+  if [[ "$mx_action" == add ]]; then
+    [[ "$output" == *'--rrset:'* ]] || fail "Zsh MX add missing --rrset"
+  else
+    [[ "$output" != *'--rrset:'* ]] || fail "Zsh MX set offered --rrset"
+  fi
+  output="$(zsh -fc '
+    source "$1"
+    _values() { shift; print -rl -- "$@"; }
+    words=(cf dns "$2" example.com 3600 IN mx 0 mail.example.com --proxied "")
+    CURRENT=$#words
+    _cf
+  ' -- "$test_dir/cf.zsh" "$mx_action")"
+  [[ "$output" == false ]] || fail "Zsh MX $mx_action proxy values"
+done
 if command -v fish >/dev/null 2>&1; then
   fish -n "$test_dir/cf.fish"
   output="$(fish \
     -C "source \"$test_dir/cf.fish\"" \
     -c 'complete -C "cf api GET /zones/{zone_id}/dns_records --query=na"')"
   [[ "$output" == *$'--query=name=\tname'* ]] || fail "Fish attached API query completion"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns spf "')"
+  [[ "$output" == *$'add\tAdd an SPF term'* && "$output" == *$'remove\tRemove an SPF term'* ]] \
+    || fail "Fish SPF action completion"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns remove example.com A --con"')"
+  [[ "$output" == *$'--content\tExact record content'* ]] || fail "Fish targeted A deletion completion"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns remove example.com mx --content mail.example.com --pri"')"
+  [[ "$output" == *$'--priority\tExact MX priority'* ]] || fail "Fish targeted MX deletion completion"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns remove example.com mx --content mail.example.com --"')"
+  [[ "$output" == *'--dry-run'* && "$output" != *'--include-subdomains'* ]] || fail "Fish deletion options after --content"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns remove example.com mx --include-subdomains --"')"
+  [[ "$output" == *'--dry-run'* && "$output" != *'--content'* && "$output" != *'--priority'* ]] || fail "Fish deletion options after --include-subdomains"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns remove example.com A --pri"')"
+  [[ "$output" != *'--priority'* ]] || fail "Fish offered MX priority for A deletion"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns add example.com 3600 IN mx 0 --r"')"
+  [[ "$output" != *'--rrset'* ]] || fail "Fish offered write flags before the MX exchange"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns add example.com 3600 IN mx 0 mail.example.com --r"')"
+  [[ "$output" == *'--rrset'* ]] || fail "Fish MX add flags after the exchange"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns set example.com 3600 IN mx 0 --t"')"
+  [[ "$output" != *'--ttl'* ]] || fail "Fish offered set flags before the MX exchange"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns set example.com 3600 IN mx 0 mail.example.com --"')"
+  [[ "$output" == *'--ttl'* && "$output" == *'--dry-run'* && "$output" != *'--rrset'* ]] || fail "Fish MX set flags after the exchange"
+  output="$(fish -C "source \"$test_dir/cf.fish\"" -c 'complete -C "cf dns set example.com 3600 IN mx 0 mail.example.com --proxied "')"
+  [[ "$output" == *'false'* && "$output" != *'true'* ]] || fail "Fish MX proxy values"
+  pass "Fish runtime completion"
+else
+  echo "Fish not found, skipping Fish runtime completion tests." >&2
 fi
 pass "Bash, Zsh, and Fish completion generation"
 
@@ -459,8 +538,29 @@ COMP_CWORD=2
 _cf_go
 [[ " ${COMPREPLY[*]} " == *' del '* \
   && " ${COMPREPLY[*]} " == *' import '* \
+  && " ${COMPREPLY[*]} " == *' spf '* \
   && " ${COMPREPLY[*]} " != *' delete '* \
   && " ${COMPREPLY[*]} " != *' rm '* ]] || fail "canonical DNS deletion command completion"
+COMP_WORDS=(cf dns spf "")
+COMP_CWORD=3
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' add '* && " ${COMPREPLY[*]} " == *' remove '* ]] || fail "SPF action completion"
+COMP_WORDS=(cf dns spf add example.com ip4:192.0.2.1 --z)
+COMP_CWORD=6
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --zone '* ]] || fail "SPF zone option completion"
+for spf_action in add remove; do
+  COMP_WORDS=(cf dns spf "$spf_action" example.com ip4:192.0.2.1 --d)
+  COMP_CWORD=6
+  _cf_go
+  [[ " ${COMPREPLY[*]} " == *' --dry-run '* ]] || fail "SPF $spf_action dry-run completion"
+done
+for caa_action in add create delete del rm remove; do
+  COMP_WORDS=(cf dns caa "$caa_action" example.com --bundle letsencrypt --d)
+  COMP_CWORD=7
+  _cf_go
+  [[ " ${COMPREPLY[*]} " == *' --dry-run '* ]] || fail "CAA $caa_action bundle dry-run completion"
+done
 COMP_WORDS=(cf dns import --rep)
 COMP_CWORD=3
 _cf_go
@@ -479,6 +579,35 @@ COMP_CWORD=5
 _cf
 [[ " ${COMPREPLY[*]} " == *' CNAME '* && " ${COMPREPLY[*]} " == *' TXT '* ]] \
   || fail "BIND-style DNS type completion after IN"
+for mx_action in add set; do
+  for mx_form in bare class ttl; do
+    COMP_WORDS=(cf dns "$mx_action" example.com)
+    case "$mx_form" in
+      class) COMP_WORDS+=(IN);;
+      ttl) COMP_WORDS+=(3600 IN);;
+    esac
+    COMP_WORDS+=(mx 0 --)
+    COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+    _cf
+    [[ " ${COMPREPLY[*]} " != *' --ttl '* ]] || fail "Bash offered $mx_action flags before the MX exchange ($mx_form)"
+    COMP_WORDS[COMP_CWORD]=mail.example.com
+    COMP_WORDS+=(--)
+    COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+    _cf
+    [[ " ${COMPREPLY[*]} " == *' --ttl '* ]] || fail "Bash MX $mx_action flags after the exchange ($mx_form)"
+    [[ " ${COMPREPLY[*]} " == *' --dry-run '* ]] || fail "Bash MX $mx_action dry-run ($mx_form)"
+    if [[ "$mx_action" == add ]]; then
+      [[ " ${COMPREPLY[*]} " == *' --rrset '* ]] || fail "Bash MX add missing --rrset"
+    else
+      [[ " ${COMPREPLY[*]} " != *' --rrset '* ]] || fail "Bash MX set offered --rrset"
+    fi
+    COMP_WORDS[COMP_CWORD]=--proxied
+    COMP_WORDS+=("")
+    COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+    _cf_go
+    [[ "${COMPREPLY[*]}" == false ]] || fail "Bash MX $mx_action proxy values ($mx_form)"
+  done
+done
 COMP_WORDS=(cf dns get www.example.com --)
 COMP_CWORD=4
 _cf
@@ -486,18 +615,99 @@ _cf
   && " ${COMPREPLY[*]} " == *' --no-resolve '* \
   && " ${COMPREPLY[*]} " == *' --verbose '* ]] \
   || fail "DNS CNAME resolution completion"
-[[ " ${COMPREPLY[*]} " != *' --proxied '* && " ${COMPREPLY[*]} " != *' --ttl '* ]] \
+[[ " ${COMPREPLY[*]} " != *' --proxied '* && " ${COMPREPLY[*]} " != *' --ttl '* && " ${COMPREPLY[*]} " != *' --dry-run '* ]] \
   || fail "DNS get offered mutation flags"
-for dns_delete_alias in del delete rm; do
+for dns_delete_alias in del delete rm remove; do
   COMP_WORDS=(cf dns "$dns_delete_alias" www.example.com A --)
   COMP_CWORD=5
   _cf
   [[ " ${COMPREPLY[*]} " == *' --force '* \
-    && " ${COMPREPLY[*]} " == *' --zone '* ]] \
+    && " ${COMPREPLY[*]} " == *' --dry-run '* \
+    && " ${COMPREPLY[*]} " == *' --zone '* \
+    && " ${COMPREPLY[*]} " == *' --content '* ]] \
     || fail "DNS deletion flag completion after $dns_delete_alias"
-  [[ " ${COMPREPLY[*]} " != *' --proxied '* && " ${COMPREPLY[*]} " != *' --resolve '* ]] \
+  [[ " ${COMPREPLY[*]} " != *' --proxied '* && " ${COMPREPLY[*]} " != *' --resolve '* \
+    && " ${COMPREPLY[*]} " != *' --priority '* ]] \
     || fail "DNS deletion offered unrelated flags after $dns_delete_alias"
+  COMP_WORDS=(cf dns "$dns_delete_alias" www.example.com txt --con)
+  COMP_CWORD=5
+  _cf
+  [[ " ${COMPREPLY[*]} " == *' --content '* ]] || fail "targeted TXT deletion completion after $dns_delete_alias"
+  COMP_WORDS=(cf dns "$dns_delete_alias" www.example.com mx --content mail.example.com --)
+  COMP_CWORD=7
+  _cf
+  [[ " ${COMPREPLY[*]} " == *' --priority '* ]] || fail "targeted MX priority completion after $dns_delete_alias"
+  [[ " ${COMPREPLY[*]} " == *' --dry-run '* && " ${COMPREPLY[*]} " != *' --include-subdomains '* ]] \
+    || fail "targeted deletion options after $dns_delete_alias --content"
 done
+COMP_WORDS=(cf dns delete example.com MX --include-subdomains --)
+COMP_CWORD=6
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --dry-run '* && " ${COMPREPLY[*]} " != *' --content '* && " ${COMPREPLY[*]} " != *' --priority '* ]] \
+  || fail "Bash MX deletion options after --include-subdomains"
+COMP_WORDS=(cf dns delete example.com MX --priority=0 --)
+COMP_CWORD=6
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --content '* && " ${COMPREPLY[*]} " != *' --include-subdomains '* ]] \
+  || fail "Bash MX deletion options after --priority"
+COMP_WORDS=(cf dns delete www.example.com --con)
+COMP_CWORD=4
+_cf
+[[ " ${COMPREPLY[*]} " != *' --content '* ]] || fail "DNS deletion offered content without a record type"
+COMP_WORDS=(cf dns delete www.example.com CAA 0 issue ca.example.com --con)
+COMP_CWORD=8
+_cf
+[[ " ${COMPREPLY[*]} " != *' --content '* ]] || fail "CAA deletion offered content after a BIND tuple"
+COMP_WORDS=(cf dns delete www.example.com MX --priority = '')
+COMP_CWORD=7
+_cf
+[[ -z "${COMPREPLY[*]}" ]] || fail "MX deletion offered flags in the priority value position"
+COMP_WORDS=(cf redirect a)
+COMP_CWORD=2
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' add '* ]] || fail "redirect add completion"
+# Bash can split unquoted URLs at colons and equal signs.
+COMP_WORDS=(cf redirect add --zone = example.com https : //example.com/from?q = old --dry-run --ignore-trailing-slash https : //example.net/to 30)
+COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+_cf_go
+[[ "${COMPREPLY[*]}" == '301 302 307 308' ]] || fail "redirect status completion after URLs"
+COMP_WORDS=(cf redirect add https://example.com/from 30)
+COMP_CWORD=4
+_cf_go
+[[ " ${COMPREPLY[*]} " != *' 308 '* ]] || fail "redirect status offered in destination position"
+COMP_WORDS=(cf redirect add https://example.com/from https://example.net/to 308 --)
+COMP_CWORD=6
+_cf_go
+for redirect_flag in --prefix --ignore-trailing-slash --ignore-query --preserve-query-string --dry-run --zone --json; do
+  [[ " ${COMPREPLY[*]} " == *" $redirect_flag "* ]] || fail "missing redirect flag: $redirect_flag"
+done
+[[ " ${COMPREPLY[*]} " != *' --preserve_query_string '* ]] || fail "unexpected underscore spelling for redirect flag"
+COMP_WORDS=(cf cache pu)
+COMP_CWORD=2
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' purge '* ]] || fail "cache purge command completion"
+COMP_WORDS=(cf cache purge --)
+COMP_CWORD=3
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --zone '* ]] || fail "cache purge zone flag completion"
+COMP_WORDS=(cf cache purge example.com --)
+COMP_CWORD=4
+_cf_go
+for purge_flag in --prefix --tag --host --url --dry-run --json; do
+  [[ " ${COMPREPLY[*]} " == *" $purge_flag "* ]] || fail "missing cache purge completion: $purge_flag"
+done
+[[ " ${COMPREPLY[*]} " != *' --expression '* ]] || fail "cache purge offered cache rule flags"
+for purge_flag in --prefix --tag; do
+  COMP_WORDS=(cf cache purge example.com "$purge_flag" "")
+  COMP_CWORD=5
+  _cf_go
+  [[ " ${COMPREPLY[*]} " != *' --'* ]] || fail "cache purge offered flags as a $purge_flag value"
+done
+COMP_WORDS=(cf cache wordpress purge --)
+COMP_CWORD=4
+_cf_go
+[[ " ${COMPREPLY[*]} " == *' --dry-run '* && " ${COMPREPLY[*]} " != *' --prefix '* ]] \
+  || fail "WordPress purge completion must use its own flags"
 COMP_WORDS=(cf cache rules add "")
 COMP_CWORD=4
 _cf

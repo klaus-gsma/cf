@@ -1,5 +1,35 @@
 complete -c cf -f
 
+function __cf_redirect_position
+    set -l tokens (commandline -opc)
+    test "$tokens[2]" = redirect; or return 1
+    if test "$argv[1]" = action
+        test (count $tokens) -eq 2
+        return
+    end
+    test "$tokens[3]" = add; or return 1
+    if test "$argv[1]" = add
+        return 0
+    end
+    set -l positional 0
+    set -l zone_value 0
+    for word in $tokens[4..-1]
+        if test "$zone_value" -eq 1
+            set zone_value 0
+        else if test "$word" = --zone
+            set zone_value 1
+        else if not string match -q -- '-*' "$word"
+            set positional (math $positional + 1)
+        end
+    end
+    test "$zone_value" -eq 0; and test "$positional" -eq 2
+end
+
+function __cf_cache_purge
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and test "$tokens[2]" = cache; and test "$tokens[3]" = purge
+end
+
 function __cf_api_target_position
     set -l tokens (commandline -opc)
     set -l token_count (count $tokens)
@@ -261,10 +291,29 @@ end
 
 function __cf_dns_dummy_type_position
     set -l tokens (commandline -opc)
-    test (count $tokens) -eq 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = add
+    test (count $tokens) -eq 4; and test "$tokens[2]" = dns; and contains -- "$tokens[3]" add set
 end
 
 complete -c cf -n __cf_dns_dummy_type_position -a DUMMY -d 'Shorthand for A 192.0.2.1'
+
+function __cf_dns_write_type_position
+    if test (count $argv) -ge 5; and test (string upper -- "$argv[5]") = IN
+        echo 6
+    else if test (count $argv) -ge 6; and string match -qr '^[0-9]+$' -- "$argv[5]"; and test (string upper -- "$argv[6]") = IN
+        echo 7
+    else
+        echo 5
+    end
+end
+
+function __cf_dns_proxy_values
+    set -l tokens (commandline -opc)
+    set -l type_position (__cf_dns_write_type_position $tokens)
+    if contains -- (string upper -- "$tokens[$type_position]") A AAAA CNAME DUMMY
+        echo true
+    end
+    echo false
+end
 
 function __cf_dns_options_position
     set -l tokens (commandline -opc)
@@ -273,18 +322,15 @@ function __cf_dns_options_position
     test "$tokens[2]" = dns; or return 1
     switch "$tokens[3]"
         case add set
-            if test "$tokens[3]" = add; and test "$token_count" -ge 5; and test (string upper -- "$tokens[5]") = DUMMY
+            if test "$token_count" -ge 5; and test (string upper -- "$tokens[5]") = DUMMY
                 return 0
             end
-            if test "$token_count" -ge 5; and test (string upper -- "$tokens[5]") = IN
-                test "$token_count" -ge 7
-                return
+            set -l type_position (__cf_dns_write_type_position $tokens)
+            set -l last_content_position (math $type_position + 1)
+            if test "$token_count" -ge "$type_position"; and test (string upper -- "$tokens[$type_position]") = MX
+                set last_content_position (math $type_position + 2)
             end
-            if test "$token_count" -ge 6; and string match -qr '^[0-9]+$' -- "$tokens[5]"; and test (string upper -- "$tokens[6]") = IN
-                test "$token_count" -ge 8
-                return
-            end
-            test "$token_count" -ge 6
+            test "$token_count" -ge "$last_content_position"
         case get
             test "$token_count" -ge 4
 		case delete del rm remove
@@ -294,22 +340,26 @@ function __cf_dns_options_position
     end
 end
 
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'auth' -d 'Verify configured Cloudflare credentials'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'api' -d 'Call any Cloudflare REST API endpoint'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'request' -d 'Alias for api'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'use' -d 'Select the default Cloudflare account'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'list' -d 'Manage Cloudflare Rules Lists'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'lists' -d 'Alias for list'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'settings' -d 'Inventory and audit zone settings'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'setting' -d 'Alias for settings'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'dns' -d 'Manage DNS records'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'cache' -d 'Manage cache rules and WordPress caching'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'kv' -d 'Manage Workers KV'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'completion' -d 'Generate shell completion'
-complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help' -a 'help' -d 'Show help'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'auth' -d 'Verify configured Cloudflare credentials'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'api' -d 'Call any Cloudflare REST API endpoint'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'request' -d 'Alias for api'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'use' -d 'Select the default Cloudflare account'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'list' -d 'Manage Cloudflare Rules Lists'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'lists' -d 'Alias for list'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'settings' -d 'Inventory and audit zone settings'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'setting' -d 'Alias for settings'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'dns' -d 'Manage DNS records'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'redirect' -d 'Manage Single Redirects'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'cache' -d 'Purge cached content and manage cache rules and WordPress caching'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'kv' -d 'Manage Workers KV'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'completion' -d 'Generate shell completion'
+complete -c cf -n '__cf_go_not_r2_command; and not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help' -a 'help' -d 'Show help'
 
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from verify help' -a 'verify' -d 'Verify configured credentials'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from verify help' -a 'help' -d 'Show authentication help'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify' -l token-file -r -F -d 'Verify a token read from a file'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify' -l json -d 'JSON output'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify' -l help -d 'Show help'
 
@@ -433,7 +483,7 @@ complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_action_is audit' -l
 complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_action_is audit' -l zone-id -r -d 'Zone ID or name'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_action_is audit' -l include-inactive -d 'Include inactive zones'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_action_is audit' -l all -d 'Include passing checks'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_action_is audit' -l fail-on-findings -d 'Exit 2 when a rule fails'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_action_is audit' -l fail-on-findings -d 'Exit 2 on failures, otherwise 3 for incomplete audits'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_action_is audit' -l json -d 'JSON output'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_baseline_action_is create' -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_settings_baseline_action_is create' -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
@@ -489,31 +539,54 @@ complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from api r
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from api request' -l dry-run -d 'Print request only'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from api request' -l help -d 'Show help'
 
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'add' -d 'Add a DNS record'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'get' -d 'Read DNS records'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'caa' -d 'Manage CAA records'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'backup' -d 'Export a zone or host as BIND'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'import' -d 'Import DNS records from a zone file or stdin'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'set' -d 'Create or replace a DNS record'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa backup import set delete del rm remove' -a 'del' -d 'Delete a DNS record'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'add' -d 'Add a DNS record'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'get' -d 'Read DNS records'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'caa' -d 'Manage CAA records'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'spf' -d 'Manage SPF terms'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'backup' -d 'Export a zone or host as BIND'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'import' -d 'Import DNS records from a zone file or stdin'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'set' -d 'Create or replace a DNS record'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'del' -d 'Delete a DNS record'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_type_position' -a 'A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI' -d 'DNS record type'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l proxied -r -a 'true false' -d 'Proxy through Cloudflare'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l proxied -r -a '(__cf_dns_proxy_values)' -d 'Proxy through Cloudflare'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l ttl -r -a 'auto 60 120 300 600 1800 3600' -d 'DNS TTL'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l comment -r -d 'Record comment'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l tag -r -d 'Record tags'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l tags -r -d 'Record tags'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from add set' -l dry-run -d 'Preview DNS changes without writing'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from get' -l zone -r -d 'Zone ID or name'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from get' -l resolve -d 'Follow CNAME targets'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from get' -l no-resolve -d 'Do not follow CNAME targets'
 complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from get' -l verbose -d 'Show CNAME resolution sources'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from delete del rm' -l zone -r -d 'Zone ID or name'
-complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from delete del rm' -s f -l force -d 'Delete without confirmation'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -s f -l force -d 'Delete without confirmation'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -l dry-run -d 'Preview DNS changes without writing'
 
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'rules' -d 'Manage cache rules'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'rule' -d 'Alias for rules'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'wordpress' -d 'Manage WordPress HTML caching'
-complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from rules rule wordpress wp' -a 'wp' -d 'Alias for wordpress'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position action' -a 'add' -d 'Add a static URL redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l zone -r -a '$CF_ZONE_ID' -d 'Source zone ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l prefix -d 'Match the source path and its descendants, with any query'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l ignore-trailing-slash -d 'Match the source path with or without a final slash'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l ignore-query -d 'Match the source URL with any query string'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l preserve-query-string -d 'Forward the incoming query string to the destination'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -s n -l dry-run -d 'Preview the redirect'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -l json -d 'JSON output'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position add' -s h -l help -d 'Show redirect help'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_redirect_position status' -a '301 302 307 308' -d 'HTTP redirect status'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'purge' -d 'Purge all or selected cached content in a zone'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'rules' -d 'Manage cache rules'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'rule' -d 'Alias for rules'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'wordpress' -d 'Manage WordPress HTML caching'
+complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and not __fish_seen_subcommand_from purge rules rule wordpress wp' -a 'wp' -d 'Alias for wordpress'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l zone -r -a '$CF_ZONE_ID' -d 'Zone ID or name'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l prefix -r -d 'Hostname and path prefix to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l host -r -d 'Hostname to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l tag -r -d 'Cache tag to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l url -r -d 'Full URL to purge (repeatable)'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -s n -l dry-run -d 'Preview the purge request'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -l json -d 'JSON output'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge' -s h -l help -d 'Show purge help'
+complete -c cf -n '__cf_go_not_r2_command; and __cf_cache_purge; and test (count (commandline -opc)) -eq 3; and set -q CF_ZONE_ID' -a '$CF_ZONE_ID' -d 'Configured default zone'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'list' -d 'List cache rules'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'ls' -d 'Alias for list'
 complete -c cf -n '__cf_go_not_r2_command; and __fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; and not __fish_seen_subcommand_from list ls get show add create update set enable disable delete del rm' -a 'get' -d 'Get a cache rule'
@@ -627,7 +700,7 @@ function __cf_go_r2_presign_is
     test "$tokens[2]" = r2; and test (string lower -- "$tokens[3]") = presign; and contains -- (string lower -- "$tokens[4]") $argv
 end
 
-complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help r2 profile open aig waf zone' -a r2 -d 'Work with R2 through its S3-compatible API'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a r2 -d 'Work with R2 through its S3-compatible API'
 
 complete -c cf -n __cf_go_r2_needs_action -a buckets -d 'List R2 buckets'
 complete -c cf -n __cf_go_r2_needs_action -a bucket -d 'Alias for buckets'
@@ -705,8 +778,24 @@ function __cf_go_dns_delete_options_position
     test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and contains -- "$tokens[3]" delete del rm remove
 end
 
-complete -c cf -n '__cf_go_dns_delete_options_position' -l include-subdomains -d 'Also delete descendant owner names'
+function __cf_dns_delete_subdomains_position
+    __cf_go_dns_delete_options_position; or return 1
+    not string match -qr '^--(content|priority)(=|$)' -- (commandline -opc)
+end
+
+function __cf_dns_typed_delete_position
+    __cf_go_dns_delete_options_position; or return 1
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 5; or return 1
+    contains -- --include-subdomains $tokens; and return 1
+    contains -- (string upper -- "$tokens[5]") $argv; or return 1
+    test (count $tokens) -eq 5; or string match -q -- '-*' "$tokens[6]"
+end
+
+complete -c cf -n '__cf_dns_delete_subdomains_position' -l include-subdomains -d 'Also delete descendant owner names'
 complete -c cf -n '__cf_go_dns_delete_options_position' -l yes -d 'Delete without confirmation'
+complete -c cf -n '__cf_dns_typed_delete_position A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI' -l content -r -d 'Exact record content'
+complete -c cf -n '__cf_dns_typed_delete_position MX' -l priority -r -d 'Exact MX priority (0–65535)'
 
 function __cf_go_dns_import_file_position
     set -l tokens (commandline -opc)
@@ -733,9 +822,24 @@ function __cf_go_dns_caa_action_is
     test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = caa; and contains -- "$tokens[4]" $argv
 end
 
+function __cf_dns_spf_position
+    set -l tokens (commandline -opc)
+    test "$tokens[2]" = dns; and test "$tokens[3]" = spf; or return 1
+    if test "$argv[1]" = action
+        test (count $tokens) -eq 3
+    else
+        test (count $tokens) -ge 4; and contains -- "$tokens[4]" add remove
+    end
+end
+
+complete -c cf -n '__cf_dns_spf_position action' -a add -d 'Add an SPF term'
+complete -c cf -n '__cf_dns_spf_position action' -a remove -d 'Remove an SPF term'
+complete -c cf -n '__cf_dns_spf_position options' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_spf_position options' -l dry-run -d 'Preview DNS changes without writing'
+
 complete -c cf -n '__cf_go_dns_caa_needs_action' -a 'add create' -d 'Add a CAA record'
 complete -c cf -n '__cf_go_dns_caa_needs_action' -a 'get list ls show' -d 'List CAA records'
-complete -c cf -n '__cf_go_dns_caa_needs_action' -a 'delete del rm remove' -d 'Delete one exact CAA record'
+complete -c cf -n '__cf_go_dns_caa_needs_action' -a 'delete del rm remove' -d 'Delete CAA records'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l zone -r -d 'Zone ID or name'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l ttl -r -a 'auto 60 120 300 600 1800 3600' -d 'Record TTL'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l comment -r -d 'Record comment'
@@ -743,6 +847,7 @@ complete -c cf -n '__cf_go_dns_caa_action_is add create' -l tag -r -d 'Record me
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l tags -r -d 'Comma-separated record metadata tags'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l requested-by -r -d 'Requester as Full Name <email>'
 complete -c cf -n '__cf_go_dns_caa_action_is add create delete del rm remove' -l bundle -r -a 'aws digicert google letsencrypt sectigo' -d 'Built-in CAA issuer bundle'
+complete -c cf -n '__cf_go_dns_caa_action_is add create delete del rm remove' -l dry-run -d 'Preview DNS changes without writing'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l rrset -d 'Add a distinct RRset member without prompting'
 complete -c cf -n '__cf_go_dns_caa_action_is add create' -l force -d 'Skip duplicate records'
 complete -c cf -n '__cf_go_dns_caa_action_is get list ls show delete del rm remove' -l zone -r -d 'Zone ID or name'
@@ -790,7 +895,7 @@ function __cf_go_profile_set_field_position
     not string match -q '*=*' -- (commandline -ct)
 end
 
-complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help r2 profile open aig waf zone' -a profile -d 'View or update the authenticated user profile'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a profile -d 'View or update the authenticated user profile'
 
 complete -c cf -n __cf_go_profile_needs_action -a get -d 'Show the authenticated user profile'
 complete -c cf -n __cf_go_profile_needs_action -a show -d 'Alias for get'
@@ -822,7 +927,7 @@ function __cf_go_open_is
     test (count $tokens) -ge 2; and test "$tokens[2]" = open
 end
 
-complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help r2 profile open aig waf zone' -a open -d 'Open a zone in the Cloudflare dashboard'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a open -d 'Open a zone in the Cloudflare dashboard'
 
 complete -c cf -n '__cf_go_open_zone_position; and set -q CF_ZONE_ID' -a '$CF_ZONE_ID' -d 'Configured default zone'
 complete -c cf -n __cf_go_open_destination_position -a dns -d 'Open DNS records'
@@ -859,15 +964,13 @@ function __cf_go_aig_field_position
     set -l tokens (commandline -opc)
     test (count $tokens) -ge 4; and not string match -q -- '-*' (commandline -ct)
 end
-complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help r2 profile open aig waf zone' -a aig -d 'Manage AI Gateway and billing'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a aig -d 'Manage AI Gateway and billing'
 complete -c cf -n '__cf_go_aig_needs_action root' -a 'list ls get show create add update set delete del rm url billing balance credits topup topup-status topup-limits invoices invoice-preview usage auto-topup'
 complete -c cf -n '__cf_go_aig_needs_action billing' -a 'balance credits topup topup-status topup-limits invoices invoice-preview usage auto-topup'
 complete -c cf -n __cf_go_aig_is -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
 complete -c cf -n __cf_go_aig_is -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
 complete -c cf -n __cf_go_aig_is -l json -d 'Print JSON'
 complete -c cf -n __cf_go_aig_is -s h -l help -d 'Show help'
-complete -c cf -n '__cf_go_aig_action_is topup' -l payment-method -r -d 'Payment method ID'
-complete -c cf -n '__cf_go_aig_action_is topup' -s y -l yes -d 'Top up without prompting'
 complete -c cf -n '__cf_go_aig_action_is invoices' -l type -r -a 'all auto manual'
 complete -c cf -n '__cf_go_aig_action_is usage' -l group -r -a 'day hour'
 complete -c cf -n '__cf_go_aig_action_is usage' -l start -r -d 'RFC3339 or Unix milliseconds'
@@ -924,7 +1027,7 @@ function __cf_go_waf_ruleset_position
     end
     test $skip_value -eq 0
 end
-complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help r2 profile open aig waf zone' -a waf -d 'Manage WAF rules across an account'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a waf -d 'Manage WAF rules across an account'
 complete -c cf -n __cf_go_waf_is -f
 complete -c cf -n __cf_go_waf_needs_managed -a managed -d 'Manage zone managed rulesets'
 complete -c cf -n __cf_go_waf_needs_action -a add -d 'Deploy or enable managed rules across an account'
@@ -991,7 +1094,7 @@ function __cf_go_zone_needs
             return 1
     end
 end
-complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help r2 profile open aig waf zone' -a zone -d 'Manage a zone subscription plan'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a zone -d 'Manage a zone subscription plan'
 complete -c cf -n __cf_go_zone_is -f
 complete -c cf -n '__cf_go_zone_needs action' -a get -d 'Read a zone property'
 complete -c cf -n '__cf_go_zone_needs action' -a set -d 'Change a zone property'
@@ -1004,7 +1107,7 @@ complete -c cf -n '__cf_go_zone_needs writable' -s y -l yes -d 'Skip confirmatio
 complete -c cf -n __cf_go_zone_is -l json -d 'Print structured results'
 complete -c cf -n __cf_go_zone_is -s h -l help -d 'Show help'
 
-complete -c cf -n 'not __fish_seen_subcommand_from user auth api request use list lists settings setting dns cache kv completion help r2 profile open aig waf zone' -a user -d 'Manage account members and permissions'
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a user -d 'Manage account members and permissions'
 
 function __cf_user_action_position
     set -l tokens (commandline -opc)
@@ -1049,3 +1152,81 @@ complete -c cf -n __cf_user_command_position -l account-id -r -a '(__cf_accounts
 complete -c cf -n __cf_user_command_position -l json -d 'Print structured results'
 complete -c cf -n __cf_user_write_position -s n -l dry-run -d 'Preview permission and group changes'
 complete -c cf -n '__cf_user_action_position; or __cf_user_permission_action_position; or __cf_user_command_position' -s h -l help -d 'Show help'
+
+function __cf_token_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = token
+end
+function __cf_token_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and test "$tokens[2]" = token; and contains -- "$tokens[3]" $argv
+end
+function __cf_token_permission_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and test "$tokens[2]" = token; and test "$tokens[3]" = permissions
+end
+function __cf_token_permission_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and test "$tokens[2]" = token; and test "$tokens[3]" = permissions; and contains -- "$tokens[4]" $argv
+end
+function __cf_token_command_position
+    __cf_token_action_is list get create revoke rotate verify; or __cf_token_permission_action_is list get
+end
+complete -c cf -n __cf_token_action_position -a list -d 'List account API tokens'
+complete -c cf -n __cf_token_action_position -a get -d 'Inspect an account API token'
+complete -c cf -n __cf_token_action_position -a create -d 'Create an account API token'
+complete -c cf -n __cf_token_action_position -a revoke -d 'Revoke an account API token'
+complete -c cf -n __cf_token_action_position -a rotate -d 'Rotate an account API token secret'
+complete -c cf -n __cf_token_action_position -a verify -d 'Verify an account API token'
+complete -c cf -n __cf_token_action_position -a permissions -d 'Inspect account-token permissions'
+complete -c cf -n __cf_token_permission_action_position -a list -d 'Search the account-token permission catalog'
+complete -c cf -n __cf_token_permission_action_position -a get -d 'Inspect a permission and its scopes'
+complete -c cf -n '__cf_token_action_is create' -l permission -r -d 'Account-token permission name or ID (repeatable)'
+complete -c cf -n '__cf_token_action_is create' -l scope -r -a account -d 'All applicable resources in the account'
+complete -c cf -n '__cf_token_action_is create' -l resources-file -r -F -d 'Explicit resources JSON file'
+complete -c cf -n '__cf_token_action_is create' -l expires -r -d 'Expiry time (RFC3339)'
+complete -c cf -n '__cf_token_action_is create' -l not-before -r -d 'Activation time (RFC3339)'
+complete -c cf -n '__cf_token_action_is create rotate' -l secret-file -r -F -d 'Save the secret to a new file'
+complete -c cf -n '__cf_token_action_is create revoke rotate' -s n -l dry-run -d 'Preview without writes'
+complete -c cf -n '__cf_token_action_is list' -l include-expired -d 'Include expired tokens'
+complete -c cf -n '__cf_token_action_is verify' -l token-file -r -F -d 'Verify a token read from a file'
+complete -c cf -n __cf_token_command_position -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_token_command_position -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_token_command_position -l json -d 'Print structured results'
+complete -c cf -n __cf_token_command_position -s h -l help -d 'Show help'
+
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a token -d 'Manage account API tokens'
+
+# Access application definitions and lifecycle.
+function __cf_access_action_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 2; and test "$tokens[2]" = access
+end
+function __cf_access_action_is
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 3; and test "$tokens[2]" = access; and contains -- "$tokens[3]" $argv
+end
+function __cf_access_command_position
+    __cf_access_action_is add create wizard list ls get show set update delete del rm remove
+end
+complete -c cf -n __cf_access_action_position -a 'add create' -d 'Create an Access application'
+complete -c cf -n __cf_access_action_position -a wizard -d 'Create an Access application interactively'
+complete -c cf -n __cf_access_action_position -a 'list ls' -d 'List Access applications'
+complete -c cf -n __cf_access_action_position -a 'get show' -d 'Inspect an Access application'
+complete -c cf -n __cf_access_action_position -a 'set update' -d 'Replace an Access application'
+complete -c cf -n __cf_access_action_position -a 'delete del rm remove' -d 'Delete an Access application'
+complete -c cf -n '__cf_access_action_is add create set update' -l file -r -F -a '-' -d 'Application JSON file, or - for stdin'
+complete -c cf -n '__cf_access_action_is add create set update' -l name -r -d 'Application name'
+complete -c cf -n '__cf_access_action_is add create set update' -l hostname -r -d 'Public hostname (repeatable)'
+complete -c cf -n '__cf_access_action_is add create set update' -l host -r -d 'Alias for --hostname'
+complete -c cf -n '__cf_access_action_is add create set update' -l allow-email -r -d 'Allowed email address (repeatable)'
+complete -c cf -n '__cf_access_action_is add create set update' -l policy-name -r -d 'Allow policy name'
+complete -c cf -n '__cf_access_action_is add create set update' -l session-duration -r -d 'Application session duration'
+complete -c cf -n '__cf_access_action_is add create set update wizard delete del rm remove' -s n -l dry-run -d 'Preview requests without changes'
+complete -c cf -n '__cf_access_action_is delete del rm remove' -s y -l yes -d 'Skip deletion confirmation'
+complete -c cf -n __cf_access_command_position -l account -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_access_command_position -l account-id -r -a '(__cf_accounts)' -d 'Account ID or name'
+complete -c cf -n __cf_access_command_position -l json -d 'Print structured results'
+complete -c cf -n '__cf_access_action_position; or __cf_access_command_position' -s h -l help -d 'Show Access help'
+
+complete -c cf -n 'not __fish_seen_subcommand_from access token user auth api request use list lists settings setting dns redirect cache kv completion help r2 profile open aig waf zone' -a access -d 'Manage Cloudflare Access applications'

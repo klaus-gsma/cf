@@ -99,8 +99,12 @@ def bash_declarations(spec: dict[str, Any]) -> str:
         "dns_flags": option_forms(spec, "dns_write"),
         "dns_get_flags": option_forms(spec, "dns_get"),
         "dns_delete_flags": option_forms(spec, "dns_delete"),
+        "dns_delete_exact_flags": option_forms(spec, "dns_delete_exact"),
+        "dns_delete_mx_flags": option_forms(spec, "dns_delete_mx"),
         "cache_flags": option_forms(spec, "cache"),
         "cache_read_flags": option_forms(spec, "cache_read"),
+        "redirect_add_flags": option_forms(spec, "redirect_add"),
+        "cache_purge_flags": option_forms(spec, "cache_purge"),
         "cache_delete_flags": option_forms(spec, "cache_delete"),
         "list_common_flags": option_forms(spec, "list_common"),
         "list_create_flags": option_forms(spec, "list_create"),
@@ -132,6 +136,7 @@ def bash_declarations(spec: dict[str, Any]) -> str:
         "auth_verify_flags": option_forms(spec, "auth_verify"),
         "completion_targets": names(groups["completion_targets"]),
         "dns_commands": names(groups["dns_suggested"]),
+        "redirect_actions": names(groups["redirect_actions"]),
         "cache_resources": names(groups["cache_resources"]),
         "cache_rule_actions": names(groups["cache_rule_actions"]),
         "wordpress_actions": names(groups["wordpress_actions"]),
@@ -204,8 +209,12 @@ def zsh_declarations(spec: dict[str, Any]) -> str:
         "dns_options": "dns_write",
         "dns_get_options": "dns_get",
         "dns_delete_options": "dns_delete",
+        "dns_delete_exact_options": "dns_delete_exact",
+        "dns_delete_mx_options": "dns_delete_mx",
         "cache_options": "cache",
         "cache_read_options": "cache_read",
+        "redirect_add_options": "redirect_add",
+        "cache_purge_options": "cache_purge",
         "cache_delete_options": "cache_delete",
         "list_common_options": "list_common",
         "list_create_options": "list_create",
@@ -239,7 +248,7 @@ def zsh_declarations(spec: dict[str, Any]) -> str:
         "settings_actions": "settings_actions",
         "settings_baseline_actions": "settings_baseline_actions",
         "completion_targets": "completion_targets",
-        "dns_commands": "dns_suggested",
+        "redirect_actions": "redirect_actions",
         "cache_resources": "cache_resources",
         "cache_rule_actions": "cache_rule_actions",
         "wordpress_actions": "wordpress_actions",
@@ -247,6 +256,7 @@ def zsh_declarations(spec: dict[str, Any]) -> str:
     }
     for array_name, group_name in plain_command_arrays.items():
         lines.extend(zsh_array(array_name, names(groups[group_name])))
+    lines.extend(zsh_array("dns_commands", described(groups["dns_suggested"])))
     lines.extend(zsh_array("kv_namespace_actions", described(groups["kv_namespace_actions"])))
     lines.extend(zsh_array("record_types", spec["dns_record_types"]))
 
@@ -398,7 +408,14 @@ def fish_completions(spec: dict[str, Any]) -> str:
         lines.append(
             fish_complete_line(auth_condition, candidates=action["name"], description=action["description"])
         )
-    lines.extend(fish_options(spec, "auth_verify", "__fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify"))
+    lines.extend(fish_options(
+        spec,
+        "auth_verify",
+        "__fish_seen_subcommand_from auth; and __fish_seen_subcommand_from verify",
+        argument_forms={"--account", "--account-id", "--token-file"},
+        candidate_forms={"--account": "(__cf_accounts)", "--account-id": "(__cf_accounts)"},
+        file_forms={"--token-file"},
+    ))
 
     lines.append("")
     lines.append(
@@ -695,7 +712,7 @@ def fish_completions(spec: dict[str, Any]) -> str:
             "dns_write",
             dns_write_condition,
             argument_forms={"--proxied", "--ttl", "--comment", "--tag", "--tags", "--zone"},
-            value_forms={"--proxied": words(values["boolean"]), "--ttl": words(values["dns_ttl"])},
+            value_forms={"--proxied": "(__cf_dns_proxy_values)", "--ttl": words(values["dns_ttl"])},
         )
     )
     lines.extend(
@@ -710,11 +727,37 @@ def fish_completions(spec: dict[str, Any]) -> str:
         fish_options(
             spec,
             "dns_delete",
-            "__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm",
+            "__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove",
             argument_forms={"--zone"},
+            # The template supplies dedicated conditions for these two flags.
+            include_forms=set(option_forms(spec, "dns_delete")) - {"--yes", "--include-subdomains"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "dns_delete_exact",
+            "__cf_dns_typed_delete_position " + words(spec["dns_record_types"]),
+            argument_forms={"--content"},
+        )
+    )
+    lines.extend(
+        fish_options(
+            spec,
+            "dns_delete_mx",
+            "__cf_dns_typed_delete_position MX",
+            argument_forms={"--priority"},
         )
     )
 
+    lines.append("")
+    for action in groups["redirect_actions"]:
+        lines.append(fish_complete_line("__cf_redirect_position action", candidates=action["name"], description=action["description"]))
+    lines.extend(fish_options(
+        spec, "redirect_add", "__cf_redirect_position add",
+        argument_forms={"--zone"}, candidate_forms={"--zone": "$CF_ZONE_ID"},
+    ))
+    lines.append(fish_complete_line("__cf_redirect_position status", candidates=words(values["redirect_status"]), description="HTTP redirect status"))
     lines.append("")
     cache_resources = names(groups["cache_resources"])
     cache_resource_condition = (
@@ -728,6 +771,15 @@ def fish_completions(spec: dict[str, Any]) -> str:
                 description=resource["description"],
             )
         )
+    lines.extend(fish_options(
+        spec, "cache_purge", "__cf_cache_purge",
+        argument_forms={"--zone", "--host", "--prefix", "--tag", "--url"},
+        candidate_forms={"--zone": "$CF_ZONE_ID"},
+    ))
+    lines.append(fish_complete_line(
+        '__cf_cache_purge; and test (count (commandline -opc)) -eq 3; and set -q CF_ZONE_ID',
+        candidates="$CF_ZONE_ID", description="Configured default zone",
+    ))
     cache_actions = names(groups["cache_rule_actions"])
     cache_action_condition = (
         "__fish_seen_subcommand_from cache; and __fish_seen_subcommand_from rules rule; "
