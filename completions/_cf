@@ -33,7 +33,7 @@ _cf() {
   local api_explicit_method=0 api_has_body=0
   local index word
   local -a commands methods api_paths api_starts api_options dns_options dns_import_sources dns_import_options dns_get_options dns_delete_options
-  local -a dns_delete_exact_options dns_delete_mx_options
+  local -a dns_delete_exact_options dns_delete_mx_options dns_update_options
   local -a cache_options cache_read_options cache_delete_options cache_purge_options
   local -a list_options list_common_options list_create_options list_delete_options
   local -a list_items_read_options list_items_write_options list_items_replace_options list_items_delete_options
@@ -162,6 +162,28 @@ _cf() {
     '--resolve:Follow CNAME targets'
     '--no-resolve:Do not follow CNAME targets'
     '--verbose:Show CNAME resolution sources'
+  )
+  dns_update_options=(
+    '--id:Select a record by ID'
+    '--content:Match the existing record content'
+    '--priority:Match the MX priority (0–65535)'
+    '--comment:Set the record comment'
+    '--clear-comment:Remove the record comment'
+    '--requested-by:Set the requester as Full Name <email>'
+    '--clear-requested-by:Remove the requester'
+    '--tag:Add one tag (repeatable)'
+    '--add-tag:Add one tag (repeatable)'
+    '--tags:Add comma-separated tags (repeatable)'
+    '--add-tags:Add comma-separated tags (repeatable)'
+    '--remove-tag:Remove one tag (repeatable)'
+    '--remove-tags:Remove comma-separated tags (repeatable)'
+    '--clear-tags:Remove all tags'
+    '--zone:Zone ID or name'
+    '--dry-run:Preview metadata changes without writing'
+    '-n:Preview metadata changes without writing'
+    '--json:JSON output'
+    '--help:Show help'
+    '-h:Show help'
   )
   dns_delete_options=(
     '--zone:Zone ID or name'
@@ -521,6 +543,7 @@ _cf() {
     'backup:Export a zone or host as BIND'
     'import:Import DNS records from a zone file or stdin'
     'set:Create or replace a DNS record'
+    'update:Edit the comment, requester or tags on a DNS record'
     'del:Delete a DNS record'
   )
   redirect_actions=(
@@ -1234,6 +1257,38 @@ _cf() {
         _describe -t commands 'DNS command' dns_commands
       else
         subcommand="${words[3]}"
+        if [[ "$subcommand" == update ]]; then
+          (( CURRENT >= 5 )) || return 0
+          if (( CURRENT == 5 )) && [[ "${words[CURRENT]}" != -* ]]; then
+            _values 'DNS record type' $record_types
+            return
+          fi
+          case "${words[CURRENT-1]}" in
+            --zone|--id|--content|--priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
+          esac
+          [[ "${words[CURRENT]}" != --*=* ]] || return 0
+          local update_type="${words[5]:u}" update_skip=" " update_content=0 update_word
+          for (( index = 5; index < CURRENT; index++ )); do
+            case "${words[index]%%=*}" in
+              --id) update_skip+="--id --content --priority ";;
+              --content) update_skip+="--id --content "; update_content=1;;
+              --priority) update_skip+="--id --priority ";;
+              --comment|--clear-comment) update_skip+="--comment --clear-comment ";;
+              --requested-by|--clear-requested-by) update_skip+="--requested-by --clear-requested-by ";;
+              --tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) update_skip+="--clear-tags ";;
+              --clear-tags) update_skip+="--tag --tags --add-tag --add-tags --remove-tag --remove-tags --clear-tags ";;
+              --zone) update_skip+="--zone ";;
+            esac
+          done
+          [[ " ${record_types[*]} " == *" $update_type "* ]] || update_skip+="--content "
+          [[ "$update_type" == MX && "$update_content" == 1 ]] || update_skip+="--priority "
+          dns_options=()
+          for update_word in "${dns_update_options[@]}"; do
+            [[ "$update_skip" == *" ${update_word%%:*} "* ]] || dns_options+=("$update_word")
+          done
+          _describe -t options 'DNS metadata option' dns_options
+          return
+        fi
         if [[ "$subcommand" == add ]]; then
           dns_options+=(
             '--requested-by:Requester as Full Name <email>'

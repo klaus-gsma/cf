@@ -126,12 +126,37 @@ func TestHelpFindsDNSExamplesAndIndividualFlags(t *testing.T) {
 		t.Fatalf("DNS delete should show safety guidance and a copyable priority-zero example:\n%s", leaf)
 	}
 	specific := runOfflineHelp(t, "help", "dns", "delete", "--priority")
-	if got := runOfflineHelp(t, "help", "search", "--priority=0"); got != specific ||
+	if got := runOfflineHelp(t, "help", "search", "dns", "delete", "--priority=0"); got != specific ||
 		!strings.Contains(got, "--content") || !strings.Contains(got, "--priority 0 --dry-run") || strings.Contains(got, "--include-subdomains") {
 		t.Errorf("unexpected flag guide: %s", got)
 	}
 	if a, b := runOfflineHelp(t, "help", "search", "delete", "mx"), runOfflineHelp(t, "help", "search", "delete mx"); a != b || !strings.Contains(a, "cf dns delete --help") {
 		t.Fatalf("search difference: %q vs %q", a, b)
+	}
+}
+
+func TestDNSUpdateHelp(t *testing.T) {
+	t.Setenv("CF_CONFIG_FILE", t.TempDir())
+	guide := runOfflineHelp(t, "dns", "update", "--help")
+	for _, preview := range []string{
+		"--requested-by 'Jo Li <jo@example.com>' --dry-run",
+		"--tag team:web --dry-run",
+		"--comment 'Inbound mail' --tag env:prod --dry-run",
+	} {
+		if !strings.Contains(guide, preview) {
+			t.Errorf("missing metadata preview %q in %s", preview, guide)
+		}
+	}
+	for flag, example := range map[string]string{
+		"--priority":     "--content mx.example.net --priority 0",
+		"--add-tag":      "--tag team:web",
+		"--remove-tag":   "--remove-tag env:test",
+		"--requested-by": "--requested-by 'Jo Li <jo@example.com>'",
+	} {
+		out := runOfflineHelp(t, "help", "dns", "update", flag)
+		if !strings.Contains(out, example) || !strings.Contains(out, "--dry-run") {
+			t.Errorf("missing preview for %s: %s", flag, out)
+		}
 	}
 }
 
@@ -144,6 +169,7 @@ func TestHelpFindsReferenceMaterial(t *testing.T) {
 	}{
 		{"config", []string{"CF_CONFIG_FILE", "CF_ACCOUNT_ID", "CF_API_TOKEN", "CF_COMPLETION_LIVE_LOOKUP=off", "CF_R2_ACCESS_KEY_ID", "CF_FIRST_NAME"}},
 		{"dns add", []string{"--requested-by", "--rrset", "view.ceros.com", "GET /user", "100 characters", "500 comment characters", "MX 0 ."}},
+		{"dns update", []string{"--clear-comment", "--clear-requested-by", "--clear-tags", "GET /user", "Tag-only changes", "100 characters", "500 on paid zones"}},
 		{"dns delete", []string{"--include-subdomains", "--priority", "--content", "Space", "Esc"}},
 		{"dns import", []string{"$ORIGIN", "stdin", "controlling terminal", "--replace-rrset", "--no-proxy", "attribution"}},
 		{"profile set", []string{"first_name", "last_name", "country", "telephone=", "zipcode", "User Details Write"}},

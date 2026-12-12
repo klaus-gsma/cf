@@ -116,6 +116,63 @@ func dnsCommandHelp() map[string]commandHelp {
 				"cf dns set selector._domainkey.example.com. IN CNAME selector.provider.example. --dry-run",
 			},
 		},
+		"dns update": {
+			Summary:  "Edit one DNS record's comment, requester or tags.",
+			Keywords: "metadata attribution requested missing forgot change remove existing",
+			Usage:    []string{"cf dns update <fqdn> [<type>] [options]"},
+			Notes: []string{
+				"Pick one match in a terminal or narrow by --id or by type and --content.",
+				"The record value, priority, TTL and proxy status stay unchanged.",
+			},
+			Options: []helpOption{
+				{Forms: []string{"--requested-by"}, Value: "Full Name <email>", Brief: "Set or correct the requester. Quote it.", Description: "Set or replace the requester while keeping the note and existing Added by and Edited by entries. Quote the full name and email together."},
+				{Forms: []string{"--clear-requested-by"}, Description: "Remove the requester and keep the note."},
+				{Forms: []string{"--comment"}, Value: "text", Brief: "Replace the note. Keep attribution.", Description: "Replace the one-line note while keeping attribution, including the requester. Quote text containing spaces."},
+				{Forms: []string{"--clear-comment"}, Description: "Clear the note and keep attribution."},
+				{Forms: []string{"--tag", "--add-tag"}, Value: "tag", Brief: "Add one tag. Repeat for more.", Description: "Add a tag while keeping other tags. Repeat for more tags. Tag changes require a paid zone."},
+				{Forms: []string{"--tags", "--add-tags"}, Value: "a,b,c", Brief: "Add comma-separated tags.", Description: "Add a comma-separated list of tags while keeping other tags. Repeat or combine with --tag."},
+				{Forms: []string{"--remove-tag"}, Value: "tag", Brief: "Remove one tag. Repeat for more.", Description: "Remove a specific tag, including its value. Repeat to remove more tags."},
+				{Forms: []string{"--remove-tags"}, Value: "a,b,c", Description: "Remove comma-separated tags."},
+				{Forms: []string{"--clear-tags"}, Description: "Remove all tags from the selected record."},
+				{Forms: []string{"--id"}, Value: "record-id", Brief: "Select by the 32-digit hexadecimal ID.", Description: "Select a record at this name by its 32-digit hexadecimal record ID. Use --id or --content separately."},
+				{Forms: []string{"--content"}, Value: "value", Brief: "Match the current value. Requires type.", Description: "Match the complete existing value at the given name and type. For MX, supply the mail server and optionally --priority."},
+				{Forms: []string{"--priority"}, Value: "0..65535", Brief: "Match MX priority alongside --content.", Description: "Match the current MX priority, including zero. Requires MX and --content."},
+				zone,
+				{Forms: []string{"--dry-run", "-n"}, Description: "Preview changes without writing."},
+				{Forms: []string{"--json"}, Description: "Print the result or preview as JSON."},
+			},
+			Details: `Supply at least one change. Omit the type to consider all record types at
+the exact hostname. If several records match, choose one in a terminal.
+Scripts require a unique match. Use cf dns get <fqdn> --no-resolve to
+inspect the records and their IDs.
+
+Note and requester edits preserve existing author and editor attribution.
+The CLI credits the current editor unless already attributed. Configure
+CF_FIRST_NAME, CF_LAST_NAME and CF_API_EMAIL for local attribution or grant
+User Details Read for GET /user. The complete comment must fit within
+100 characters on Free zones (compact attribution) or 500 on paid zones.
+The update fails if the comment would need truncation.
+
+Tag-only changes leave the comment untouched and skip the profile lookup.
+Paid zones allow up to 20 tags per record. Names ignore case, but values
+are case-sensitive. You can add and remove tags in the same update.
+The CLI sends one PATCH for changed metadata only.
+
+Cloudflare documentation:
+  https://developers.cloudflare.com/dns/manage-dns-records/reference/record-attributes/
+  https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/edit/`,
+			Examples: []string{
+				"cf dns update example.com MX --requested-by 'Jo Li <jo@example.com>' --dry-run",
+				"cf dns update www.example.com A --tag team:web --dry-run",
+				"cf dns update example.com MX --comment 'Inbound mail' --tag env:prod --dry-run",
+				"cf dns update example.com MX --content mx.example.net --priority 0 --comment 'Primary MX' --dry-run",
+				"cf dns update example.com TXT --content 'site-verification=token' --clear-comment --dry-run",
+				"cf dns update www.example.com A --tags env:prod,team:web --remove-tag env:test --dry-run",
+				"cf dns update example.com --id 0123456789abcdef0123456789abcdef --remove-tags env:test,team:ops --dry-run",
+				"cf dns update example.com MX --clear-requested-by --dry-run",
+				"cf dns update www.example.com A --clear-tags --dry-run",
+			},
+		},
 		"dns get": {
 			Keywords: addressKeywords + " find show list read lookup records domain",
 			Summary:  "Look up a hostname or URL, optionally by type.",

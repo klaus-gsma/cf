@@ -436,15 +436,7 @@ func (a *App) prepareDNSUpdateAttribution(zone zoneRef, options *dnsWriteOptions
 	if err != nil {
 		return err
 	}
-	if !dnsCommentHasAttribution(comment, []dnsAttributionRole{dnsAttributionAdded, dnsAttributionRequested, dnsAttributionEdited}, actor.Email) {
-		segment := dnsAttributionSegment(dnsAttributionEdited, actor)
-		if compact {
-			segment = dnsCompactAttributionSegment(dnsAttributionEdited, actor)
-			comment = appendDNSCompactCommentSegment(comment, segment)
-		} else {
-			comment = appendDNSCommentSegment(comment, segment)
-		}
-	}
+	comment = dnsCreditEditor(comment, actor, compact)
 	comment, err = a.finishDNSAttributionComment(zone, comment, compact)
 	if err != nil {
 		return err
@@ -452,6 +444,16 @@ func (a *App) prepareDNSUpdateAttribution(zone zoneRef, options *dnsWriteOptions
 	options.comment = comment
 	options.commentExplicit = true
 	return nil
+}
+
+func dnsCreditEditor(comment string, actor dnsAttributionIdentity, compact bool) string {
+	if !dnsCommentHasAttribution(comment, []dnsAttributionRole{dnsAttributionAdded, dnsAttributionRequested, dnsAttributionEdited}, actor.Email) {
+		if compact {
+			return appendDNSCompactCommentSegment(comment, dnsCompactAttributionSegment(dnsAttributionEdited, actor))
+		}
+		return appendDNSCommentSegment(comment, dnsAttributionSegment(dnsAttributionEdited, actor))
+	}
+	return comment
 }
 
 func dnsCreateMetadataMatches(record map[string]any, options dnsWriteOptions) bool {

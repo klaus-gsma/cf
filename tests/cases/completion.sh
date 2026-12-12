@@ -566,8 +566,19 @@ _cf_go
 [[ " ${COMPREPLY[*]} " == *' del '* \
   && " ${COMPREPLY[*]} " == *' import '* \
   && " ${COMPREPLY[*]} " == *' spf '* \
+  && " ${COMPREPLY[*]} " == *' update '* \
   && " ${COMPREPLY[*]} " != *' delete '* \
   && " ${COMPREPLY[*]} " != *' rm '* ]] || fail "canonical DNS deletion command completion"
+COMP_WORDS=(cf dns update example.com M)
+COMP_CWORD=4
+_cf_go
+[[ "${COMPREPLY[*]}" == MX ]] || fail "DNS update type completion"
+for selector in --id --content --priority --comment --requested-by --tag --tags --add-tag --add-tags --remove-tag --remove-tags --zone; do
+  COMP_WORDS=(cf dns update example.com MX "$selector" '')
+  COMP_CWORD=$((${#COMP_WORDS[@]} - 1))
+  _cf_go
+  [[ -z "${COMPREPLY[*]}" ]] || fail "DNS update suggested flags for $selector value"
+done
 COMP_WORDS=(cf dns spf "")
 COMP_CWORD=3
 _cf_go

@@ -98,6 +98,7 @@ def bash_declarations(spec: dict[str, Any]) -> str:
         "api_flags": option_forms(spec, "api"),
         "dns_flags": option_forms(spec, "dns_write"),
         "dns_get_flags": option_forms(spec, "dns_get"),
+        "dns_update_flags": option_forms(spec, "dns_update"),
         "dns_delete_flags": option_forms(spec, "dns_delete"),
         "dns_delete_exact_flags": option_forms(spec, "dns_delete_exact"),
         "dns_delete_mx_flags": option_forms(spec, "dns_delete_mx"),
@@ -216,6 +217,7 @@ def zsh_declarations(spec: dict[str, Any]) -> str:
         "api_options": "api",
         "dns_options": "dns_write",
         "dns_get_options": "dns_get",
+        "dns_update_options": "dns_update",
         "dns_delete_options": "dns_delete",
         "dns_delete_exact_options": "dns_delete_exact",
         "dns_delete_mx_options": "dns_delete_mx",
@@ -739,6 +741,17 @@ def fish_completions(spec: dict[str, Any]) -> str:
             argument_forms={"--zone"},
         )
     )
+    update_arguments = {"--id", "--content", "--priority", "--comment", "--requested-by", "--zone",
+                        "--tag", "--tags", "--add-tag", "--add-tags", "--remove-tag", "--remove-tags"}
+    for option in spec["option_groups"]["dns_update"]:
+        for forms in fish_form_flags(option["forms"]):
+            condition = "__cf_dns_update_position " + option["forms"][0]
+            if "--content" in forms:
+                condition += " " + words(spec["dns_record_types"])
+            lines.append(fish_complete_line(
+                condition, forms=forms, description=option["description"],
+                requires_argument=forms[0] in update_arguments,
+            ))
     lines.extend(
         fish_options(
             spec,

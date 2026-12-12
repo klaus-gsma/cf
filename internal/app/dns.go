@@ -79,6 +79,8 @@ func (a *App) runDNS(args []string) error {
 		return a.runDNSSPF(rest)
 	case "add", "set":
 		return a.runDNSWrite(action, rest)
+	case "update":
+		return a.runDNSUpdate(rest)
 	case "import":
 		return a.runDNSImport(rest)
 	case "delete", "del", "rm", "remove":
@@ -1378,7 +1380,7 @@ func (a *App) runDNSWrite(action string, args []string) error {
 		return failf("--rrset and --force are only supported by cf dns add.")
 	}
 	if action != "add" && options.requestedBy != nil {
-		return failf("--requested-by is only supported by cf dns add.")
+		return failf("--requested-by is only supported by cf dns add, cf dns import and cf dns update. Use cf dns update to edit an existing record.")
 	}
 	zone, err := a.resolveZone(a.ctx, options.name, options.zone)
 	if err != nil {
@@ -1566,7 +1568,7 @@ func (a *App) runDNSDeleteMatching(args []string, allowPicker bool) error {
 	if priority != nil && (!contentSpecified || recordType != "MX") {
 		return failf("--priority requires MX and --content.")
 	}
-	var selector dnsDeletionContentSelector
+	var selector dnsRecordContentSelector
 	if contentSpecified {
 		if len(names) != 1 || !dnsRecordTypePattern.MatchString(recordType) {
 			return failf("--content requires exactly one DNS record name followed by an explicit record type.")
@@ -1575,7 +1577,7 @@ func (a *App) runDNSDeleteMatching(args []string, allowPicker bool) error {
 			return failf("--content cannot be combined with --include-subdomains.")
 		}
 		var err error
-		selector, err = newDNSDeletionContentSelector(recordType, content, priority)
+		selector, err = newDNSRecordContentSelector(recordType, content, priority)
 		if err != nil {
 			return err
 		}

@@ -13,33 +13,55 @@ import (
 	"syscall"
 )
 
-func (a *App) selectDNSRecordsForDeletion(records []map[string]any) (chosen []int, err error) {
+type dnsRecordPicker int
+
+const (
+	dnsDeletePicker dnsRecordPicker = iota
+	dnsUpdatePicker
+)
+
+func (a *App) selectDNSRecordsForDeletion(records []map[string]any) ([]int, error) {
+	return a.selectDNSRecords(records, dnsDeletePicker)
+}
+
+func (a *App) selectDNSRecordForUpdate(records []map[string]any) (int, error) {
+	selected, err := a.selectDNSRecords(records, dnsUpdatePicker)
+	if err != nil {
+		return -1, err
+	}
+	if len(selected) != 1 {
+		return -1, failf("Select exactly one DNS record to update.")
+	}
+	return selected[0], nil
+}
+
+func (a *App) selectDNSRecords(records []map[string]any, picker dnsRecordPicker) (chosen []int, err error) {
 	if len(records) == 0 {
 		return nil, plainExitf(1, "Cancelled.")
 	}
 	input, inputOK := a.in.(*os.File)
 	output, outputOK := a.err.(*os.File)
 	if !inputOK || !outputOK || !isInputTerminal(input) || !isTerminal(output) {
-		return nil, dnsDeletionTerminalRequired()
+		return nil, picker.terminalRequired()
 	}
 
 	mode, err := stty(a.ctx, input, "-g")
 	if errors.Is(err, exec.ErrNotFound) {
-		return chooseDNSDeletionNumbers(a.in, a.err, records)
+		return picker.chooseNumbers(a.in, a.err, records)
 	}
 	if err != nil || mode == "" {
-		return nil, dnsDeletionTerminalRequired()
+		return nil, picker.terminalRequired()
 	}
 	if _, err := stty(a.ctx, output, "-g"); err != nil {
-		return nil, dnsDeletionTerminalRequired()
+		return nil, picker.terminalRequired()
 	}
 	if os.Getenv("TERM") == "dumb" {
-		return chooseDNSDeletionNumbers(a.in, a.err, records)
+		return picker.chooseNumbers(a.in, a.err, records)
 	}
 
 	rows, columns := terminalDimensions(a.ctx, output)
 	if rows < 12 || columns < 36 {
-		return chooseDNSDeletionNumbers(a.in, a.err, records)
+		return picker.chooseNumbers(a.in, a.err, records)
 	}
 
 	ctx, stop := signal.NotifyContext(a.ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -67,11 +89,21 @@ func (a *App) selectDNSRecordsForDeletion(records []map[string]any) (chosen []in
 	if _, err := io.WriteString(a.err, "\x1b[?1049h\x1b[?25l"); err != nil {
 		return nil, err
 	}
-	return chooseDNSDeletionKeys(ctx, input, a.err, records, min(rows-10, 12), columns-1)
+	return picker.chooseKeys(ctx, input, a.err, records, min(rows-10, 12), columns-1)
 }
 
-func dnsDeletionTerminalRequired() error {
+func (picker dnsRecordPicker) terminalRequired() error {
+	if picker == dnsUpdatePicker {
+		return failf("Multiple DNS records match. Select one in an interactive terminal or specify --id or --content. For MX, use --priority with --content.")
+	}
 	return failf("DNS record selection requires an interactive terminal. Use an exact hostname and type with --content <value> --yes to target one record. Use --yes alone to delete every matching record.")
+}
+
+func (picker dnsRecordPicker) title() string {
+	if picker == dnsUpdatePicker {
+		return "Select one DNS record to update"
+	}
+	return "Select DNS records to delete"
 }
 
 // Render control characters and variable-width Unicode as one-line escapes.
@@ -141,6 +173,11 @@ func dnsDeletionRecordDetails(record map[string]any) string {
 		line += "  id=" + dnsDeletionDisplayValue(id)
 	}
 	line += dnsDeletionDisplayValue(fmt.Sprintf("  proxied=%s  ttl=%s", stringValue(record["proxied"]), stringValue(record["ttl"])))
+	return line + dnsPickerMetadata(record)
+}
+
+func dnsPickerMetadata(record map[string]any) string {
+	var line string
 	if comment := stringValue(record["comment"]); comment != "" {
 		line += "  comment=" + dnsDeletionDisplayValue(comment)
 	}
@@ -157,24 +194,38 @@ func dnsDeletionClip(value string, width int) string {
 	return value[:width-3] + "..."
 }
 
-func chooseDNSDeletionKeys(ctx context.Context, input io.Reader, output io.Writer, records []map[string]any, height, width int) ([]int, error) {
+func (picker dnsRecordPicker) chooseKeys(ctx context.Context, input io.Reader, output io.Writer, records []map[string]any, height, width int) ([]int, error) {
 	marked := make([]bool, len(records))
 	cursor, first, selected, offset := 0, 0, 0, 0
 	status := ""
 	for {
 		record := records[cursor]
 		value := dnsDeletionRecordValue(record) + "  |  " + dnsDeletionRecordOwner(record)
+		recordID := dnsDeletionDisplayValue(stringValue(record["id"]))
+		var metadata string
+		if picker == dnsUpdatePicker {
+			metadata = dnsPickerMetadata(record)
+			value += metadata + "  id=" + recordID
+		}
 		pageWidth := width - len("Value  ")
 		pages := (len(value) + pageWidth - 1) / pageWidth
 		var frame strings.Builder
-		fmt.Fprintf(&frame, "\x1b[H\x1b[JSelect DNS records to delete\n%d selected · %d total\n\n", selected, len(records))
+		fmt.Fprintf(&frame, "\x1b[H\x1b[J%s\n", picker.title())
+		if picker == dnsUpdatePicker {
+			fmt.Fprintf(&frame, "Record %d of %d\n\n", cursor+1, len(records))
+		} else {
+			fmt.Fprintf(&frame, "%d selected · %d total\n\n", selected, len(records))
+		}
 		for index := first; index < min(first+height, len(records)); index++ {
-			mark := " "
-			if marked[index] {
-				mark = "x"
+			mark := ""
+			if picker == dnsDeletePicker {
+				mark = "[ ] "
+				if marked[index] {
+					mark = "[x] "
+				}
 			}
 			record := records[index]
-			row := dnsDeletionClip(fmt.Sprintf("  [%s] %d  %s -> %s", mark, index+1, dnsDeletionRecordOwner(record), dnsDeletionRecordValue(record)), width)
+			row := dnsDeletionClip(fmt.Sprintf("  %s%d  %s -> %s", mark, index+1, dnsDeletionRecordOwner(record), dnsDeletionRecordValue(record)), width)
 			if index == cursor {
 				fmt.Fprintf(&frame, "\x1b[7m>%s\x1b[0m\n", row[1:])
 			} else {
@@ -182,10 +233,14 @@ func chooseDNSDeletionKeys(ctx context.Context, input io.Reader, output io.Write
 			}
 		}
 		fmt.Fprintf(&frame, "\nValue  %s\n", value[offset:min(offset+pageWidth, len(value))])
-		recordID := dnsDeletionDisplayValue(stringValue(record["id"]))
 		fmt.Fprintln(&frame, dnsDeletionClip(fmt.Sprintf("Text %d/%d  |  record %s", offset/pageWidth+1, pages, recordID), width))
-		fmt.Fprintln(&frame, "↑/↓ move  Space toggle")
-		fmt.Fprintln(&frame, "Enter review  Esc cancel")
+		if picker == dnsUpdatePicker {
+			fmt.Fprintln(&frame, dnsDeletionClip(strings.TrimSpace(metadata), width))
+			fmt.Fprintln(&frame, "↑/↓ move  Enter select  Esc cancel")
+		} else {
+			fmt.Fprintln(&frame, "↑/↓ move  Space toggle")
+			fmt.Fprintln(&frame, "Enter review  Esc cancel")
+		}
 		if status != "" {
 			fmt.Fprintln(&frame, status)
 		} else if pages > 1 {
@@ -198,7 +253,7 @@ func chooseDNSDeletionKeys(ctx context.Context, input io.Reader, output io.Write
 		var key byte
 		for key == 0 && ctx.Err() == nil {
 			var err error
-			key, err = readDNSDeletionKey(input)
+			key, err = readDNSSelectionKey(input)
 			if err != nil {
 				return nil, fmt.Errorf("read DNS selection: %w", err)
 			}
@@ -218,6 +273,9 @@ func chooseDNSDeletionKeys(ctx context.Context, input io.Reader, output io.Write
 		case 'l':
 			offset = min((pages-1)*pageWidth, offset+pageWidth)
 		case ' ':
+			if picker == dnsUpdatePicker {
+				continue
+			}
 			marked[cursor] = !marked[cursor]
 			if marked[cursor] {
 				selected++
@@ -225,6 +283,9 @@ func chooseDNSDeletionKeys(ctx context.Context, input io.Reader, output io.Write
 				selected--
 			}
 		case '\r', '\n':
+			if picker == dnsUpdatePicker {
+				return []int{cursor}, nil
+			}
 			if selected == 0 {
 				status = "Select at least one DNS record."
 				continue
@@ -246,7 +307,7 @@ func chooseDNSDeletionKeys(ctx context.Context, input io.Reader, output io.Write
 	}
 }
 
-func readDNSDeletionKey(input io.Reader) (byte, error) {
+func readDNSSelectionKey(input io.Reader) (byte, error) {
 	readByte := func() (byte, error) {
 		var key [1]byte
 		count, err := input.Read(key[:])
@@ -289,13 +350,17 @@ func readDNSDeletionKey(input io.Reader) (byte, error) {
 	return 0, nil
 }
 
-func chooseDNSDeletionNumbers(input io.Reader, output io.Writer, records []map[string]any) ([]int, error) {
+func (picker dnsRecordPicker) chooseNumbers(input io.Reader, output io.Writer, records []map[string]any) ([]int, error) {
 	var prompt strings.Builder
-	fmt.Fprintln(&prompt, "Select DNS records to delete")
+	fmt.Fprintln(&prompt, picker.title())
 	for index, record := range records {
 		fmt.Fprintf(&prompt, "  %d. %s\n", index+1, dnsDeletionRecordDetails(record))
 	}
-	fmt.Fprint(&prompt, "Record numbers separated by spaces or commas (Enter cancels): ")
+	if picker == dnsUpdatePicker {
+		fmt.Fprint(&prompt, "Record number (Enter cancels): ")
+	} else {
+		fmt.Fprint(&prompt, "Record numbers separated by spaces or commas (Enter cancels): ")
+	}
 	if _, err := io.WriteString(output, prompt.String()); err != nil {
 		return nil, err
 	}
@@ -318,6 +383,13 @@ func chooseDNSDeletionNumbers(input io.Reader, output io.Writer, records []map[s
 	})
 	if len(numbers) == 0 {
 		return nil, plainExitf(1, "Cancelled.")
+	}
+	if picker == dnsUpdatePicker {
+		index, err := strconv.Atoi(strings.TrimSpace(line.String()))
+		if err != nil || index < 1 || index > len(records) {
+			return nil, failf("Select exactly one DNS record to update. Enter a number from 1 to %d.", len(records))
+		}
+		return []int{index - 1}, nil
 	}
 	marked := make([]bool, len(records))
 	for _, number := range numbers {

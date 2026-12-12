@@ -122,7 +122,7 @@ func TestDNSDeletionContentSelector(t *testing.T) {
 			if _, ok := test.record["type"]; !ok {
 				test.record["type"] = test.recordType
 			}
-			selector, err := newDNSDeletionContentSelector(test.recordType, test.content, test.priority)
+			selector, err := newDNSRecordContentSelector(test.recordType, test.content, test.priority)
 			if err != nil {
 				t.Fatalf("new selector: %v", err)
 			}
@@ -149,7 +149,7 @@ func TestDNSDeletionContentSelectorValidatesTypeSpecificContent(t *testing.T) {
 		{recordType: "SRV", content: "5 5060 voip.example.org"},
 		{recordType: "URI", content: "12 https://example.org"},
 	} {
-		if _, err := newDNSDeletionContentSelector(test.recordType, test.content, test.priority); err == nil {
+		if _, err := newDNSRecordContentSelector(test.recordType, test.content, test.priority); err == nil {
 			t.Errorf("accepted invalid %s selector %q", test.recordType, test.content)
 		}
 	}

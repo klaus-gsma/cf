@@ -226,7 +226,7 @@ _cf() {
   local wordbreak_delimiter wordbreak_left wordbreak_owner wordbreak_index
   local _cf_wordbreak_prefix=""
   local methods api_paths api_flags dns_flags dns_get_flags dns_delete_flags
-  local dns_delete_exact_flags dns_delete_mx_flags
+  local dns_delete_exact_flags dns_delete_mx_flags dns_update_flags
   local cache_flags cache_read_flags cache_delete_flags cache_purge_flags
   local list_flags list_common_flags list_create_flags list_delete_flags
   local list_items_read_flags list_items_write_flags list_items_replace_flags list_items_delete_flags list_account_ref
@@ -328,6 +328,7 @@ _cf() {
   dns_flags="--proxied --ttl --comment --tag --tags --zone --dry-run"
   dns_import_flags="--zone --proxy --no-proxy --proxied --comment --requested-by --tag --tags --rrset --force --replace-rrset --dry-run --yes"
   dns_get_flags="--zone --resolve --no-resolve --verbose"
+  dns_update_flags="--id --content --priority --comment --clear-comment --requested-by --clear-requested-by --tag --add-tag --tags --add-tags --remove-tag --remove-tags --clear-tags --zone --dry-run -n --json --help -h"
   dns_delete_flags="--zone --yes --force -f --include-subdomains --dry-run"
   dns_delete_exact_flags="--content"
   dns_delete_mx_flags="--priority"
@@ -372,7 +373,7 @@ _cf() {
   settings_baseline_actions="create apply validate show"
   auth_verify_flags="--account --account-id --token-file --json --help"
   completion_targets="bash zsh fish refresh-accounts refresh-lists"
-  dns_commands="add get caa spf backup import set del"
+  dns_commands="add get caa spf backup import set update del"
   redirect_actions="add templates template list ls get show enable disable rename update delete del rm remove"
   cache_resources="purge rules rule wordpress wp"
   cache_rule_actions="list ls get show add create update set enable disable delete del rm"
@@ -775,6 +776,39 @@ _cf() {
         return
       fi
       subcommand="${COMP_WORDS[2]:-}"
+      if [[ "$subcommand" == update ]]; then
+        (( COMP_CWORD >= 4 )) || return 0
+        case "$previous" in
+          --zone|--id|--content|--priority|--comment|--requested-by|--tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) return 0;;
+        esac
+        [[ "$current" != --*=* ]] || return 0
+        local update_type="" update_skip=" " update_content=0 update_word
+        if (( COMP_CWORD == 4 )); then
+          dns_flags="$record_types"
+        else
+          dns_flags=""
+          update_type="$(printf '%s' "${COMP_WORDS[4]}" | tr '[:lower:]' '[:upper:]')"
+        fi
+        for update_word in "${COMP_WORDS[@]:4:COMP_CWORD-4}"; do
+          case "${update_word%%=*}" in
+            --id) update_skip+="--id --content --priority ";;
+            --content) update_skip+="--id --content "; update_content=1;;
+            --priority) update_skip+="--id --priority ";;
+            --comment|--clear-comment) update_skip+="--comment --clear-comment ";;
+            --requested-by|--clear-requested-by) update_skip+="--requested-by --clear-requested-by ";;
+            --tag|--tags|--add-tag|--add-tags|--remove-tag|--remove-tags) update_skip+="--clear-tags ";;
+            --clear-tags) update_skip+="--tag --tags --add-tag --add-tags --remove-tag --remove-tags --clear-tags ";;
+            --zone) update_skip+="--zone ";;
+          esac
+        done
+        [[ " $record_types " == *" $update_type "* ]] || update_skip+="--content "
+        [[ "$update_type" == MX && "$update_content" == 1 ]] || update_skip+="--priority "
+        for update_word in $dns_update_flags; do
+          [[ "$update_skip" == *" $update_word "* ]] || dns_flags+=" $update_word"
+        done
+        _cf_complete_words "$dns_flags" "$current"
+        return
+      fi
       if [[ "$subcommand" == "add" ]]; then
         dns_flags="$dns_flags --requested-by --rrset --force"
       fi

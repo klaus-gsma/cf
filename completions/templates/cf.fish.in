@@ -317,15 +317,44 @@ end
 
 function __cf_dns_type_position
     set -l tokens (commandline -opc)
-	test "$tokens[2]" = dns; and contains -- "$tokens[3]" add get set delete del rm remove; or return 1
+    test "$tokens[2]" = dns; and contains -- "$tokens[3]" add get set update delete del rm remove; or return 1
     set -l token_count (count $tokens)
     if test "$token_count" -eq 4
         return 0
     end
+    test "$tokens[3]" != update; or return 1
     if test "$token_count" -eq 5; and test (string upper -- "$tokens[5]") = IN
         return 0
     end
     test "$token_count" -eq 6; and string match -qr '^[0-9]+$' -- "$tokens[5]"; and test (string upper -- "$tokens[6]") = IN
+end
+
+function __cf_dns_update_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = update; or return 1
+    switch "$argv[1]"
+        case --id
+            not __fish_seen_argument -l id -l content -l priority
+        case --content
+            test (count $tokens) -ge 5; and contains -- (string upper -- "$tokens[5]") $argv[2..-1]; or return 1
+            not __fish_seen_argument -l id -l content
+        case --priority
+            test (count $tokens) -ge 5; and test (string upper -- "$tokens[5]") = MX; or return 1
+            __fish_seen_argument -l content; or return 1
+            not __fish_seen_argument -l id -l priority
+        case --comment --clear-comment
+            not __fish_seen_argument -l comment -l clear-comment
+        case --requested-by --clear-requested-by
+            not __fish_seen_argument -l requested-by -l clear-requested-by
+        case --tag --tags --remove-tag --remove-tags
+            not __fish_seen_argument -l clear-tags
+        case --clear-tags
+            not __fish_seen_argument -l tag -l tags -l add-tag -l add-tags -l remove-tag -l remove-tags -l clear-tags
+        case --zone
+            not __fish_seen_argument -l zone
+        case '*'
+            return 0
+    end
 end
 
 function __cf_dns_dummy_type_position

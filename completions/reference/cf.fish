@@ -330,15 +330,44 @@ end
 
 function __cf_dns_type_position
     set -l tokens (commandline -opc)
-	test "$tokens[2]" = dns; and contains -- "$tokens[3]" add get set delete del rm remove; or return 1
+    test "$tokens[2]" = dns; and contains -- "$tokens[3]" add get set update delete del rm remove; or return 1
     set -l token_count (count $tokens)
     if test "$token_count" -eq 4
         return 0
     end
+    test "$tokens[3]" != update; or return 1
     if test "$token_count" -eq 5; and test (string upper -- "$tokens[5]") = IN
         return 0
     end
     test "$token_count" -eq 6; and string match -qr '^[0-9]+$' -- "$tokens[5]"; and test (string upper -- "$tokens[6]") = IN
+end
+
+function __cf_dns_update_position
+    set -l tokens (commandline -opc)
+    test (count $tokens) -ge 4; and test "$tokens[2]" = dns; and test "$tokens[3]" = update; or return 1
+    switch "$argv[1]"
+        case --id
+            not __fish_seen_argument -l id -l content -l priority
+        case --content
+            test (count $tokens) -ge 5; and contains -- (string upper -- "$tokens[5]") $argv[2..-1]; or return 1
+            not __fish_seen_argument -l id -l content
+        case --priority
+            test (count $tokens) -ge 5; and test (string upper -- "$tokens[5]") = MX; or return 1
+            __fish_seen_argument -l content; or return 1
+            not __fish_seen_argument -l id -l priority
+        case --comment --clear-comment
+            not __fish_seen_argument -l comment -l clear-comment
+        case --requested-by --clear-requested-by
+            not __fish_seen_argument -l requested-by -l clear-requested-by
+        case --tag --tags --remove-tag --remove-tags
+            not __fish_seen_argument -l clear-tags
+        case --clear-tags
+            not __fish_seen_argument -l tag -l tags -l add-tag -l add-tags -l remove-tag -l remove-tags -l clear-tags
+        case --zone
+            not __fish_seen_argument -l zone
+        case '*'
+            return 0
+    end
 end
 
 function __cf_dns_dummy_type_position
@@ -605,14 +634,15 @@ complete -c cf -n '__fish_seen_subcommand_from api request' -s o -l output -r -F
 complete -c cf -n '__fish_seen_subcommand_from api request' -l dry-run -d 'Print request only'
 complete -c cf -n '__fish_seen_subcommand_from api request' -l help -d 'Show help'
 
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'add' -d 'Add a DNS record'
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'get' -d 'Read DNS records'
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'caa' -d 'Manage CAA records'
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'spf' -d 'Manage SPF terms'
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'backup' -d 'Export a zone or host as BIND'
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'import' -d 'Import DNS records from a zone file or stdin'
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'set' -d 'Create or replace a DNS record'
-complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set delete del rm remove' -a 'del' -d 'Delete a DNS record'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'add' -d 'Add a DNS record'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'get' -d 'Read DNS records'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'caa' -d 'Manage CAA records'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'spf' -d 'Manage SPF terms'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'backup' -d 'Export a zone or host as BIND'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'import' -d 'Import DNS records from a zone file or stdin'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'set' -d 'Create or replace a DNS record'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'update' -d 'Edit the comment, requester or tags on a DNS record'
+complete -c cf -n '__fish_seen_subcommand_from dns; and not __fish_seen_subcommand_from add get caa spf backup import set update delete del rm remove' -a 'del' -d 'Delete a DNS record'
 complete -c cf -n '__cf_dns_type_position' -a 'A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI' -d 'DNS record type'
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l proxied -r -a '(__cf_dns_proxy_values)' -d 'Proxy through Cloudflare'
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from add set' -l ttl -r -a 'auto 60 120 300 600 1800 3600' -d 'DNS TTL'
@@ -625,6 +655,24 @@ complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from ge
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from get' -l resolve -d 'Follow CNAME targets'
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from get' -l no-resolve -d 'Do not follow CNAME targets'
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from get' -l verbose -d 'Show CNAME resolution sources'
+complete -c cf -n '__cf_dns_update_position --id' -l id -r -d 'Select a record by ID'
+complete -c cf -n '__cf_dns_update_position --content A AAAA CAA CERT CNAME DNSKEY DS HTTPS LOC MX NAPTR NS PTR SMIMEA SRV SSHFP SVCB TLSA TXT URI' -l content -r -d 'Match the existing record content'
+complete -c cf -n '__cf_dns_update_position --priority' -l priority -r -d 'Match the MX priority (0–65535)'
+complete -c cf -n '__cf_dns_update_position --comment' -l comment -r -d 'Set the record comment'
+complete -c cf -n '__cf_dns_update_position --clear-comment' -l clear-comment -d 'Remove the record comment'
+complete -c cf -n '__cf_dns_update_position --requested-by' -l requested-by -r -d 'Set the requester as Full Name <email>'
+complete -c cf -n '__cf_dns_update_position --clear-requested-by' -l clear-requested-by -d 'Remove the requester'
+complete -c cf -n '__cf_dns_update_position --tag' -l tag -r -d 'Add one tag (repeatable)'
+complete -c cf -n '__cf_dns_update_position --tag' -l add-tag -r -d 'Add one tag (repeatable)'
+complete -c cf -n '__cf_dns_update_position --tags' -l tags -r -d 'Add comma-separated tags (repeatable)'
+complete -c cf -n '__cf_dns_update_position --tags' -l add-tags -r -d 'Add comma-separated tags (repeatable)'
+complete -c cf -n '__cf_dns_update_position --remove-tag' -l remove-tag -r -d 'Remove one tag (repeatable)'
+complete -c cf -n '__cf_dns_update_position --remove-tags' -l remove-tags -r -d 'Remove comma-separated tags (repeatable)'
+complete -c cf -n '__cf_dns_update_position --clear-tags' -l clear-tags -d 'Remove all tags'
+complete -c cf -n '__cf_dns_update_position --zone' -l zone -r -d 'Zone ID or name'
+complete -c cf -n '__cf_dns_update_position --dry-run' -s n -l dry-run -d 'Preview metadata changes without writing'
+complete -c cf -n '__cf_dns_update_position --json' -l json -d 'JSON output'
+complete -c cf -n '__cf_dns_update_position --help' -s h -l help -d 'Show help'
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -l zone -r -d 'Zone ID or name'
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -s f -l force -d 'Delete without confirmation'
 complete -c cf -n '__cf_dns_options_position; and __fish_seen_subcommand_from delete del rm remove' -l dry-run -d 'Preview DNS changes without writing'

@@ -24,6 +24,9 @@ func TestSearchHelpByTask(t *testing.T) {
 		"copy-permissions":             "user copy-permissions",
 		"top-up credits":               "aig topup",
 		"dns get mx":                   "dns get",
+		"edit DNS comment":             "dns update",
+		"forgot requested by":          "dns update",
+		"remove DNS tags":              "dns update",
 		"open dashboard":               "open",
 		"set account":                  "use",
 		"mail server priority":         "dns delete",
@@ -52,12 +55,14 @@ func TestSearchHelpByTask(t *testing.T) {
 func TestSearchHelpPrecision(t *testing.T) {
 	for query, want := range map[string][]string{
 		"  ": nil, "xyzzy": nil, "dns nonexistent": nil, "--content-typo": nil,
-		"delete mx":                {"dns delete"},
-		"copy permissions":         {"user copy-permissions"},
-		"--content":                {"dns delete"},
-		"-F":                       {"api"},
-		"--payment-method":         {"aig topup"},
-		"billing --payment-method": {"aig billing topup"},
+		"delete mx":                 {"dns delete"},
+		"copy permissions":          {"user copy-permissions"},
+		"--content":                 {"dns delete", "dns update"},
+		"--priority=0":              {"dns delete", "dns update"},
+		"dns update --requested-by": {"dns update"},
+		"-F":                        {"api"},
+		"--payment-method":          {"aig topup"},
+		"billing --payment-method":  {"aig billing topup"},
 	} {
 		if got := searchHelp(query); !slices.Equal(got, want) {
 			t.Errorf("searchHelp(%q) = %q, want %q", query, got, want)

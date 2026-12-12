@@ -1258,6 +1258,50 @@ whitespace remain unchanged. This follows Cloudflare's guidance on
 [records with the same name](https://developers.cloudflare.com/dns/manage-dns-records/troubleshooting/records-with-same-name/)
 and [TXT character-string splitting](https://developers.cloudflare.com/dns/faq/#why-does-my-txt-record-show-a-double-quote-in-the-middle-of-the-value).
 
+## Edit a DNS comment, requester or tags
+
+Use `cf dns update` to correct a single record after creating it. For example,
+if you forgot `--requested-by`, add it without retyping the record value or
+the existing comment.
+
+```bash
+cf dns update www.example.com A --requested-by 'Jane Doe <jane@example.com>' --dry-run
+```
+
+Remove `--dry-run` to apply the change. If several records match, choose one
+in the terminal. Scripts need a unique match. Use `--id` with the record ID
+from `cf dns get example.com --no-resolve`, or give the type and match the
+current value with `--content`. For MX, you can also match the priority.
+
+```bash
+cf dns update example.com MX --content mx.example.net --priority 0 \
+  --comment 'Primary mail server' --dry-run
+
+cf dns update www.example.com A --tag team:web --dry-run
+
+cf dns update example.com TXT --content 'site-verification=token' \
+  --comment 'Domain verification' --requested-by 'Jane Doe <jane@example.com>' \
+  --tags team:web,env:prod --remove-tag env:test --dry-run
+```
+
+| To change | Options |
+| --- | --- |
+| The note | `--comment 'New note'` replaces it. `--clear-comment` clears it. Both keep attribution. |
+| The requester | `--requested-by 'Full Name <email>'` sets or corrects the requester. `--clear-requested-by` removes that entry. Both keep the note and any `Added by` and `Edited by` entries. |
+| Tags | `--tag` and `--tags` add to the existing tags. Use `--remove-tag` or `--remove-tags` to remove specific tags, or `--clear-tags` to remove all. |
+
+Repeat the tag options or use comma-separated lists with the plural forms.
+`--add-tag` and `--add-tags` are aliases for `--tag` and `--tags`. Match the
+full tag when removing it. Tag names ignore case, but values are case-sensitive.
+Tag edits alone leave the comment untouched and skip the user profile lookup.
+[Cloudflare supports up to 20 tags per record on paid plans](https://developers.cloudflare.com/dns/manage-dns-records/reference/record-attributes/).
+
+Note and requester changes follow the [editor attribution rules](#dns-attribution).
+`dns update` refuses an edit if the complete comment would exceed 100 characters
+on Free zones or 500 on paid zones. It sends only the changed metadata in
+[one PATCH](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/#edit-dns-records).
+The record value, MX priority, TTL, proxy status and other records stay unchanged.
+
 ## DNS attribution
 
 Every record created by `dns add`, `dns set`, or `dns import` gets an
@@ -1278,11 +1322,10 @@ CF_LAST_NAME=Smith
 CF_API_EMAIL=jamie@example.com
 ```
 
-When either name is configured, all three values must be present; an incomplete
-local identity is rejected. When complete, `dns add`, `dns set`, and
-`dns import` use it instead of calling `GET /user`. These settings affect only
-the attribution comments written by this CLI; they do not update the Cloudflare
-user profile shown by `cf profile`.
+When either name is configured, all three values must be present. With a complete
+local identity, `dns add`, `dns set`, `dns import` and comment edits with
+`dns update` skip the `GET /user` lookup. These settings apply only to
+attribution comments. Your Cloudflare profile stays unchanged.
 
 When neither local name is configured, the command reads the authenticated
 person's name and email from Cloudflare's
@@ -1301,11 +1344,12 @@ any explicit `--comment`. On paid zones, the entries appear in this order:
 Requested by: Full Name <email>; Added by: Current User <email>
 ```
 
-On paid zones, when `dns set` updates an existing record, it preserves prior
-attribution and appends `Edited by: Current User <email>` unless that user is
-already named in an `Added by`, `Requested by`, or `Edited by` entry. Different
-editors can therefore accumulate as separate semicolon-delimited entries. When
-`dns set` creates a missing record, it uses `Added by` instead.
+On paid zones, when `dns set` updates an existing record or `dns update`
+changes a note or requester, the CLI appends `Edited by: Current User <email>`
+unless that user is already named in an `Added by`, `Requested by`, or
+`Edited by` entry. Different editors can therefore accumulate as separate
+semicolon-delimited entries. When `dns set` creates a missing record, it uses
+`Added by` instead.
 
 Free zones instead use compact, email-only markers so more attribution fits in
 Cloudflare's smaller comment field:
@@ -1317,9 +1361,9 @@ R:<requester@example.com>;A:<adder@example.com>;E:<editor@example.com>
 `R`, `A`, and `E` mean requested by, added by, and edited by respectively. The
 normal Free-zone forms are `A:<email>` for a new record,
 `R:<email>;A:<email>` with `--requested-by`, and an appended `E:<email>` for a
-new editor. The assembled Free-zone comment is hard-truncated to 100 Unicode
-characters. The
-cut can therefore occur within a marker or email address, for example ending
+new editor. For `dns add`, `dns set` and `dns import`, the CLI truncates an
+oversized Free-zone comment to 100 Unicode characters. The cut can occur
+within a marker or email address, for example ending
 with `;E:<jamie@exam`. An incomplete final segment is never treated as a
 complete identity during later de-duplication. Paid-zone comments keep the full
 `Requested by`, `Added by`, and `Edited by` names and email addresses and may

@@ -98,6 +98,7 @@
       {"name": "backup", "description": "Export a zone or host as BIND"},
       {"name": "import", "description": "Import DNS records from a zone file or stdin"},
       {"name": "set", "description": "Create or replace a DNS record"},
+      {"name": "update", "description": "Edit the comment, requester or tags on a DNS record"},
       {"name": "del", "description": "Delete a DNS record"}
     ],
     "dns_accepted": [
@@ -108,6 +109,7 @@
       {"name": "backup", "description": "Export a zone or host as BIND"},
       {"name": "import", "description": "Import DNS records from a zone file or stdin"},
       {"name": "set", "description": "Create or replace a DNS record"},
+      {"name": "update", "description": "Edit the comment, requester or tags on a DNS record"},
       {"name": "delete", "description": "Delete a DNS record"},
       {"name": "del", "description": "Delete a DNS record"},
       {"name": "rm", "description": "Delete a DNS record"},
@@ -315,6 +317,24 @@
       {"forms": ["--resolve"], "description": "Follow CNAME targets"},
       {"forms": ["--no-resolve"], "description": "Do not follow CNAME targets"},
       {"forms": ["--verbose"], "description": "Show CNAME resolution sources"}
+    ],
+    "dns_update": [
+      {"forms": ["--id"], "description": "Select a record by ID"},
+      {"forms": ["--content"], "description": "Match the existing record content"},
+      {"forms": ["--priority"], "description": "Match the MX priority (0–65535)"},
+      {"forms": ["--comment"], "description": "Set the record comment"},
+      {"forms": ["--clear-comment"], "description": "Remove the record comment"},
+      {"forms": ["--requested-by"], "description": "Set the requester as Full Name <email>"},
+      {"forms": ["--clear-requested-by"], "description": "Remove the requester"},
+      {"forms": ["--tag", "--add-tag"], "description": "Add one tag (repeatable)"},
+      {"forms": ["--tags", "--add-tags"], "description": "Add comma-separated tags (repeatable)"},
+      {"forms": ["--remove-tag"], "description": "Remove one tag (repeatable)"},
+      {"forms": ["--remove-tags"], "description": "Remove comma-separated tags (repeatable)"},
+      {"forms": ["--clear-tags"], "description": "Remove all tags"},
+      {"forms": ["--zone"], "description": "Zone ID or name"},
+      {"forms": ["--dry-run", "-n"], "description": "Preview metadata changes without writing"},
+      {"forms": ["--json"], "description": "JSON output"},
+      {"forms": ["--help", "-h"], "description": "Show help"}
     ],
     "dns_delete": [
       {"forms": ["--zone"], "description": "Zone ID or name"},

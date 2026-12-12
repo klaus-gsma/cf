@@ -6,15 +6,15 @@ import (
 	"strings"
 )
 
-type dnsDeletionContentSelector struct {
+type dnsRecordContentSelector struct {
 	recordType string
 	content    string
 	priority   *uint16
 	data       map[string]any
 }
 
-func newDNSDeletionContentSelector(recordType, content string, priority *uint16) (dnsDeletionContentSelector, error) {
-	selector := dnsDeletionContentSelector{recordType: strings.ToUpper(recordType), priority: priority}
+func newDNSRecordContentSelector(recordType, content string, priority *uint16) (dnsRecordContentSelector, error) {
+	selector := dnsRecordContentSelector{recordType: strings.ToUpper(recordType), priority: priority}
 	if priority != nil && selector.recordType != "MX" {
 		return selector, fmt.Errorf("--priority can only be used with MX records")
 	}
@@ -34,7 +34,7 @@ func newDNSDeletionContentSelector(recordType, content string, priority *uint16)
 	return selector, err
 }
 
-func (selector dnsDeletionContentSelector) matches(record map[string]any) bool {
+func (selector dnsRecordContentSelector) matches(record map[string]any) bool {
 	if !strings.EqualFold(stringValue(record["type"]), selector.recordType) {
 		return false
 	}
